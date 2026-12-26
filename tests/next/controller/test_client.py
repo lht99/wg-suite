@@ -123,6 +123,48 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(issue.show(DATA, ip, key)['config'], '')
         self.assertTrue(issue.listed()[0]['managed'])
 
+    def test_the_address_of_another_gateway_as_a_network(self):
+        other = 'B' * 43 + '='
+        con = self.connect()
+        con.execute('INSERT INTO gateways(wg_ip,role,public_key) VALUES(?,?,?)', ('10.8.0.3', 'gateway', other))
+        con.execute('INSERT INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES(?,?,1,1)', (other, '10.8.0.3'))
+        con.commit()
+        con.close()
+        both = lambda *cmd: self.vps_wg(*cmd) + ({'endpoints': other + '\t203.0.113.10:7\n', 'latest-handshakes': other + '\t%d\n' % __import__('time').time()}.get(cmd[3], '') if cmd[1] == 'show' else '')
+        with patch.object(issue.host, 'output', both):
+            self.join(gateway='10.8.0.2', gateway_allowed='10.8.0.3/32, 192.168.1.0/24', allowed='10.8.0.0/24')
+        self.assertIn('AllowedIPs = 10.8.0.2/32, 192.168.1.0/24\n', self.pc['wgs0'])
+        self.assertEqual(self.pc['wgs0'].count('10.8.0.3/32'), 1)
+
+    def test_handshake_without_internet(self):
+        config = {'dns': '198.51.100.53', 'peers': [{'wg_ip': '10.8.0.1', 'label': 'VPS', 'public_key': VPS, 'allowed_ips': ['10.8.0.0/24']}, {'wg_ip': '10.8.0.2', 'label': 'PC', 'public_key': NAS, 'allowed_ips': ['10.8.0.2/32', '0.0.0.0/0']}]}
+        shaken = {NAS: {'latest_handshake': 990}}
+        say = lambda ip, dns, live=shaken, config=config: nas_client.internet(config, live, 1000, lambda address: ip, lambda server: dns)
+        self.assertEqual(say(True, True), '')
+        self.assertIn('DNS 198.51.100.53 không trả lời', say(True, False))
+        self.assertIn('Đã bắt tay với PC (10.8.0.2)', say(False, False))
+        self.assertIn('Chưa bắt tay', say(False, False, {}))
+        self.assertEqual(say(False, False, config=dict(config, peers=config['peers'][:1])), '')  # The Internet does not go there.
+
+    def test_the_controller_hears_about_the_internet(self):
+        client, ip, key = self.join(gateway='10.8.0.2')
+        with patch.object(applied, 'note') as note:
+            for text in ('', 'DNS {x} hỏng', 'DNS {x} hỏng', ''):
+                client.internet = text
+                client.tick()
+        said = [c.args[2] for c in note.call_args_list if 'Internet' in c.args[2]]
+        self.assertEqual([s.split(':')[0] for s in said], ['LỖI', 'THÀNH CÔNG'])
+
+    def test_every_network_at_one_peer(self):
+        peers = issue.once([{'allowed_ips': ['10.8.0.3/32']}, {'allowed_ips': ['10.8.0.2/32', '10.8.0.3/32']}, {'allowed_ips': ['10.8.0.3/32']}], '10.8.0.1')
+        self.assertEqual([p['allowed_ips'] for p in peers], [['10.8.0.1/32'], ['10.8.0.2/32'], ['10.8.0.3/32']])
+
+    def test_a_refused_configuration_says_why(self):
+        peer = {'public_key': VPS, 'endpoint': '1.2.3.4:5', 'allowed_ips': ['10.8.0.1/32'], 'keepalive': 25, 'wg_ip': '10.8.0.1'}
+        answer = {'key': 'a' * 64, 'tunnel': {'public_key': VPS, 'vps_ip': '10.8.0.1', 'port': 9555, 'config': {'address': '10.8.0.9', 'network': '10.8.0.0/24', 'peers': [peer, dict(peer, public_key=NAS)]}}}
+        with self.assertRaisesRegex(ValueError, '10.8.0.1/32 nằm ở hai peer'):
+            nas_client.Join('vpn.example', 9555, None).approved(json.dumps(answer))
+
     def test_only_chosen_networks_go_through_the_gateway(self):
         self.join(gateway='10.8.0.2', gateway_allowed='1.1.1.1/32, 192.168.1.0/24')
         self.assertIn('AllowedIPs = 10.8.0.2/32, 1.1.1.1/32, 192.168.1.0/24\n', self.pc['wgs0'])

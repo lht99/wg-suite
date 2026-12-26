@@ -216,6 +216,77 @@ class WaitTests(Case):
             self.assertNotEqual(wait.version('x'), first)
 
 
+class DnsTests(Case):
+    """A DNS server in the network of one gateway is not suggested behind another one."""
+    def test_remembered_for_each_gateway(self):
+        self.addCleanup(lambda: (settings.STATE / 'settings.json').unlink(missing_ok=True))
+        settings.write('settings.json', {'version': 1, 'interface': 'wg0', 'peer_dns': '198.51.100.53'})
+        say = lambda ip, default='10.8.0.2': main.dns_of(main.config(), ip, default)
+        self.assertEqual((say('10.8.0.2'), say('10.8.0.3')), ('198.51.100.53', '1.1.1.1'))
+        main.remember_dns({'gateway': '10.8.0.3', 'dns': '9.9.9.9'})
+        main.remember_dns({'gateway': '', 'dns': '8.8.8.8'})
+        self.assertEqual((say('10.8.0.2'), say('10.8.0.3')), ('198.51.100.53', '9.9.9.9'))
+        with patch.object(main.peer_issue, 'gateways', return_value=[{'wg_ip': '10.8.0.2'}, {'wg_ip': '10.8.0.4'}]), patch.object(main, 'audit'):
+            main.set_default_gateway({'wg_ip': '10.8.0.4'})
+        self.assertEqual((say('10.8.0.2', '10.8.0.4'), say('10.8.0.4', '10.8.0.4')), ('198.51.100.53', '1.1.1.1'))
+
+
+class LeaveTests(Case):
+    """The old VPS after the end of a move: everything of that Controller goes, the account stays."""
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(lambda: [(settings.STATE / n).unlink(missing_ok=True) for n in ('settings.json', 'move.json', 'move-seen.json')])
+        self.data = {'version': 1, 'auth': {'username': 'admin'}, 'web': {'public': True, 'allow': [], 'hosts': []}, 'interface': 'wgs0', 'network': '10.8.0.0/24', 'address': '10.8.0.1',
+                     'port': 9555, 'key': 'k' * 40, 'public_host': '203.0.113.5', 'host_only': [], 'peer_dns': '1.1.1.1'}
+        settings.write('settings.json', self.data)
+        self.move('finished')
+        self.saved, self.deleted, self.key = {'wgs0': 'file'}, [], key(77)
+        for item in (patch.object(main.wg_tunnel, 'saved', lambda folder: self.saved), patch.object(main.wg_tunnel, 'stop_all'), patch.object(main.wg_tunnel, 'delete', lambda folder, name: self.deleted.append(name)),
+                     patch.object(main, 'stop_children'), patch.object(main, 'interface_row', lambda data: {'public_key': self.key, 'udp_port': 1}), patch('builtins.print')):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def move(self, stage):
+        main.mover.write(main.mover.MINE, {'role': 'old', 'id': 'i', 'key': 'x' * 40, 'stage': stage, 'finished': 1, 'expires': 0, 'public_key': 'P', 'wanted': {'host': 'new.example', 'port': 1, 'udp': 2}})
+
+    def test_only_after_the_end_and_with_a_confirmation(self):
+        with self.assertRaises(settings.Invalid):
+            main.move_leave({})
+        self.move('approved')
+        with self.assertRaises(settings.Invalid):
+            main.move_leave({'confirm': 'XOA'})
+        self.assertEqual((settings.read('settings.json'), DB.exists(), self.deleted), (self.data, True, []))
+
+    def test_everything_goes_but_the_account(self):
+        main.move_leave({'confirm': 'XOA'})
+        self.assertEqual(self.deleted, ['wgs0'])
+        self.assertEqual(settings.read('settings.json'), {k: self.data[k] for k in ('version', 'auth', 'web', 'public_host')})
+        self.assertFalse(DB.exists() or main.mover.MINE.exists() or main.mover.finished())
+        self.assertIsNone(main.config())
+        self.assertTrue(main.web_settings()['public'])  # The page stays reachable, also after a restart.
+
+    def test_nothing_is_deleted_when_the_interface_stays_up(self):
+        with patch.object(main.wg_tunnel, 'delete', side_effect=main.wg_tunnel.Failed('busy')), self.assertRaisesRegex(settings.Invalid, 'Chưa xóa gì'):
+            main.move_leave({'confirm': 'XOA'})
+        self.assertEqual((settings.read('settings.json'), DB.exists(), main.mover.finished()), (self.data, True, True))
+
+    def test_an_interface_made_elsewhere_is_not_offered_again(self):
+        self.saved = {}
+        main.move_leave({'confirm': 'XOA'})
+        self.assertEqual(self.deleted, [])
+        rows = [{'interface': 'wg0', 'public_key': self.key, 'networks': [{'ip': '10.8.0.1'}]}, {'interface': 'wg1', 'public_key': key(78), 'networks': [{'ip': '10.9.0.1'}]}]
+        form = {'interface': 'wg0', 'network': '10.8.0.0/24', 'public_host': '203.0.113.5', 'port': '9555'}
+        with patch.object(host, 'interfaces', lambda: rows):
+            with self.assertRaisesRegex(settings.Invalid, 'new.example'):
+                main.candidate(form)
+            self.assertEqual(main.candidate(dict(form, interface='wg1', network='10.9.0.0/24'))['interface'], 'wg1')
+
+    def test_stopped_in_the_middle(self):
+        settings.write('settings.json', {'version': 1, 'auth': {}})
+        main.finish_leaving()
+        self.assertFalse(DB.exists() or main.mover.MINE.exists())
+
+
 class WebTests(Case):
     def setUp(self):
         super().setUp()

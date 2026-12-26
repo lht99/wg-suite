@@ -25,6 +25,7 @@ def client_key(public):
     return hmac.new(secret.encode(), ('wg-client:' + public).encode(), hashlib.sha256).hexdigest()
 
 
+_INTERNET = {}  # public key -> what that computer said about its way to the Internet
 _KNOWN = {}  # public key -> (configuration that was told, problem that was told)
 
 
@@ -41,6 +42,10 @@ def tell(public, answer, req):
         note(config['address'], config['address'], 'LỖI: máy {peer} chưa dùng được config mới: ' + problem.replace('{', '(').replace('}', ')'))
     elif using and before[0] not in (None, shape):
         note(config['address'], config['address'], 'THÀNH CÔNG: máy {peer} đang dùng config mới: ' + '; '.join('%s: %s' % (p['label'] or p['wg_ip'], ', '.join(p['allowed_ips'])) for p in config['peers']).replace('{', '(').replace('}', ')'))
+    internet = req['internet'][:250] if isinstance(req.get('internet'), str) and req['internet'].isprintable() else ''
+    if internet != _INTERNET.get(public, ''):
+        note(config['address'], config['address'], 'LỖI: máy {peer} không có Internet: ' + internet.replace('{', '(').replace('}', ')') if internet else 'THÀNH CÔNG: máy {peer} đã có Internet qua VPN')
+    _INTERNET[public] = internet
     _KNOWN[public] = shape if using or before[0] is None else before[0], problem
 
 

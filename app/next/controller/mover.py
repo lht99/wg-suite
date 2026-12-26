@@ -704,6 +704,10 @@ class Mover(threading.Thread):
                     if answer['state'] == 'finished' and not self.ended:
                         self.ended = True
                         note('VPS cũ %s đã kết thúc, VPS này quản lý toàn bộ' % data['host'])
+                    if answer['state'] == 'gone' and self.ended:  # Its data was deleted; it manages something else now.
+                        write(MINE, dict(data, stage='done'))
+                        note('VPS cũ %s đã xóa dữ liệu của lần chuyển' % data['host'])
+                        break
                     if self.ended and set(self.expected()) <= set(self.arrived()):
                         self.stopping.wait(1)
                         ask(data, 'running', arrived=self.arrived())  # So that the old page shows everybody too.
@@ -715,7 +719,7 @@ class Mover(threading.Thread):
                     break
                 self.trouble = ''
             except OSError:
-                self.trouble = 'Chưa liên lạc được với VPS cũ. Trang tự thử lại.'
+                self.trouble = 'VPS cũ đã kết thúc và không còn trả lời. Máy còn thiếu phải sửa Địa chỉ VPS ngay trên máy đó.' if self.ended else 'Chưa liên lạc được với VPS cũ. Trang tự thử lại.'
             except Exception as exc:  # A strange answer must not end this thread: the page would wait for ever.
                 self.trouble = 'VPS cũ trả lời không đúng (%s). Trang tự thử lại.' % type(exc).__name__
         self.shut()

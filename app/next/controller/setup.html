@@ -208,9 +208,9 @@ async function scan() {
   found = await call("scan"); if (found.error) fail(found.error);
   const options = found.interfaces.flatMap(i => (i.networks.length ? i.networks : [null]).map(n => {
     const label = el("label", undefined, "option"), input = el("input"), text = el("span");
-    input.type = "radio"; input.name = "interface"; input.value = i.interface; input.dataset.network = n?.network || ""; input.disabled = !n;
+    input.type = "radio"; input.name = "interface"; input.value = i.interface; input.dataset.network = n?.network || ""; input.disabled = !n || !!i.moved;
     input.onchange = () => { $("makeBox").hidden = true; $("networkBox").hidden = !!n.network; $("network").value = n.network; };
-    text.append(el("b", i.interface), el("span", n ? `${n.ip}${n.network ? " · dải " + n.network : ""} · UDP ${i.udp_port || "?"} · ${i.peers} peer` : "Chưa có địa chỉ IPv4", "hint"));
+    text.append(el("b", i.interface), el("span", n ? `${n.ip}${n.network ? " · dải " + n.network : ""} · UDP ${i.udp_port || "?"} · ${i.peers} peer` : "Chưa có địa chỉ IPv4", "hint"), ...(i.moved ? [el("span", `Đã chuyển sang VPS ${i.moved} với cùng khóa. Hãy tắt và xóa nó ở nơi đã tạo ra nó.`, "hint warn")] : []));
     label.append(input, text); if (!i.own) return label;
     const row = el("div"), drop = el("button", "Xóa interface vừa tạo", "quiet"); drop.onclick = () => confirm(`Xóa ${i.interface}?`) && busy(drop, "Đang xóa…", async () => { await call("drop-interface", {interface: i.interface}); await scan(); });
     row.append(label, drop); return row;
@@ -231,6 +231,7 @@ async function scan() {
   $("keyHint").textContent = found.import_key ? "Để trống để dùng khóa trong import/registration.key. Agent không phải nhập lại." : "Nhập đúng WG_AGENT_REGISTRATION_KEY cũ thì agent không phải nhập lại. Để trống sẽ tạo khóa mới.";
   if (found.import) { old.checked = true; sourceChanged(); }
   $("host_only").value = found.host_only; if (found.web_public) $("more").open = true;
+  if (!$("web_allow").value) $("web_allow").value = (found.web_allow || []).join(", "); if (!$("web_hosts").value) $("web_hosts").value = (found.web_hosts || []).join(", ");
   if (found.web_public) document.querySelector("[name=web][value=public]").checked = true; webChanged();
 }
 function form() {
@@ -309,11 +310,11 @@ async function requests() {
 function newClient(r) {
   const box = el("div", undefined, "request"), info = el("dl"), actions = el("div", undefined, "actions"), no = el("button", "Từ chối", "quiet"), yes = el("button", "Mã khớp, duyệt", "main"), pair = el("div", undefined, "half");
   const input = (text, value, hint) => { const row = el("label", text), field = el("input"); field.value = value; row.append(field, ...(hint ? [el("small", hint)] : [])); return [row, field]; };
-  const [nameRow, title] = input("Tên máy", ""), [ipRow, ip] = input("IP cấp cho máy này", r.free), [dnsRow, server] = input("DNS", dns), [throughRow, through] = input("Dải mạng đi qua gateway này", "0.0.0.0/0", "0.0.0.0/0 là mọi truy cập Internet. Chỉ nhập các dải cần, ví dụ 1.1.1.1/32, 192.168.1.0/24, thì phần còn lại đi mạng bình thường."), way = el("label", "Gateway cho máy này"), pick = el("select"); pick.style.cssText = $("winMode").style.cssText;
+  const [nameRow, title] = input("Tên máy", ""), [ipRow, ip] = input("IP cấp cho máy này", r.free), [dnsRow, server] = input("DNS", "", "Phải tới được từ gateway đã chọn. Không chắc thì dùng 1.1.1.1."), [throughRow, through] = input("Dải mạng đi qua gateway này", "0.0.0.0/0", "0.0.0.0/0 là mọi truy cập Internet. Chỉ nhập các dải cần, ví dụ 1.1.1.1/32, 192.168.1.0/24, thì phần còn lại đi mạng bình thường."), way = el("label", "Gateway cho máy này"), pick = el("select"); pick.style.cssText = $("winMode").style.cssText;
   title.maxLength = 60; title.placeholder = "Ví dụ Laptop văn phòng";
   pick.append(...nas.filter(g => g.endpoint).map(g => new Option(`${called(g)} · ${g.wg_ip}${g.wg_ip === defaultGateway ? " · mặc định" : ""}`, g.wg_ip)), new Option("Không qua gateway nào, chỉ vào mạng VPN", "")); pick.value = usual();
   way.append(pick, el("small", "Đổi được sau này ở mục Thiết bị, máy tự nhận.")); let typed = false; server.oninput = () => { typed = true; };
-  pick.onchange = through.oninput = () => { dnsRow.hidden = throughRow.hidden = !pick.value; if (!typed) server.value = through.value.includes("0.0.0.0/0") ? dns : ""; }; pick.onchange();  // Without the whole Internet the DNS of the place goes on working.
+  pick.onchange = through.oninput = () => { dnsRow.hidden = throughRow.hidden = !pick.value; if (!typed) server.value = through.value.includes("0.0.0.0/0") ? dnsOf(pick.value) : ""; }; pick.onchange();  // Without the whole Internet the DNS of the place goes on working.
   pair.append(ipRow, dnsRow);
   list(info, [["Loại", "Máy Windows, chỉ làm client"], ["Public key", el("code", r.public_key)], ["Gửi từ", r.source]]);
   box.append(el("div", r.code, "code"), el("p", "So với mã đang hiện trên máy Windows. Chỉ duyệt khi hai mã giống nhau."), info, nameRow, way, throughRow, pair);
@@ -345,7 +346,8 @@ async function startEdit() {
 let defaultGateway = "";
 const called = g => g.label || g.machine || "Gateway";  // NAS or Windows until it gets a name.
 const usual = () => (nas.find(g => g.wg_ip === defaultGateway && g.endpoint) || nas.find(g => g.endpoint))?.wg_ip ?? "";
-let nas = [], dns = "", dnsTyped = false, internet = false, network = "", modeSet = false;
+const dnsOf = ip => nas.find(g => g.wg_ip === ip)?.dns || "";
+let nas = [], dnsTyped = false, internet = false, network = "", modeSet = false;
 const allowedNow = () => $("peer_gateway").value || $("peer_mode").value === "custom" ? $("peer_allowed").value : $("peer_mode").value === "all" ? "0.0.0.0/0" : network;
 $("peer_dns").oninput = () => { dnsTyped = true; };
 const skipped = new Set();  // Gateways that the user took away from this device.
@@ -358,8 +360,8 @@ function gatewayChanged() {
   const g = nas.find(x => x.wg_ip === $("peer_gateway").value); drawOthers(); $("throughBox").hidden = !g; $("nasBox").hidden = !nas.length; $("modeBox").hidden = !!g;
   const mode = $("peer_mode").value; $("allowedBox").hidden = !g && mode !== "custom"; if (!g && mode === "custom") $("allowedBox").open = true;
   $("modeHint").textContent = mode === "vpn" ? "Internet của thiết bị vẫn đi đường bình thường." : mode === "all" && !internet ? "Interface này không do trang này tạo rule NAT. Internet qua VPS chỉ chạy nếu NAT đã bật ở nơi tạo interface." : mode === "all" ? "Website thấy IP của VPS." : "";
-  if (!dnsTyped) $("peer_dns").value = g ? dns : "";
-  $("dnsHint").textContent = g ? "DNS đi qua gateway này. Địa chỉ dùng gần nhất được nhớ cho lần sau." : "Không bắt buộc. Để trống thì dùng 1.1.1.1 khi toàn bộ Internet đi qua VPN.";
+  if (!dnsTyped) $("peer_dns").value = g ? g.dns : "";
+  $("dnsHint").textContent = g ? "DNS đi qua gateway này nên phải tới được từ đó. Địa chỉ dùng gần nhất được nhớ riêng cho từng gateway. Không chắc thì dùng 1.1.1.1." : "Không bắt buộc. Để trống thì dùng 1.1.1.1 khi toàn bộ Internet đi qua VPN.";
   $("gatewayHint").textContent = g ? (g.wg_ip === defaultGateway ? "Theo gateway mặc định: khi bạn đổi mặc định, config mở lại của thiết bị cũng đổi theo." : "Riêng thiết bị này. Gateway mặc định là " + defaultGateway + ".") : nas.length ? "Không gateway nào mang Internet của thiết bị." : "Chưa có gateway nào được duyệt.";
   const known = nas.filter(x => x.endpoint); $("addNas").hidden = !known.length;
   $("nasBlocks").replaceChildren(...known.map(x => copyRow(`[Peer]\nPublicKey = ${x.public_key}\nEndpoint = ${x.endpoint}\nAllowedIPs = ${[...new Set([x.wg_ip + "/32", ...(x === g ? $("peer_through").value.split(/[\s,;]+/).filter(Boolean) : [])])].join(", ")}\nPersistentKeepalive = ${x === g ? 2 : 25}`)));
@@ -367,7 +369,7 @@ function gatewayChanged() {
 $("peer_gateway").onchange = $("peer_mode").onchange = $("peer_through").oninput = gatewayChanged;
 async function issued() {
   const d = await call("issued"); $("peer_ip").value = d.free; $("peer_ip").dataset.free = d.free; if (!$("peer_allowed").value) $("peer_allowed").value = d.network;
-  const before = $("peer_gateway").value, first = !$("peer_gateway").options.length; nas = d.gateways; defaultGateway = d.default; dns = d.dns; internet = d.internet; network = d.network; if (!modeSet) { modeSet = true; $("peer_mode").value = internet ? "all" : "vpn"; }
+  const before = $("peer_gateway").value, first = !$("peer_gateway").options.length; nas = d.gateways; defaultGateway = d.default; internet = d.internet; network = d.network; if (!modeSet) { modeSet = true; $("peer_mode").value = internet ? "all" : "vpn"; }
   $("peer_gateway").replaceChildren(...nas.map(g => { const o = new Option(`${called(g)} · ${g.wg_ip}${g.wg_ip === d.default ? " · mặc định" : ""}${g.endpoint ? "" : " (chưa kết nối VPS)"}`, g.wg_ip); o.disabled = !g.endpoint; return o; }), new Option("Không qua gateway nào", ""));
   if (editing) { for (const o of $("peer_gateway").options) if (o.value === editing.settings.gateway) o.disabled = false; $("peer_ip").value = editing.wg_ip; if (!first) { $("peer_gateway").value = before; return gatewayChanged(); } }
   $("peer_gateway").value = first || !nas.some(g => g.wg_ip === before && g.endpoint) && before ? usual() : before; gatewayChanged();
@@ -450,11 +452,13 @@ async function movedShow() {  // The old VPS after the end: nothing here is mana
   const box = $("movedPanel"), actions = el("div", undefined, "actions"), back = el("button", "Dùng lại VPS này", "quiet"), log = el("details"), stay = m.machines.filter(g => !g.arrived);
   back.onclick = () => confirm("Bật lại Controller trên VPS này?\n\nChỉ làm khi VPS mới đã tắt: hai máy trùng khóa sẽ giành kết nối của nhau.") && busy(back, "Đang bật…", async () => { await call("move-resume", {}); location.assign("/"); });
   log.open = !!box.querySelector("details")?.open; log.append(el("summary", "Nhật ký chuyển"), ...m.journal.map(r => el("p", `${new Date(r.time * 1000).toLocaleString("vi")} · ${r.text}`, "hint"))); actions.append(back);
+  const leave = el("button", "Xóa dữ liệu và quản lý interface khác", "main"), late = stay.map(g => g.label || g.wg_ip).join(", "); actions.append(leave);
+  leave.onclick = () => { const typed = prompt(`Xóa hẳn khỏi VPS này: ${m.own ? `interface ${m.interface} và khóa của nó, ` : ""}thiết bị, quyền, khóa đăng ký, nhật ký. Không lấy lại được ở đây; VPS mới đang giữ dữ liệu này.${late ? `\n\nCHƯA SANG VPS MỚI: ${late}. Các máy này sẽ không còn hỏi được địa chỉ mới, phải tự sửa Địa chỉ VPS trên từng máy.` : ""}\n\nGõ XOA để xác nhận:`); if (typed !== null) busy(leave, "Đang xóa…", async () => { await call("move-leave", {confirm: typed.trim().toUpperCase()}); location.assign("/"); }); };
   box.replaceChildren(el("h2", "Đã chuyển sang VPS khác"), el("p", `VPS này không còn quản lý máy nào, từ ${new Date(m.finished * 1000).toLocaleString("vi")}.`, "ok"),
     el("p", `Controller mới: ${m.wanted.host} · TCP ${m.wanted.port} · UDP ${m.wanted.udp}. Thêm, sửa, xóa thiết bị ở đó.`),
     !m.up ? el("p", `Interface ${m.interface} đã tắt.`) : m.own ? el("p", `Đang tắt interface ${m.interface}…`, "warn") : el("p", `Interface ${m.interface} vẫn đang chạy vì được tạo ở nơi khác, ví dụ WGDashboard. Hãy tự tắt nó: VPS mới dùng cùng khóa, hai bên sẽ giành kết nối của nhau.`, "bad"),
     ...(m.machines.length ? [el("h3", "Các máy"), ...arrivals(m.machines)] : []), ...(stay.length ? [el("h3", "Gọi thử sang VPS mới"), ...marks(m.checked?.items || []), el("p", `Máy từ bản 91 tự hỏi VPS này qua IP công khai, TCP ${m.port}, để biết địa chỉ mới và báo lỗi. Hãy giữ container chạy và port này mở tới khi đủ ✓. Máy bản cũ hơn: sửa Địa chỉ VPS ngay trên máy đó.`, "warn")] : []),
-    el("p", "Dữ liệu cũ còn nguyên trong thư mục state để quay lại khi cần. Mọi máy đã sang và VPS mới chạy ổn định thì có thể dừng container này."), log, actions);
+    el("h3", "Dùng VPS này vào việc khác"), el("p", `Khi mọi máy đã sang và VPS mới chạy ổn định, xóa dữ liệu cũ để quản lý interface khác hoặc tạo mới. Tài khoản và cách mở web được giữ.${m.own ? "" : ` Interface ${m.interface} do nơi khác tạo nên không bị xóa.`}`), el("p", "Chưa xóa thì dữ liệu cũ còn nguyên để quay lại khi cần. Không dùng nữa thì dừng container này."), log, actions);
 }
 let moveLast = "";
 const moveText = m => JSON.stringify(m && {...m, heard: m.heard > 30, checked: m.checked && {...m.checked, at: 0}});  // Draw again only for news.

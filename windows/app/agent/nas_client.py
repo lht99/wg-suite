@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import threading
 import time
@@ -27,7 +28,7 @@ from modules.wg_dump import dump
 
 AVAILABLE = os.name == 'nt'
 FILE = 'client.json'
-EVERY, OUTSIDE_AFTER, TRIAL, PAUSE = 5, 3, 120, 300
+EVERY, OUTSIDE_AFTER, TRIAL, PAUSE, LOOK_EVERY = 5, 3, 120, 300, 60
 RUNNING = {}
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
 HOST = r'[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?'
@@ -37,16 +38,19 @@ def checked(config):
     """A configuration from the Controller, or ValueError. It ends up in a file for WireGuard."""
     address, network = ipaddress.IPv4Address(config['address']), ipaddress.IPv4Network(config['network'])
     if address not in network or not isinstance(config['peers'], list) or not 1 <= len(config['peers']) <= 64:
-        raise ValueError('address or peers')
+        raise ValueError('IP %s hoặc danh sách peer không đúng' % address)
     dns, peers, seen = str(config.get('dns') or ''), [], set()
     if dns:
         dns = str(ipaddress.ip_address(dns))
     for peer in config['peers']:
         nets = [str(ipaddress.ip_network(n)) for n in peer['allowed_ips']]
         host, _, port = str(peer['endpoint']).rpartition(':')
-        if (not wg_tunnel.valid_key(peer['public_key']) or not nets or seen & {peer['public_key'], *nets} or not re.fullmatch(HOST + r'|\[[0-9A-Fa-f:]+\]', host)
+        twice = seen & {peer['public_key'], *nets}
+        if twice:
+            raise ValueError('%s nằm ở hai peer' % sorted(twice)[0])
+        if (not wg_tunnel.valid_key(peer['public_key']) or not nets or not re.fullmatch(HOST + r'|\[[0-9A-Fa-f:]+\]', host)
                 or not re.fullmatch('[0-9]{1,5}', port) or type(peer['keepalive']) is not int or not 0 <= peer['keepalive'] <= 120):
-            raise ValueError('peer')
+            raise ValueError('khóa, địa chỉ hoặc dải mạng của peer %s không đúng' % str(peer.get('wg_ip'))[:15])
         seen |= {peer['public_key'], *nets}
         peers.append({'public_key': peer['public_key'], 'endpoint': peer['endpoint'], 'allowed_ips': nets, 'keepalive': peer['keepalive'],
                       'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80]})
@@ -95,6 +99,46 @@ def signed(body, key):
     return hmac.new(key.encode(), json.dumps(body, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode(), hashlib.sha256).hexdigest()
 
 
+def connects(address, port=443):
+    try:
+        socket.create_connection((address, port), 4).close()
+        return True
+    except OSError:
+        return False
+
+
+def resolves(server):
+    """Whether this DNS server answers a question about example.com; any answer counts."""
+    number = secrets.token_bytes(2)
+    question = number + bytes.fromhex('01000001000000000000') + b'\x07example\x03com\x00' + bytes.fromhex('00010001')
+    for _ in range(3):  # A datagram may be lost.
+        try:
+            with socket.socket(socket.AF_INET6 if ':' in server else socket.AF_INET, socket.SOCK_DGRAM) as link:
+                link.settimeout(2)
+                link.connect((server, 53))
+                link.send(question)
+                if link.recv(600)[:2] == number:
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def internet(config, live, now, connects=connects, resolves=resolves):
+    """'' when the Internet works through the tunnel or is not meant to go there, else which part does not."""
+    peer = next((p for p in config['peers'] if '0.0.0.0/0' in p['allowed_ips']), None)
+    if peer is None:
+        return ''
+    name = '%s (%s)' % (peer['label'], peer['wg_ip']) if peer['label'] else peer['wg_ip']
+    if connects('1.1.1.1') or connects('8.8.8.8'):
+        if not config['dns'] or resolves(config['dns']):
+            return ''
+        return 'Đi được ra Internet qua %s nhưng DNS %s không trả lời. Trên Controller, sửa DNS của máy này, ví dụ 1.1.1.1.' % (name, config['dns'])
+    if not 0 <= now - live.get(peer['public_key'], {}).get('latest_handshake', 0) <= 180:
+        return 'Chưa bắt tay được với %s, là máy mang Internet của máy này.' % name
+    return 'Đã bắt tay với %s nhưng máy đó không chuyển ra Internet. Mở trang agent ở đó, xem Tổng quan, mục Chia sẻ Internet hoặc rule forward và NAT.' % name
+
+
 def path_of(name):
     return store.ROOT / name / FILE
 
@@ -116,6 +160,7 @@ class Client(threading.Thread):
         self.data, self.lock, self.stopping, self.wake = load(name), threading.RLock(), threading.Event(), threading.Event()
         self.state, self.message, self.heard, self.failures = self.data.get('held') or 'starting', '', 0, 0
         self.using = ''  # The configuration that runs now, as the Controller calls it.
+        self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
 
     # --- The tunnel
     def file(self):
@@ -187,7 +232,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else ''}
+        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
@@ -258,12 +303,32 @@ class Client(threading.Thread):
             self.heard = time.time()
             self.take(answer)
 
+    def look(self):
+        """A handshake does not prove that the Internet works. Beside the loop, because a dead way takes seconds."""
+        if time.monotonic() - self.looked < LOOK_EVERY:
+            return
+        self.looked = time.monotonic()
+
+        def check():
+            config = self.data['config']
+            try:
+                found = internet(config, dump(self.label), time.time()) if self.wanted() else ''
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return
+            if config != self.data['config'] or not self.wanted():
+                found = ''  # It changed meanwhile; the next look tells.
+            if found != self.internet:
+                self.log('LỖI: ' + found if found else 'THÀNH CÔNG: đã có Internet qua VPN')
+            self.internet = found
+        threading.Thread(target=check, daemon=True).start()
+
     def run(self):
         said = ''
         while not self.stopping.is_set():
             try:
                 self.tick()
                 said = ''
+                self.look()
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
                 self.state, self.message = 'error', str(exc) if isinstance(exc, wg_tunnel.Failed) else 'Cấu hình từ VPS chưa dùng được (%s).' % type(exc).__name__
                 if self.message != said:
@@ -295,7 +360,7 @@ class Client(threading.Thread):
         except (OSError, ValueError, subprocess.SubprocessError):
             live = {}
         now = time.time()
-        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'host': data['host'], 'port': data['port'],
+        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'],
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'],
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
@@ -337,9 +402,10 @@ class Join:
             tunnel, key = answer['tunnel'], answer['key']
             config, vps_ip, port = checked(tunnel['config']), str(ipaddress.IPv4Address(tunnel['vps_ip'])), tunnel['port']
             if not re.fullmatch('[0-9a-f]{64}', key) or type(port) is not int or not 1 <= port <= 65535 or config['peers'][0]['public_key'] != tunnel['public_key']:
-                raise ValueError
-        except (KeyError, TypeError, ValueError):
-            raise ValueError('VPS trả về cấu hình không hợp lệ.') from None
+                raise ValueError('khóa hoặc port của VPS không đúng')
+        except (KeyError, TypeError, ValueError) as exc:
+            reason = 'thiếu dữ liệu' if isinstance(exc, (KeyError, TypeError)) else str(exc)[:120]
+            raise ValueError('VPS trả về cấu hình không hợp lệ: %s. Sửa thiết bị này trên Controller, hoặc xóa nó rồi gửi lại yêu cầu.' % reason) from None
         undo, path, made = self.free(), None, False
         try:
             for other, net in wg_tunnel.networks_in_use():

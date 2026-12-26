@@ -195,7 +195,7 @@ function clientRow(i) {
   const row = el("div", "", "row"), info = el("div"), use = el("div", "", "use"), c = i.client; row.append(info, use); info.append(el("b", c ? `${c.label || "Máy này"} · chỉ làm client` : i.interface));
   if (!c) { info.append(el("small", "Không đọc được cài đặt. Xem file log.", "bad")); return row; }
   const [text, cls] = clientStates[c.state] || clientStates.error;
-  info.append(el("small", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : ""), cls), ...(c.message ? [el("small", c.message, "warn")] : []), el("small", `${i.interface} · IP ${c.address} · Controller ${c.host}:${c.port}${c.dns ? " · DNS " + c.dns : ""}`));
+  info.append(el("small", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : ""), cls), ...(c.message ? [el("small", c.message, "warn")] : []), ...(c.on && c.internet ? [el("small", c.internet, "bad")] : []), el("small", `${i.interface} · IP ${c.address} · Controller ${c.host}:${c.port}${c.dns ? " · DNS " + c.dns : ""}`));
   const button = (words, kind, action, ask) => { const b = el("button", words, kind); b.onclick = () => (!ask || confirm(ask)) && busy(b, "Đang làm…", async () => { await call("client", {interface: i.interface, action}); await load(); }); use.append(b); };
   if (c.state !== "gone" && c.state !== "paused") button(c.on ? "Tắt VPN" : "Bật VPN", c.on ? "" : "main", c.on ? "off" : "on");
   const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);

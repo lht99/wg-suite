@@ -66,7 +66,7 @@ def config():
 
 
 def web_settings():
-    return (config() or {}).get('web') or {'public': START_PUBLIC, 'allow': [], 'hosts': []}
+    return (settings.read('settings.json') or {}).get('web') or {'public': START_PUBLIC, 'allow': [], 'hosts': []}
 
 
 def new_code():
@@ -203,8 +203,9 @@ def scan():
         found, error = [], ('Không đọc được WireGuard. Container cần mạng host và quyền NET_ADMIN; '
                             'VPS kiểu OpenVZ/LXC có thể không hỗ trợ.')
     port = next((p for p in range(9555, 9655) if host.port_free(p)), 0)
-    own = wg_tunnel.saved(STATE)
+    own, gone = wg_tunnel.saved(STATE), moved_keys()
     for row in found:
+        row['moved'] = gone.get(row['public_key'], '')
         row['own'] = row['interface'] in own
         row['rules'] = wg_tunnel.rules_complete(STATE, row['interface']) if row['own'] else None
     udp = next((p for p in range(51820, 51920) if host.udp_free(p)), 0)
@@ -213,7 +214,12 @@ def scan():
     except (OSError, ValueError, subprocess.SubprocessError):
         new = {'name': 'wgs0', 'address': '10.66.0.1/24'}
     return {'interfaces': found, 'error': error, 'port': port, 'udp_port': udp, 'new': new, 'forwarding': wg_forward.enabled(), 'public_host': address, 'public': public,
-            'host_only': os.environ.get('ADMIN_HOST_ONLY_GATEWAYS', ''), 'import': IMPORT.is_file(), 'import_key': (IMPORT.parent / 'registration.key').is_file(), 'web_public': WEB.get('public', False)}
+            'host_only': os.environ.get('ADMIN_HOST_ONLY_GATEWAYS', ''), 'import': IMPORT.is_file(), 'import_key': (IMPORT.parent / 'registration.key').is_file(), 'web_public': WEB.get('public', False), 'web_allow': WEB.get('allow', []), 'web_hosts': WEB.get('hosts', [])}
+
+
+def moved_keys():
+    """{public key: new VPS} of interfaces made elsewhere, for example with WGDashboard, whose Controller moved away."""
+    return (settings.read('settings.json') or {}).get('moved_keys', {})
 
 
 def make_interface(form):
@@ -252,6 +258,8 @@ def candidate(form):
     row = next((r for r in host.interfaces() if r['interface'] == name), None)
     if row is None:
         raise Invalid('Interface không còn trên VPS. Hãy quét lại.')
+    if row['public_key'] in moved_keys() and form.get('import') is not True:  # Unless it comes back from a backup.
+        raise Invalid('%s đã chuyển sang VPS %s với cùng khóa nên không quản lý ở đây được. Hãy chọn interface khác hoặc tạo mới.' % (name, moved_keys()[row['public_key']]))
     try:
         network = ipaddress.IPv4Network(str(form.get('network') or '').strip())
     except ValueError:
@@ -577,6 +585,8 @@ def approve(form):
     with closing(gateway_db.db()) as con, con:
         admin_api.Store.audit(con, 'agent_approved' if accept else 'agent_rejected', waiting['wg_ip'], {},
                               {'public_key': waiting['public_key'], 'source': waiting['source']})
+    if accept and waiting['client']:
+        remember_dns(form)
     if accept and not waiting['client'] and str(form.get('label') or '').strip():
         name_machine({'wg_ip': waiting['wg_ip'], 'public_key': waiting['public_key'], 'label': form['label']})
     return {'ok': True, 'wg_ip': waiting['wg_ip']}
@@ -587,13 +597,24 @@ def audit(operation, ip, detail):
         admin_api.Store.audit(con, operation, ip, {}, detail)
 
 
+def dns_of(data, gateway, default):
+    """The DNS server suggested for devices behind this gateway: the one used last there. A server in the network of one
+    gateway cannot be reached through another. `peer_dns` is from before version 101, when only one was kept."""
+    return data.get('gateway_dns', {}).get(gateway) or (data.get('peer_dns') if gateway == default else '') or PEER_DNS
+
+
+def remember_dns(form):
+    gateway, dns = str(form.get('gateway') or ''), str(form.get('dns') or '').strip()
+    if gateway and dns:
+        with LOCK:
+            data = config()
+            if data.get('gateway_dns', {}).get(gateway) != dns:
+                settings.write('settings.json', dict(data, gateway_dns=dict(data.get('gateway_dns', {}), **{gateway: dns})))
+
+
 def create_peer(form):
-    data = config()
-    answer = peer_issue.create(data, form)
-    dns = str(form.get('dns') or '').strip()
-    if form.get('gateway') and dns and dns != data.get('peer_dns', PEER_DNS):
-        with LOCK:  # Suggested the next time.
-            settings.write('settings.json', dict(config(), peer_dns=dns))
+    answer = peer_issue.create(config(), form)
+    remember_dns(form)
     audit('peer_issued', answer['wg_ip'], {'label': answer['label'], 'gateway': answer['gateway']})
     return answer
 
@@ -878,7 +899,9 @@ def move_finish(form):
 
     def end():
         time.sleep(6)  # The new VPS asks every few seconds and learns it.
-        if mover.finished():
+        with LOCK:
+            if not config() or not mover.finished():
+                return  # Used again, or cleared, in the meantime.
             start_children(config(), 'controller')  # It only answers questions about the move from now on.
             wg_tunnel.stop_all(STATE)
             host.forget()
@@ -894,6 +917,55 @@ def move_resume(form):
     start_children(config())
     mover.note('dùng lại VPS này làm Controller')
     return {'ok': True}
+
+
+def clear_data():
+    """What belongs to a Controller, but not its settings and interface."""
+    for base in ('gateway.db', 'agent-enroll.db'):
+        for part in ('', '-wal', '-shm', '-journal'):
+            (DATA / (base + part)).unlink(missing_ok=True)
+    for path in (DATA / 'gateway_cli_keys.json', DATA / 'controller-agent-acks.json', DATA / 'controller-sync-status.json', RUNTIME / 'wg-sync-status.json', RUNTIME / 'wg-runtime-status.json'):
+        path.unlink(missing_ok=True)
+
+
+LEFT = ('version', 'auth', 'trusted', 'web', 'public_host', 'release_repo', 'moved_keys')  # Belong to this VPS and its web page.
+
+
+def move_leave(form):
+    """Old VPS, after the end of the move: delete the interface and all data of the Controller that is now elsewhere,
+    and go back to the page where another interface is chosen or made."""
+    if not config() or not mover.finished() or form.get('confirm') != 'XOA':
+        raise Invalid('Chỉ xóa được sau khi đã kết thúc chuyển VPS, và gõ XOA để xác nhận.')
+    time.sleep(max(0, min(8, mover.role('old')['finished'] + 8 - time.time())))  # The new VPS first learns about the end.
+    with LOCK:
+        data, went = config(), mover.role('old').get('wanted', {}).get('host', '')
+        if not data or not mover.finished():
+            raise Invalid('Trạng thái chuyển vừa thay đổi. Hãy tải lại trang.')
+        name, row = data['interface'], interface_row(data)
+        try:
+            wg_tunnel.stop_all(STATE)
+            if name in wg_tunnel.saved(STATE):
+                wg_tunnel.delete(STATE, name)
+                row = None
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise Invalid('Chưa xóa gì, vì không tắt được interface %s: %s' % (name, exc)) from None
+        stop_children()
+        kept = {k: v for k, v in settings.read('settings.json').items() if k in LEFT}
+        if row and row['public_key']:  # Made elsewhere: it is not ours to delete, but must not be managed twice.
+            kept['moved_keys'] = dict(kept.get('moved_keys', {}), **{row['public_key']: went})
+        settings.write('settings.json', kept)
+        finish_leaving()
+        os.environ['ADMIN_HOST_ONLY_GATEWAYS'] = ''
+        host.forget()
+    print('Đã rời quản lý %s và xóa dữ liệu của nó. VPS này có thể quản lý interface khác hoặc tạo mới.' % name, flush=True)
+    return {'ok': True}
+
+
+def finish_leaving():
+    """Also at the start, when the container stopped in the middle of it."""
+    if settings.read('settings.json') is not None and not config() and mover.role('old'):
+        clear_data()
+        mover.cancel()  # Last: it says that something is left to do.
 
 
 def move_wipe(form):
@@ -912,11 +984,7 @@ def move_wipe(form):
             start_children(config())
             raise Invalid('Chưa xóa gì, vì không tắt được interface %s: %s' % (name, exc)) from None
         settings.write('settings.json', {k: v for k, v in settings.read('settings.json').items() if k in ('version', 'auth', 'trusted')})
-        for base in ('gateway.db', 'agent-enroll.db'):
-            for part in ('', '-wal', '-shm', '-journal'):
-                (DATA / (base + part)).unlink(missing_ok=True)
-        for path in (DATA / 'gateway_cli_keys.json', DATA / 'controller-agent-acks.json', DATA / 'controller-sync-status.json', RUNTIME / 'wg-sync-status.json', RUNTIME / 'wg-runtime-status.json'):
-            path.unlink(missing_ok=True)
+        clear_data()
         old_state.finish(STATE)
         mover.cancel()
         host.forget()
@@ -947,10 +1015,15 @@ def name_machine(form):
 
 def set_default_gateway(form):
     address = str(form.get('wg_ip') or '')
-    if address not in [g['wg_ip'] for g in peer_issue.gateways(config())]:
+    active = peer_issue.gateways(config())
+    if address not in [g['wg_ip'] for g in active]:
         raise Invalid('Gateway này không còn hoạt động. Hãy tải lại trang.')
     with LOCK:
-        settings.write('settings.json', dict(config(), default_gateway=address))
+        data = config()
+        before = peer_issue.default_gateway(data, active)
+        if data.get('peer_dns'):  # It belongs to the gateway that was the default until now.
+            data = dict({k: v for k, v in data.items() if k != 'peer_dns'}, gateway_dns={before: data['peer_dns'], **data.get('gateway_dns', {})})
+        settings.write('settings.json', dict(data, default_gateway=address))
     audit('default_gateway', address, {})
     return {'default': address}
 
@@ -984,7 +1057,9 @@ def issued():
         gone = [ip for ip, _ in peer_removal.gone(data['interface'])]
     except (OSError, subprocess.SubprocessError):
         gone = []
-    return {'gone': gone, 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'dns': data.get('peer_dns', PEER_DNS), 'gateways': nas, 'default': peer_issue.default_gateway(data, nas), 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key'])) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
+    default = peer_issue.default_gateway(data, nas)
+    nas = [dict(g, dns=dns_of(data, g['wg_ip'], default)) for g in nas]
+    return {'gone': gone, 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'gateways': nas, 'default': default, 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key'])) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
 
 
 def replace_key(form):
@@ -1036,7 +1111,7 @@ def host_allowed(header):
 
 
 FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
-MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/move-cancel', '/api/move-finish', '/api/move-resume'}
+MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/move-cancel', '/api/move-finish', '/api/move-resume', '/api/move-leave'}
 GETS = {'/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
 POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
@@ -1065,7 +1140,7 @@ def web_action(text):
         print(version.now(), text, flush=True)
 
 
-INSTALLED_POSTS = {'/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
+INSTALLED_POSTS = {'/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/clean-peers': clean_peers}
@@ -1337,7 +1412,7 @@ def open_web(port):
     web = web_settings()
     WEB.update(web, port=port, tls=None, fingerprint='', address='')
     if web['public']:
-        WEB['address'] = (config() or {}).get('public_host') or host.public_address()[0]
+        WEB['address'] = (settings.read('settings.json') or {}).get('public_host') or host.public_address()[0]
         WEB['tls'], WEB['fingerprint'] = tls.context(WEB['address'])
     server = Server(('0.0.0.0' if web['public'] else '127.0.0.1', port), Handler)
     server.store, server.token = STORE, ''
@@ -1386,6 +1461,7 @@ def run():
     if 'host_only' in saved:
         apply_host_only(saved)
     os.environ['ADMIN_RUNTIME_DIR'] = str(RUNTIME)
+    finish_leaving()
     port = choose_port()
     WEB['port'] = port
     if settings.read('settings.json') is None:

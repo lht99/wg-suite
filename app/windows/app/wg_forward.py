@@ -53,7 +53,11 @@ def powershell(name, network, *parts):
 
 def remember(name, found):
     reason = MISSING if found.get('reason') == 'missing' else str(found.get('reason') or '')[:200]
-    _STATE[name] = (time.monotonic(), bool(found.get('complete')), reason)
+    before, complete = _STATE.get(name), bool(found.get('complete'))
+    if before is None or before[1:] != (complete, reason):
+        print('THÀNH CÔNG: %s đang chia sẻ Internet cho thiết bị (forwarding và NAT của Windows).' % name if complete else
+              'LỖI: %s chưa chia sẻ Internet được, thiết bị bắt tay được nhưng không có Internet. %s' % (name, reason or 'Forwarding hoặc NAT của Windows đang tắt, agent sẽ bật lại.'), flush=True)
+    _STATE[name] = (time.monotonic(), complete, reason)
     return _STATE[name]
 
 

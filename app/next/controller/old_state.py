@@ -32,7 +32,7 @@ MAGIC = b'WG-CONTROLLER-BACKUP-1\n'
 FORMAT, ABOUT = 1, 'backup.json'  # Only in backups made here; a state folder has no such file.
 SETTINGS, DATABASE, CLI_KEYS, INTERFACE_FILE = 'settings.json', 'data/gateway.db', 'data/gateway_cli_keys.json', 'wireguard/%s.conf'
 PRIVATE = re.compile(r'(?im)^\s*PrivateKey\s*=\s*(\S+)')
-KEPT = ('peer_dns', 'default_gateway')  # Settings that go over without being asked for in the form.
+KEPT = ('peer_dns', 'default_gateway', 'gateway_dns')  # Settings that go over without being asked for in the form.
 INTERFACE = {'privatekey', 'address', 'listenport', 'mtu'}
 PEER = {'publickey', 'presharedkey', 'allowedips', 'endpoint', 'persistentkeepalive'}
 
@@ -233,7 +233,7 @@ def take(archive, state, password='', udp_port=0):
     private(folder / 'registration.key', str(old.get('key', '')) + '\n')
     if base + CLI_KEYS in files:
         private(folder / 'gateway_cli_keys.json', files[base + CLI_KEYS].decode('utf-8', 'replace'))
-    kept = {k: old[k] for k in KEPT if isinstance(old.get(k), str)}
+    kept = {k: old[k] for k in KEPT if isinstance(old.get(k), dict if k == 'gateway_dns' else str)}
     private(folder / MARK, json.dumps(kept))
     if text:
         path = state / wg_tunnel.FOLDER / (name + '.conf')

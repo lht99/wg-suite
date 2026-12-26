@@ -1,5 +1,16 @@
 # Thay đổi
 
+## 101
+
+- **VPS cũ quản lý interface khác.** Sau khi chuyển Controller sang VPS khác và bấm Kết thúc, trang của VPS cũ có nút **Xóa dữ liệu và quản lý interface khác**.
+  Interface đã quản lý, khóa, thiết bị, quyền và nhật ký bị xóa hẳn, rồi trang quay về bước chọn interface có sẵn hoặc tạo mới. Tài khoản và cách mở web được giữ.
+  Trang nêu tên máy nào chưa sang VPS mới trước khi xóa. Interface do nơi khác tạo, ví dụ WGDashboard, không bị xóa và không cho chọn lại vì VPS mới dùng cùng khóa.
+- Sửa lỗi máy Windows chế độ client báo "VPS trả về cấu hình không hợp lệ" sau khi được duyệt, khi dải mạng của máy có IP của một gateway khác.
+  Mỗi dải mạng nay chỉ nằm ở một peer. Nếu còn bị từ chối, trang Windows ghi rõ lý do.
+- **Bắt tay được nhưng không có Internet.** Máy Windows chế độ client tự thử mỗi phút và báo hỏng ở đâu: chưa bắt tay với gateway, gateway không chuyển ra Internet,
+  hay DNS không trả lời. Trang của máy đó, log của nó và nhật ký Controller đều ghi. Windows làm gateway ghi vào log khi chưa chia sẻ được Internet, kèm lý do.
+- DNS được nhớ riêng cho từng gateway. Trước đây DNS trong mạng nhà của NAS cũng được gợi ý cho thiết bị đi qua gateway khác, nơi không tới được DNS đó.
+
 ## 100
 
 - Bản công khai đầu tiên trên GitHub và Docker Hub.

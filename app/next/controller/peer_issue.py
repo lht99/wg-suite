@@ -382,7 +382,19 @@ def parts(data, kept, own, active):
         # Short keepalive there, so the direct path stays open and comes back quickly.
         peers.append({'wg_ip': gateway['wg_ip'], 'label': gateway['label'] or gateway.get('machine', ''), 'internet': internet, 'live': bool(gateway['endpoint']), 'public_key': gateway['public_key'], 'endpoint': endpoint,
                       'allowed_ips': kept['through'] if internet else [gateway['wg_ip'] + '/32'] + extra.get(gateway['wg_ip'], []), 'keepalive': 2 if internet else 25})
-    return kept, peers, missing
+    return kept, once(peers, data['address']), missing
+
+
+def once(peers, vps):
+    """Every network at one peer only. WireGuard gives it to the last one that names it, but a computer that keeps its
+    own configuration refuses such a list. This happens when the address of another gateway was typed as a network."""
+    taken = set()
+    for peer in reversed(peers):
+        peer['allowed_ips'] = [n for n in dict.fromkeys(peer['allowed_ips']) if n not in taken]
+        taken.update(peer['allowed_ips'])
+    if not peers[0]['allowed_ips']:
+        peers[0]['allowed_ips'] = [vps + '/32']
+    return peers
 
 
 def for_machine(data, ip, key):
