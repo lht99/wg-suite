@@ -19,6 +19,7 @@ import wg_forward
 
 FOLDER = 'wireguard'
 FORWARD = '# wg-suite: forward'  # In the file: also keep the forwarding and NAT rules.
+RELAY = '# wg-suite: relay'  # Also let devices reach each other through this machine.
 NAMES = ['wgs%d' % n for n in range(10)]
 NO_KERNEL = ('Không tạo được interface. '
              'Hãy cài WireGuard cho Windows từ wireguard.com rồi thử lại.')
@@ -97,11 +98,35 @@ def forwarded(path):
     return network(path) if FORWARD in keep.read_tunnel(path).splitlines() else None
 
 
+def relayed(path):
+    """Whether devices reach each other through this interface; None where that is not possible."""
+    if not wg_forward.RELAY or not forwarded(path):
+        return None
+    return RELAY in keep.read_tunnel(path).splitlines()
+
+
+def set_relay(folder, name, on):
+    path = saved(folder).get(name)
+    if path is None or relayed(path) is None:
+        raise Failed('Chỉ bật được trên interface do chương trình này tạo, có rule forward và NAT.')
+    if on and wg_forward.enabled() is False:
+        raise Failed('Máy này đang tắt chuyển tiếp gói tin (ip_forward) nên các máy chưa đi qua đây được. Hãy bật trong hệ điều hành rồi thử lại.')
+    try:
+        if on:
+            wg_forward.ensure(name, network(path), True)
+        else:
+            wg_forward.remove(name, network(path), only_relay=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Failed('Không đổi được rule của %s. Kiểm tra iptables của máy.' % name) from None
+    lines = [l for l in keep.read_tunnel(path).splitlines() if l != RELAY]
+    keep.write_tunnel(path, '\n'.join(([RELAY] if on else []) + lines) + '\n')
+
+
 def rules_complete(folder, name):
     """True or False, or None when no rules are wanted or the firewall cannot be read."""
     path = saved(folder).get(name)
     network = path and forwarded(path)
-    return wg_forward.complete(name, network) if network else None
+    return wg_forward.complete(name, network, bool(relayed(path))) if network else None
 
 
 def refused(folder, name):
@@ -192,7 +217,7 @@ def restore(folder, skip=()):
         network = forwarded(path)
         if network:
             try:
-                wg_forward.ensure(name, network)
+                wg_forward.ensure(name, network, bool(relayed(path)))
             except (OSError, subprocess.SubprocessError):
                 raise Failed('Không bật được chia sẻ mạng cho %s.' % name) from None
     return made

@@ -142,6 +142,13 @@ class FirewallTests(unittest.TestCase):
             calls.clear()
             win.close_port('wgs0')
         self.assertEqual([c[-1] for c in calls], ['name=WG Agent wgs0', 'name=WG Agent wgs0 VPN'])
+        calls.clear()
+        with patch.object(win, 'text_of', netsh), patch('builtins.print'):  # A computer that is only a client.
+            self.assertTrue(win.let_in('wgs0', '10.9.9.0/24', True))
+            self.assertIn('remoteip=10.9.9.0/24', calls[-1])
+            self.assertFalse(any('protocol=UDP' in c for c in calls))
+            self.assertTrue(win.let_in('wgs0', '10.9.9.0/24', False))
+        self.assertEqual(calls[-1][-2:], ['rule', 'name=WG Agent wgs0 VPN'])
 
     def test_a_refusal_is_said(self):
         with patch.object(win, 'text_of', lambda *a, **k: SimpleNamespace(returncode=1, stdout='need administrator', stderr='')), patch('builtins.print') as said:

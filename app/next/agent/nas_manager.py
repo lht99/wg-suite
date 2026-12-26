@@ -159,7 +159,7 @@ def scan():
         row = {'interface': name, 'controller': '%s:%s' % (saved['controller'], saved['port']) if saved else '', 'addresses': found.get(name), 'port': managed.get(name), 'state': 'new',
                'own': name in own, 'rules': wg_tunnel.rules_complete(store.ROOT, name) if name in own else None,
                'firewall': dict(blocked[name], text=firewall_text(blocked[name]), mask=str(ipaddress.ip_network(blocked[name]['network']).netmask)) if blocked.get(name) else None,
-               **({'udp_closed': udp_closed(own[name]), 'network': str(wg_tunnel.network(own[name]) or ''), 'listen_port': wg_tunnel.listen_port(own[name]), 'vps': wg_tunnel.endpoint(own[name]), 'keepalive': store.keepalive(store.ROOT / name / 'agent.db')} if name in own else {})}
+               **({'udp_closed': udp_closed(own[name]), 'network': str(wg_tunnel.network(own[name]) or ''), 'relay': wg_tunnel.relayed(own[name]), 'listen_port': wg_tunnel.listen_port(own[name]), 'vps': wg_tunnel.endpoint(own[name]), 'keepalive': store.keepalive(store.ROOT / name / 'agent.db')} if name in own else {})}
         if name in managed:
             try:
                 status = json.loads((store.ROOT / name / 'health.json').read_text()).get('status')
@@ -288,15 +288,20 @@ def client(form):
     """Switch the VPN of this computer on or off, or take it away."""
     name, action = str(form.get('interface') or ''), form.get('action')
     running = nas_client.RUNNING.get(name)
-    if running is None or action not in ('on', 'off', 'remove'):
+    if running is None or action not in ('on', 'off', 'remove', 'open', 'shut'):
         raise Invalid('Không thấy kết nối này. Hãy tải lại trang.')
     try:
+        if action in ('open', 'shut'):
+            running.let_in(action == 'open')
+            return {'ok': True}
         if action != 'remove':
             running.switch(action == 'on')
             return {'ok': True}
         with LOCK:
             nas_client.stop(name)
             wg_tunnel.delete(store.ROOT, name)
+            if running.data.get('open'):
+                nas_client.LET_IN(name, running.data['config']['network'], False)
             data = store.manager()
             write(dict(data, clients=[c for c in data.get('clients', []) if c != name]))
             nas_client.path_of(name).unlink(missing_ok=True)
@@ -361,6 +366,18 @@ def tune(form):
     return {'ok': True}
 
 
+def relay(form):
+    """Let devices reach each other through this machine, or stop it."""
+    name, on = str(form.get('interface') or ''), form.get('on') is True
+    with LOCK:
+        try:
+            wg_tunnel.set_relay(store.ROOT, name, on)
+        except wg_tunnel.Failed as exc:
+            raise Invalid(str(exc)) from None
+    print('[%s] %s các máy trong VPN kết nối với nhau qua máy này' % (name, 'THÀNH CÔNG: đã cho' if on else 'Đã ngừng cho'), flush=True)
+    return {'ok': True}
+
+
 def delete_interface(form):
     """Only interfaces this program made, and only when no agent uses them."""
     with LOCK:
@@ -416,10 +433,10 @@ def restore(said=set()):
         pass
 
 
-ACTIONS = {'/api/add': add, '/api/remove': remove, '/api/join': join, '/api/delete-interface': delete_interface, '/api/tune': tune, '/api/client': client}
+ACTIONS = {'/api/add': add, '/api/remove': remove, '/api/join': join, '/api/delete-interface': delete_interface, '/api/tune': tune, '/api/client': client, '/api/relay': relay}
 
 
-DONE = {'/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client',
+DONE = {'/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client', '/api/relay': 'đổi việc nối các máy',
         '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/suite/mode': 'đổi chế độ', '/api/suite/switch': 'chuyển bản', '/api/suite/back': 'quay về bản cũ',
         '/api/suite/clean': 'dọn dữ liệu cũ', '/api/suite/prepare': 'sao chép dữ liệu', '/api/suite/test': 'chạy thử bản mới'}
 FIELDS = (('interface', ''), ('action', ''), ('controller', 'VPS'), ('port', 'port'), ('mode', 'chế độ'), ('replace', 'thay cho'), ('listen_port', 'UDP'), ('keepalive', 'keepalive'), ('vps', 'VPS'))

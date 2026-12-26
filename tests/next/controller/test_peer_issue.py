@@ -120,18 +120,34 @@ class IssueTests(unittest.TestCase):
                 con.execute('INSERT INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES(?,?,?,1)', (key, ip, active))
         self.assertEqual(peer_removal.gone('wg0'), [('10.8.0.5', 'GONE')])
 
+    def test_every_other_device_through_the_main_gateway(self):
+        self.nas()
+        both = issue.gateways(DATA) + [{'wg_ip': '10.8.0.5', 'public_key': 'PC', 'label': 'PC', 'endpoint': '203.0.113.9:7', 'version': '', 'machine': 'Windows', 'relay': False}]
+        form = {'label': 'laptop', 'gateway': '10.8.0.3', 'gateway_allowed': '0.0.0.0/0', 'relay': True}
+        with patch.object(issue, 'gateways', return_value=both), patch.object(issue, 'members', lambda ip, key, active: active):
+            both[0]['relay'] = False
+            plain = issue.create(DATA, form)
+            self.assertIn('AllowedIPs = 10.8.0.5/32\n', plain['config'])  # The agent does not do it yet: as before.
+            self.assertIn('AllowedIPs = 10.8.0.0/29\n', plain['config'])
+            both[0]['relay'] = True
+            answer = issue.show(DATA, plain['wg_ip'], issue.listed()[0]['public_key'])
+        self.assertIn('AllowedIPs = 10.8.0.1/32\n', answer['config'])
+        self.assertIn('AllowedIPs = 10.8.0.3/32, 0.0.0.0/0, 10.8.0.0/29\n', answer['config'])
+        self.assertEqual(answer['config'].count('[Peer]'), 2)
+        self.assertEqual((answer['settings']['relay'], answer['settings']['allowed'], answer['settings']['through']), (True, '10.8.0.0/29', '0.0.0.0/0'))  # The form shows what was chosen.
+
     def test_change(self):
         self.nas()
         first = issue.create(DATA, {'label': 'a', 'gateways': []})
         key = issue.listed()[0]['public_key']
-        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'allowed': '10.8.0.0/29', 'through': ''})
+        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'allowed': '10.8.0.0/29', 'through': ''})
         form = {'label': 'b', 'new_ip': '10.8.0.6', 'dns': '192.168.7.7', 'gateway': '10.8.0.3', 'gateway_allowed': '192.168.5.0/24'}
         answer = issue.change(DATA, first['wg_ip'], key, form)
         private = lambda a: a['config'].split('PrivateKey = ')[1].split('\n')[0]
         self.assertEqual((answer['wg_ip'], answer['label'], private(answer)), ('10.8.0.6', 'b', private(first)))
         self.assertEqual(self.wg[key], '10.8.0.6/32')
         self.assertIn('AllowedIPs = 10.8.0.3/32, 192.168.5.0/24, 192.168.7.7/32\n', answer['config'])
-        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
+        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
         self.assertEqual(issue.show(DATA, '10.8.0.6', key), answer)
         from modules import gateway_manager
         with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)):

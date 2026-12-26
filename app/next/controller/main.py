@@ -686,7 +686,7 @@ def outside_address(header):
 
 def wireguard():
     """The interface and its live counters."""
-    data = config()
+    data, own = config(), wg_tunnel.saved(STATE)
     row = interface_row(data)
     try:
         peers = peer_issue.traffic(data['interface']) if row else {}
@@ -694,7 +694,7 @@ def wireguard():
         row, peers = None, {}
     return {'running': row is not None, 'interface': data['interface'], 'address': data['address'], 'network': data['network'], 'now': int(time.time()),
             'udp_port': row['udp_port'] if row else 0, 'public_key': row['public_key'] if row else '', 'host': data['public_host'],
-            'own': data['interface'] in wg_tunnel.saved(STATE), 'blocked': firewall_state(), 'peers': peers}
+            'own': data['interface'] in own, 'relay': wg_tunnel.relayed(own[data['interface']]) if data['interface'] in own else None, 'blocked': firewall_state(), 'peers': peers}
 
 
 def interface_port(form):
@@ -705,6 +705,14 @@ def interface_port(form):
         host.forget()
     audit('interface_port', data['address'], {'port': port})
     return {'udp_port': port}
+
+
+def interface_relay(form):
+    data, on = config(), form.get('on') is True
+    with LOCK:
+        wg_tunnel.set_relay(STATE, data['interface'], on)
+    audit('web_action', data['address'], {'text': ('Đã cho' if on else 'Đã ngừng cho') + ' các máy trong VPN kết nối với nhau qua VPS'})
+    return {'relay': on}
 
 
 def interface_restart(form):
@@ -1159,7 +1167,7 @@ POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': i
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-repo': 'nơi lấy bản mới', '/api/release-fetch': 'tải bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
-             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface',
+             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/release': 'file bản mới', '/api/account': 'tài khoản', '/api/stop-managing': 'việc ngừng quản lý interface'}
 
 
@@ -1185,7 +1193,7 @@ def web_action(text):
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine,
-                   '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/clean-peers': clean_peers}
+                   '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers}
 
 
 class Handler(admin_api.Handler):

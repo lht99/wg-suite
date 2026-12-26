@@ -224,6 +224,15 @@ def versions():
         return {}
 
 
+def relays():
+    """Gateways through which devices reach each other, as their agents said."""
+    try:
+        reports = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
+        return {ip for ip, r in reports.items() if isinstance(r, dict) and r.get('relay') is True}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def name(ip, key, label):
     """The name of any machine, shown wherever it appears."""
     label = ' '.join(str(label or '').split())
@@ -254,12 +263,12 @@ def gateways(data):
         labels = {}
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
             labels = {(r[0], r[1]): r[2] for r in con.execute('SELECT wg_ip,public_key,label FROM admin_api_labels')}
-    result, reported = [], versions()
+    result, reported, relay = [], versions(), relays()
     for ip, key in found:
         endpoint, stamp = seen.get(key, {}).get('endpoints', ''), seen.get(key, {}).get('latest-handshakes', '0')
         known = ':' in endpoint and stamp.isdigit() and 0 < int(stamp) and now - int(stamp) <= 300
         result.append({'wg_ip': ip, 'public_key': key, 'label': labels.get((ip, key), ''), 'endpoint': endpoint if known else '',
-                       'version': reported.get(ip, ''), 'machine': machine(reported.get(ip, ''))})
+                       'version': reported.get(ip, ''), 'machine': machine(reported.get(ip, '')), 'relay': ip in relay})
     return sorted(result, key=lambda g: ipaddress.ip_address(g['wg_ip']))  # The lowest address is the one suggested for the Internet.
 
 
@@ -342,7 +351,7 @@ def wanted_settings(data, form, active, before=None):
         dns = '1.1.1.1'  # The DNS of the place where the phone is cannot be reached through the tunnel.
     known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
     follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
-    return label, {'follow': follow, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known}
+    return label, {'follow': follow, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known}
 
 
 def create(data, form):
@@ -372,7 +381,13 @@ def parts(data, kept, own, active):
     vps, missing = server(data), []
     old = kept
     kept, extra = follow_default(data, kept, own, active)
+    main = next((g for g in own if g['wg_ip'] == kept['gateway']), None)
     known = dict(kept.get('endpoints') or {}, **({old['gateway']: old['endpoint']} if old.get('endpoint') else {}))
+    relay = bool(kept.get('relay') and main and main.get('relay') and (main['endpoint'] or known.get(main['wg_ip'])))
+    if relay:  # Every other device is reached through the main gateway; only the VPS itself stays direct.
+        inside = ipaddress.ip_network(data['network'])
+        there = [n for n in kept['allowed'] if ipaddress.ip_network(n).version != 4 or not ipaddress.ip_network(n).subnet_of(inside)]
+        own, kept = [main], dict(kept, allowed=[data['address'] + '/32'] + there, through=kept['through'] + [data['network']])
     peers = [{'wg_ip': data['address'], 'label': 'VPS', 'internet': False, 'live': True, 'public_key': vps['public_key'], 'endpoint': vps['endpoint'], 'allowed_ips': kept['allowed'], 'keepalive': 25}]
     for gateway in sorted(own, key=lambda g: g['wg_ip'] != kept['gateway']):  # The one for the Internet first.
         internet, endpoint = gateway['wg_ip'] == kept['gateway'], gateway['endpoint'] or known.get(gateway['wg_ip'], '')
@@ -407,6 +422,7 @@ def for_machine(data, ip, key):
 
 def render(data, ip, label, private, kept, own, active):
     """The configuration as it should be now: every gateway that the client belongs to, with current addresses."""
+    given = follow_default(data, kept, own, active)[0]  # As the user chose it; a relay changes it for the configuration only.
     kept, peers, missing = parts(data, kept, own, active)
     shown = [{k: p[k] for k in ('wg_ip', 'label', 'internet')} for p in peers[1:]]
     text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s' % (private, ip, 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
@@ -420,8 +436,8 @@ def render(data, ip, label, private, kept, own, active):
     return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s.conf' % ip.rpartition('.')[2],
             'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, 'settings': {
                 'gateways': [g['wg_ip'] for g in own],
-                'gateway': kept['gateway'], 'dns': kept['dns'], 'allowed': ', '.join(kept['allowed']),
-                'through': ', '.join(n for n in kept['through'] if n not in (kept['gateway'] + '/32', kept['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn}}
+                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'allowed': ', '.join(given['allowed']),
+                'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn}}
 
 
 def stored(ip, key):

@@ -159,6 +159,11 @@ async function load() {
       box.style.gridColumn = "1 / -1"; box.append(el("summary", "Port, keepalive và địa chỉ VPS")); port.value = i.listen_port; keep.value = i.keepalive ?? 2; b.hidden = i.keepalive === null; port.inputMode = keep.inputMode = "numeric"; a.append(port); b.append(keep); pair.append(a, b); const vps = el("input"), c = el("label", "Địa chỉ VPS (WireGuard)"); vps.value = i.vps; vps.spellcheck = false; c.append(vps, el("small", "Chỉ sửa khi VPS chuyển sang IP hoặc tên miền khác.")); c.hidden = !i.vps;
       save.onclick = () => (port.value === String(i.listen_port) || confirm("Đổi port?\n\nNhớ mở port UDP mới trên firewall và router của NAS. Thiết bị có địa chỉ cũ của NAS có thể phải sửa config.")) &&
         busy(save, "Đang lưu…", async () => { await call("tune", {interface: i.interface, listen_port: port.value, keepalive: keep.value, vps: vps.value.trim()}); await load(); });
+      if (i.relay !== null) {
+        const via = el("button", i.relay ? "Ngừng cho các máy kết nối với nhau" : "Cho các máy trong VPN kết nối với nhau", i.relay ? "quiet" : ""); use.append(via); if (i.relay) info.append(el("small", "Các máy trong VPN kết nối được với nhau qua máy này", "ok"));
+        via.onclick = () => (i.relay || confirm("Cho các máy trong VPN kết nối với nhau qua máy này?\n\nMáy này chuyển tiếp tới mọi thiết bị nó thấy, ví dụ Remote Desktop từ laptop tới PC. Máy nhận thấy IP của máy này thay vì IP của máy gọi, nên quyền theo từng gateway không áp dụng cho đường này.")) &&
+          busy(via, "Đang lưu…", async () => { await call("relay", {interface: i.interface, on: !i.relay}); await load(); });
+      }
       box.append(pair, c, el("p", "Số nhỏ như 2 giữ đường punch luôn mở và nối lại nhanh hơn, nhưng điện thoại tốn pin hơn. Kết nối tới VPS dùng 25 giây."), save); row.append(box);
     }
     return [row, i.port];
@@ -192,6 +197,8 @@ function clientRow(i) {
   info.append(el("small", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : ""), cls), ...(c.message ? [el("small", c.message, "warn")] : []), ...(c.on && c.internet ? [el("small", c.internet, "bad")] : []), el("small", `${i.interface} · IP ${c.address} · Controller ${c.host}:${c.port}${c.dns ? " · DNS " + c.dns : ""}`));
   const button = (words, kind, action, ask) => { const b = el("button", words, kind); b.onclick = () => (!ask || confirm(ask)) && busy(b, "Đang làm…", async () => { await call("client", {interface: i.interface, action}); await load(); }); use.append(b); };
   if (c.state !== "gone" && c.state !== "paused") button(c.on ? "Tắt VPN" : "Bật VPN", c.on ? "" : "main", c.on ? "off" : "on");
+  button(c.open ? "Không cho máy khác vào" : "Cho máy khác vào", "quiet", c.open ? "shut" : "open", c.open ? "" : "Cho các máy trong VPN kết nối tới máy này?\n\nMở tường lửa Windows cho cả dải VPN, ví dụ Remote Desktop và chia sẻ file. Remote Desktop vẫn phải được bật trong Windows, và tài khoản phải có mật khẩu.");
+  if (c.open) info.append(el("small", "Máy trong VPN được kết nối tới máy này", "ok"));
   const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);
   button("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa.");
   const list = el("details"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("summary", `${c.peers.length} peer, ${c.peers.filter(p => p.connected).length} đang kết nối`));

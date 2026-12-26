@@ -31,6 +31,7 @@ FILE = 'client.json'
 EVERY, OUTSIDE_AFTER, TRIAL, PAUSE, LOOK_EVERY = 5, 3, 120, 300, 60
 RUNNING = {}
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
+LET_IN = lambda name, network, on: False  # Windows Firewall: other devices of the VPN may connect to this computer.
 HOST = r'[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?'
 
 
@@ -353,6 +354,12 @@ class Client(threading.Thread):
         self.log('Đã bật VPN' if on else 'Đã tắt VPN')
         self.wake.set()
 
+    def let_in(self, on):
+        with self.lock:
+            if not LET_IN(self.label, self.data['config']['network'], on):
+                raise wg_tunnel.Failed('Không đổi được Windows Firewall. Xem file log.')
+            self.save(open=on)
+
     def view(self):
         data = self.data
         try:
@@ -360,7 +367,7 @@ class Client(threading.Thread):
         except (OSError, ValueError, subprocess.SubprocessError):
             live = {}
         now = time.time()
-        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'host': data['host'], 'port': data['port'],
+        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'],
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'],
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}

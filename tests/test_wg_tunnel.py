@@ -83,7 +83,7 @@ class TunnelTests(unittest.TestCase):
 
     def test_rules_follow_the_interface(self):
         machine, calls = self.machine(), []
-        with patch.object(tunnel.wg_forward, 'ensure', lambda n, net: calls.append(('ensure', n, str(net)))), \
+        with patch.object(tunnel.wg_forward, 'ensure', lambda n, net, relay=False: calls.append(('ensure', n, str(net)))), \
                 patch.object(tunnel.wg_forward, 'remove', lambda n, net: calls.append(('remove', n, str(net)))):
             tunnel.create(self.folder, '10.66.0.1/24', forward=True)
             tunnel.create(self.folder, '10.67.0.1/24')
@@ -92,6 +92,29 @@ class TunnelTests(unittest.TestCase):
             tunnel.delete(self.folder, 'wgs0')
             tunnel.delete(self.folder, 'wgs1')
         self.assertEqual(calls, [(a, 'wgs0', '10.66.0.0/24') for a in ('ensure', 'ensure', 'remove')])
+
+    def test_relay_is_kept_in_the_file(self):
+        machine, calls = self.machine(), []
+        note = lambda word: lambda n, net, *more, **named: calls.append((word, n, *more, *named.items()))
+        with patch.object(tunnel.wg_forward, 'ensure', note('ensure')), patch.object(tunnel.wg_forward, 'remove', note('remove')), patch.object(tunnel.wg_forward, 'enabled', lambda: True):
+            tunnel.create(self.folder, '10.66.0.1/24', forward=True)
+            tunnel.create(self.folder, '10.67.0.1/24')
+            path = lambda name: tunnel.saved(self.folder)[name]
+            self.assertEqual((tunnel.relayed(path('wgs0')), tunnel.relayed(path('wgs1'))), (False, None))
+            before = tunnel.keep.read_tunnel(path('wgs0'))
+            tunnel.set_relay(self.folder, 'wgs0', True)
+            tunnel.set_relay(self.folder, 'wgs0', True)
+            self.assertEqual((tunnel.relayed(path('wgs0')), tunnel.keep.read_tunnel(path('wgs0')).count(tunnel.RELAY)), (True, 1))
+            self.assertIsNotNone(tunnel.forwarded(path('wgs0')))
+            calls.clear()
+            tunnel.restore(self.folder)  # Also after a restart of the machine.
+            self.assertEqual(calls, [('ensure', 'wgs0', True)])
+            tunnel.set_relay(self.folder, 'wgs0', False)
+            self.assertEqual((calls[-1], tunnel.keep.read_tunnel(path('wgs0'))), (('remove', 'wgs0', ('only_relay', True)), before))
+            with self.assertRaises(tunnel.Failed):
+                tunnel.set_relay(self.folder, 'wgs1', True)
+            with patch.object(tunnel.wg_forward, 'enabled', lambda: False), self.assertRaises(tunnel.Failed):
+                tunnel.set_relay(self.folder, 'wgs0', True)
 
     def test_change_port(self):
         machine = self.machine()

@@ -182,6 +182,16 @@ def open_ports(folder):
             open_port(path.stem, port[1])
 
 
+def let_in(name, network, on):
+    """Other devices of the VPN may connect to this computer, or no longer."""
+    if on:
+        return allow(name, network=network)
+    rule = next(iter(rules(name, network=network)))
+    text_of(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', 'name=' + rule])
+    print('Đã bỏ rule cho dải VPN vào máy này qua ' + name, flush=True)
+    return True
+
+
 def close_port(name):
     for rule in rules(name, 1, 'x'):
         text_of(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', 'name=' + rule])

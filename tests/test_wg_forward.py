@@ -51,6 +51,21 @@ class ForwardTests(unittest.TestCase):
         forward.remove('wgs0', '10.66.0.0/24')
         self.assertEqual(legacy, self.before)
 
+    def test_relay(self):
+        net, legacy = '10.66.0.0/24', self.firewall.rules['iptables-legacy']
+        rule = ('nat', 'POSTROUTING', '-s 10.66.0.0/24 -o wgs0 -j MASQUERADE')
+        forward.ensure('wgs0', net)
+        self.assertNotIn(rule, legacy)
+        self.assertFalse(forward.complete('wgs0', net, True))
+        self.assertTrue(forward.ensure('wgs0', net, True))
+        self.assertIn(rule, legacy)
+        forward.remove('wgs0', net, only_relay=True)
+        self.assertNotIn(rule, legacy)
+        self.assertTrue(forward.complete('wgs0', net))
+        forward.ensure('wgs0', net, True)
+        forward.remove('wgs0', net)
+        self.assertEqual(legacy, self.before)
+
     def test_unreadable_firewall(self):
         self.firewall.broken = ('iptables-legacy',)
         forward.ensure('wgs0', '10.66.0.0/24')

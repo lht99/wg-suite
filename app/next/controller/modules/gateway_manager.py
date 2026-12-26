@@ -14,15 +14,16 @@ def sent_through(con, gateway):
     if 'issued_secrets' not in peer_removal.tables(con):
         return {}
     try:
-        default = (settings.read('settings.json') or {}).get('default_gateway', '')
+        data = settings.read('settings.json') or {}
     except (OSError, ValueError):
-        default = ''
+        data = {}
+    default = data.get('default_gateway', '')
     result = {}
     for key, text in con.execute('SELECT public_key,settings FROM issued_secrets'):
         kept = json.loads(text)
         chosen = kept.get('gateway')
         if chosen and (default if default and kept.get('follow', True) else chosen) == gateway:
-            result[key] = [n for n in kept.get('through', ()) if n not in (chosen + '/32', gateway + '/32')]
+            result[key] = [n for n in kept.get('through', ()) if n not in (chosen + '/32', gateway + '/32')] + ([data['network']] if kept.get('relay') and data.get('network') else [])
     return result
 
 

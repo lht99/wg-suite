@@ -12,6 +12,7 @@ import time
 
 EVERY = 300  # Seconds between real checks: starting PowerShell is slow.
 MISSING = 'Windows này chưa có NetNat. Bật tính năng Hyper-V hoặc Containers rồi khởi động lại máy.'
+RELAY = False  # NetNat cannot send a packet back into the tunnel that it came from.
 _STATE = {}  # name -> (time, complete, reason)
 
 COMMON = '''$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -72,7 +73,7 @@ def status(name, network, fresh=False):
     return known[1], known[2]
 
 
-def ensure(name, network):
+def ensure(name, network, relay=False):
     known = _STATE.get(name)
     if known and time.monotonic() - known[0] <= EVERY:
         return False
@@ -97,7 +98,7 @@ def forget(name):
     _STATE.pop(name, None)
 
 
-def complete(name, network):
+def complete(name, network, relay=False):
     return status(name, network)[0]
 
 

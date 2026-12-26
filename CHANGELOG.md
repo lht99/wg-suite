@@ -1,5 +1,13 @@
 # Thay đổi
 
+## 103
+
+- **Các máy trong VPN kết nối với nhau qua gateway**, ví dụ Remote Desktop từ laptop tới PC. Trước đây hai máy cùng nối được tới NAS vẫn không tới được nhau, vì máy nhận
+  bỏ gói mang IP của máy kia khi gói đến từ NAS. Bật ở trang agent của NAS: **Cho các máy trong VPN kết nối với nhau**, hoặc trên Controller: Cài đặt → Interface.
+  Máy nhận thấy IP của gateway thay vì IP của máy gọi. Agent Windows chưa làm được việc này vì NAT của Windows không hỗ trợ.
+- Khi thêm, sửa thiết bị có mục **Tới các máy khác trong VPN cũng qua gateway này**: config chỉ còn VPS và gateway chính.
+- Máy Windows chế độ client có nút **Cho máy khác vào**, mở tường lửa Windows cho dải VPN.
+
 ## 102
 
 - **Ngừng quản lý interface hiện tại**, ở Cài đặt → Interface, không cần chuyển VPS. Trang bắt tải bản sao lưu trước, gõ XOA, rồi quay về bước chọn interface có sẵn hoặc tạo mới.

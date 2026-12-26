@@ -47,6 +47,16 @@ class AckTests(unittest.TestCase):
         self.send([self.peer(P5, "100.100.100.5/32")])
         self.assertEqual(self.routes()[P5]["previous"], "10.0.0.0/8,100.100.100.5/32")
 
+    def test_relay_is_remembered(self):
+        import peer_issue
+        for given, said in ((True, {IP}), ("yes", set()), (True, {IP}), (None, set())):
+            self.send([self.peer(P5)], **({} if given is None else {"relay": given}))
+            self.assertEqual({ip for ip, r in json.loads(self.path.read_text())["reports"].items() if r["relay"]}, said)
+        self.send([self.peer(P5)], relay=True)
+        with patch.object(peer_issue, "DATA", self.path.parent):
+            self.path.replace(self.path.with_name("controller-agent-acks.json"))
+            self.assertEqual(peer_issue.relays(), {IP})
+
     def test_errors_and_results_reach_the_journal(self):
         import sqlite3
         from modules import applied, gateway_db

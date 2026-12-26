@@ -79,7 +79,7 @@ sub(AGENT / 'nas_chain.py', ("    elif (report or {}).get('refused'):\n        a
 sub(AGENT / 'nas_tabs.py', ("        'gateway': ('Internet và firewall', '/gateway'), 'install'", "        'install'"), ("    if selected == 'rules':  # Now part of the gateway page.\n        selected = 'gateway'\n", ''))
 sub(AGENT / 'nas_manager.py',
     ("    print('MÃ CÀI ĐẶT:", "    print('MÃ CÀI ĐẶT:"),
-    ("import wg_tunnel\n", "import wg_tunnel\nimport win\nimport win_routes\nnas_client.BESIDE = win_routes.beside\n"),
+    ("import wg_tunnel\n", "import wg_tunnel\nimport win\nimport win_routes\nnas_client.BESIDE = win_routes.beside\nnas_client.LET_IN = win.let_in\n"),
     ("'rules': wg_tunnel.rules_complete(store.ROOT, name) if name in own else None,", "'rules': wg_tunnel.rules_complete(store.ROOT, name) if name in own else None, 'why': wg_forward.reason(name), 'windows_firewall': firewall_view(name, own.get(name)) if name in managed else None,"),
     ("def scan():\n", '''def firewall_view(name, path):
     try:
@@ -206,7 +206,7 @@ def bring_back(form):
 
 
 def delete_interface(form):"""),
-    ("'/api/client': client}", "'/api/client': client, '/api/retire': retire, '/api/bring-back': bring_back}"),
+    ("'/api/relay': relay}", "'/api/relay': relay, '/api/retire': retire, '/api/bring-back': bring_back}"),
     ("{'step': 'interfaces', 'version'", "{'step': 'interfaces', 'retired': [r['interface'] for r in store.manager().get('retired', [])], 'version'"))
 sub(AGENT / 'nas_manager.html', ('      use.append(label, pick);\n', """      use.append(label, pick);
       if (data.interfaces.some(x => x.own && x.port && x.state === "ok")) {

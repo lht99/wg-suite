@@ -11,6 +11,7 @@ from pathlib import Path
 import shlex
 import subprocess
 
+RELAY = True  # Devices can reach each other through this machine, see relay_rule().
 BACKENDS = ('iptables-nft', 'iptables-legacy')
 _CHOSEN = []
 
@@ -43,6 +44,12 @@ def rules(name, network):
             (('-t', 'nat'), 'POSTROUTING', ('-s', network, '!', '-o', name, '-j', 'MASQUERADE')))
 
 
+def relay_rule(name, network):
+    """What goes from one device to another through this machine gets this machine's own VPN address. The other device
+    may have the sender as a direct peer, and WireGuard drops a packet that arrives through any peer but that one."""
+    return ('-t', 'nat'), 'POSTROUTING', ('-s', str(network), '-o', name, '-j', 'MASQUERADE')
+
+
 def present(tool, table, chain, rule):
     try:
         run(tool, *table, '-C', chain, *rule)
@@ -53,29 +60,29 @@ def present(tool, table, chain, rule):
         raise
 
 
-def ensure(name, network):
+def ensure(name, network, relay=False):
     """Add what is missing. True when something was added."""
     tool, added = backend(), False
-    for table, chain, rule in rules(name, network):
+    for table, chain, rule in rules(name, network) + ((relay_rule(name, network),) if relay else ()):
         if not present(tool, table, chain, rule):
             run(tool, *table, '-I', chain, '1', *rule)
             added = True
     return added
 
 
-def remove(name, network):
+def remove(name, network, only_relay=False):
     tool = backend()
-    for table, chain, rule in rules(name, network):
+    for table, chain, rule in (() if only_relay else rules(name, network)) + (relay_rule(name, network),):
         for _ in range(5):  # A copy may exist if two programs added it in the same moment.
             if not present(tool, table, chain, rule):
                 break
             run(tool, *table, '-D', chain, *rule)
 
 
-def complete(name, network):
+def complete(name, network, relay=False):
     """True, False, or None when the firewall cannot be read."""
     try:
-        return all(present(backend(), *rule) for rule in rules(name, network))
+        return all(present(backend(), *rule) for rule in rules(name, network) + ((relay_rule(name, network),) if relay else ()))
     except (OSError, subprocess.SubprocessError):
         return None
 

@@ -26,6 +26,7 @@ from modules.wg_apply import ERRORS, apply
 from modules.wg_dump import dump, recent
 import store
 from version import VERSION, clean
+import wg_tunnel
 
 
 cfg = store.load_config()
@@ -545,6 +546,15 @@ def observed_peers():
     return peers[:256]
 
 
+def relays():
+    """Whether devices reach each other through this machine. The Controller offers that way only then."""
+    try:
+        path = wg_tunnel.saved(store.ROOT).get(cfg["interface"])
+        return bool(path and wg_tunnel.relayed(path))
+    except (OSError, ValueError):
+        return False
+
+
 def report_peer_status():
     """Send peer status. A Controller without AllowedIPs support rejects unknown
     fields, so repeat the report in the older format and try again later."""
@@ -555,6 +565,7 @@ def report_peer_status():
             "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
             "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers,
             **({"problems": problems()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 94 else {}),
+            **({"relay": relays()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 103 else {}),
         }, SESSION["key"])
         return request_controller(request, cfg["controller"], cfg["port"]).get("status") == "ok"
     peers = observed_peers()
