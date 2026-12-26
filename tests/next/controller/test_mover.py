@@ -99,6 +99,8 @@ class MoverTests(unittest.TestCase):
         mover.serve(self.ask('running', arrived=['10.9.9.2']))
         self.assertIsNone(mover.instruction())  # Not before this VPS reached it.
         with socket.socket() as controller:
+            if os.name == 'posix':  # Like the real server: the port was in use a moment ago.
+                controller.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             controller.bind(('127.0.0.1', self.wanted['port']))
             controller.listen()
             threading.Thread(target=self.controller, args=(controller,), daemon=True).start()
