@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WG Controller</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#101827;color:#e2e8f0;font:15px system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:28px 18px}h1{margin:0;color:#fff}h2{font-size:19px;margin:0 0 14px}p{color:#aab9ce}.panel{background:#192538;border:1px solid #314158;border-radius:12px;padding:18px;margin:16px 0}button,input,select{font:inherit;border:1px solid #41536c;border-radius:7px;padding:9px;background:#101827;color:inherit}button{cursor:pointer;background:#24466d}button:hover{background:#315b8a}.danger{background:#682e38}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px 6px;border-bottom:1px solid #314158}th{color:#9fb2cb}td button{margin:2px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row input{flex:1;min-width:130px}#notice{min-height:24px;color:#8dd9b5;overflow-wrap:anywhere}.muted{color:#aab9ce;font-size:13px}.scroll{overflow:auto}code{color:#b5d4ff}
+  </style>
+  <style>
+    main{padding:18px 14px}h2{font-size:16px;margin:0 0 10px}.panel{padding:13px;margin:10px 0;border-radius:10px}
+    .gatewayCards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
+    .gatewayCard{background:#101d2e;border:1px solid #30455e;border-radius:9px;padding:10px;min-width:0}
+    .gatewayCard.selected{border-color:#60a5fa;box-shadow:0 0 0 1px #60a5fa55}
+    .gatewayCard button{width:100%;text-align:left;background:transparent;border:0;padding:0}
+    .gatewayTitle{display:flex;justify-content:space-between;gap:6px;align-items:center;font-weight:600}
+    .online{color:#8dd9b5;font-size:12px}.gatewayMeta{font-size:12px;color:#aab9ce;margin-top:5px}
+    .compactDetails{margin-top:6px;color:#aab9ce;font-size:13px}.compactDetails summary,.fold summary{cursor:pointer}
+    .fold>summary{font-weight:600;color:#e2e8f0}.fold[open]>summary{margin-bottom:12px}
+    .detailGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px}
+    .detailItem{background:#101d2e;border-radius:6px;padding:7px;font-size:13px;overflow-wrap:anywhere}
+    .detailItem small{display:block;color:#aab9ce;margin-bottom:3px}
+    .overviewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;margin-bottom:10px}
+    .trafficTotal{font-size:18px;font-weight:700;color:#dbeafe}.trafficTotal small{display:block;font-size:12px;font-weight:400;color:#aab9ce}
+    #notice{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:20;width:max-content;max-width:min(640px,92vw);background:#22344d;border:1px solid #41536c;border-radius:9px;padding:10px 14px;cursor:pointer}#notice:empty{display:none}td,th{padding:7px 5px}button,input,select{padding:7px}
+    .pageHeader{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+    .gatewayAddress{font-size:13px;color:#aab9ce;margin:4px 0;overflow-wrap:anywhere}.gatewayAddress b{color:#dbeafe;user-select:all}
+    .onlineList summary{color:#8dd9b5;cursor:pointer;font-size:13px}.onlineList div{padding:3px 0;color:#cbd5e1}
+    .statusSources{min-width:120px;vertical-align:middle}.statusSources .sourceStatus{display:flex;width:max-content;max-width:100%;align-items:center;gap:3px;margin:3px 0}
+    .sourceStatus{display:flex;align-items:center;gap:3px;font-size:12px;white-space:nowrap;margin:0}
+    .sourceStatus.controller .presenceDot.online{background:#52d99b;box-shadow:0 0 8px #52d99b}
+    .sourceStatus.gateway .presenceDot.online{background:#ffd65a;box-shadow:0 0 8px #ffd65a}
+    .gatewayButton{width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:#101827}
+    .keyDetails{width:100px;max-width:100px;font-size:12px}
+    .keyDetails summary{cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b5d4ff}
+    .keyDetails[open]{width:140px;max-width:140px}
+    .keyDetails code{display:block;overflow-wrap:anywhere;white-space:normal}
+    .presenceDot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:#64748b}
+    .presenceDot.online{background:#b9f34a;box-shadow:0 0 8px #adf04c}
+    .presenceTraffic{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 0;background:#64748b}
+    .presenceTraffic.active{background:#38bdf8;box-shadow:0 0 8px #38bdf8;animation:presencePulse 1.1s ease-in-out infinite}
+    @keyframes presencePulse{50%{opacity:.55;transform:scale(.88)}}
+    @media(prefers-reduced-motion:reduce){.presenceTraffic.active{animation:none}}
+    .tabs{display:flex;gap:4px;border-bottom:1px solid #314158;margin-top:12px;overflow-x:auto}
+    .tabs a{color:#aab9ce;text-decoration:none;padding:9px 12px;white-space:nowrap;border-bottom:2px solid transparent}
+    .tabs a[aria-current]{color:#fff;border-color:#60a5fa}.enrollBanner{display:block;background:#5c4215;color:#ffe2b3;border-radius:9px;padding:11px 14px;margin:12px 0 0}#navEnroll:not(:empty),#navIssues:not(:empty){background:#7a4d12;color:#ffe2b3;border-radius:9px;padding:1px 7px;font-size:12px}
+    .row>h2{margin:0}.issueSummary{font-size:13px;color:#aab9ce}.issueSummary.good{color:#8dd9b5}.issueSummary.bad{color:#ffd18c}
+    .issue{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:12px 0;border-top:1px solid #314158}
+    #issues:not(:empty){margin-top:10px}.issue>div{flex:1 1 260px;min-width:0}.issue p{margin:4px 0 0;font-size:14px}.issue strong{overflow-wrap:anywhere}
+    .issue>div>span{font-size:12px;border-radius:6px;padding:2px 7px;margin-right:8px;background:#26374e;color:#c4d3e7}
+    .issue.critical>div>span{background:#682e38;color:#ffd5d5}.issue.warning>div>span{background:#5c4215;color:#ffe2b3}
+    .state-bad{color:#ff9c9c}.usingRoutes{margin-top:4px;max-width:260px}.usingRoutes small{display:block;overflow-wrap:anywhere}
+    .state-ok{color:#8dd9b5}.state-old{color:#ffd18c}
+    html{scrollbar-gutter:stable}html:has(dialog[open]){overflow:hidden}
+    dialog{background:#192538;color:inherit;border:1px solid #41536c;border-radius:12px;padding:0;width:min(780px,94vw)}dialog::backdrop{background:#0009}
+    .dialogFrame{display:flex;flex-direction:column;max-height:92vh}#configBody p{margin:8px 0}#peerDialogBody,#configBody{overflow:auto;padding:4px 18px 16px;flex:1;min-height:0}
+    .dialogHead,.dialogFoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px}
+    .dialogHead{border-bottom:1px solid #314158}.dialogHead h2{margin:0;overflow-wrap:anywhere}.dialogFoot{border-top:1px solid #314158;min-height:58px}
+    #peerDialogNotice{flex:1;font-size:14px;overflow-wrap:anywhere}#peerSave{background:#12664f}button:disabled{opacity:.5;cursor:default}
+    #peerDialog h3{font-size:15px;margin:18px 0 6px}#peerDialog p{margin:0 0 6px}
+    .peerFields{display:grid;gap:10px;margin-top:12px}.peerFields label{font-size:13px;color:#aab9ce}.peerFields input{display:block;width:100%;margin-top:4px;font-size:15px;color:#e2e8f0}
+    .permissionRow{display:grid;grid-template-columns:minmax(190px,1fr) minmax(0,2fr);gap:4px 12px;align-items:center;padding:10px 0;border-bottom:1px solid #314158}
+    .permissionName{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}label.permissionName{cursor:pointer;min-height:36px}.permissionName input{width:18px;height:18px;flex:none}
+    .permissionRow>input{width:100%;min-width:0}.permissionRow>input:disabled{opacity:.45}.permissionRow>small{grid-column:2;overflow-wrap:anywhere;min-height:18px}
+    @media(max-width:600px){.permissionRow{grid-template-columns:minmax(0,1fr)}.permissionRow>small{grid-column:1}#peerDialogBody,.dialogHead,.dialogFoot{padding-left:12px;padding-right:12px}}
+    :focus-visible{outline:2px solid #60a5fa;outline-offset:2px}[aria-invalid=true]{border-color:#ff9c9c}
+    .solo .nasOnly,body:not(.solo) .soloOnly{display:none!important}.big{font-size:19px;font-weight:700}.usage small{display:block;color:#aab9ce}.usage{font-variant-numeric:tabular-nums;white-space:nowrap}tr.paused td:not(:last-child){opacity:.55}
+    .shareOnce{display:flex;gap:7px;align-items:center}.shareWarn{color:#ffd18c}.primary{background:#12664f;border-color:#24876c}
+    .grow{flex:1}.plainLink{border:1px solid #41536c;border-radius:7px;padding:7px 12px;text-decoration:none;color:#e2e8f0}.filters{margin:10px 0}#peers td:first-child b{display:block}#peers td:first-child small{color:#aab9ce}#peers td:last-child{text-align:right;min-width:0}
+    .moreActions{display:inline-block;text-align:right}.moreActions summary{display:inline-block;cursor:pointer;border:1px solid #41536c;border-radius:7px;padding:7px 11px;list-style:none}.moreActions summary::-webkit-details-marker{display:none}.moreActions[open]{display:block;margin-top:4px}h3{font-size:14px;margin:14px 0 6px}
+    [hidden]{display:none!important}.pageHeader{align-items:center}a{color:#91c5ff}.advanced{margin-top:16px}.advanced>summary{cursor:pointer;padding:8px 2px}
+    .addPeer{background:#12664f;border:1px solid #24876c;border-radius:7px;padding:7px 12px;color:#fff;text-decoration:none}
+  </style>
+</head>
+<body><main>
+  <div class="pageHeader"><h1>WG Controller <small id="appVersion" class="muted" style="font-size:14px;font-weight:400"></small></h1><button id="logout" type="button">Đăng xuất</button></div>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <nav class="tabs" aria-label="Mục chính"><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/settings#agents" data-tab="agents">NAS <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
+  <a id="enrollBanner" class="enrollBanner" href="/settings#agents" hidden></a>
+  <section class="panel" data-view="overview"><div class="row"><h2>Việc cần xử lý</h2>
+    <span id="issueSummary" class="issueSummary" role="status">Đang kiểm tra…</span></div><div id="issues"></div>
+  </section>
+  <section class="panel" data-view="overview"><div class="row"><h2>WireGuard <span id="wgState" class="muted"></span></h2><span class="grow"></span><a class="addPeer" href="/settings#add">Thêm thiết bị</a><a class="plainLink" href="/settings#system">Cài đặt interface</a></div>
+    <div class="overviewGrid" style="margin-top:10px">
+      <div class="detailItem"><small>Đang kết nối</small><span id="wgOnline" class="big">—</span></div>
+      <div class="detailItem"><small>Tốc độ</small><span id="wgSpeed">—</span></div>
+      <div class="detailItem"><small>Đã tải xuống / tải lên</small><span id="wgTotal">—</span></div>
+      <div class="detailItem"><small>Địa chỉ VPS</small><span id="wgEndpoint">—</span></div>
+    </div><p class="muted" id="wgFirst" hidden>Chưa có thiết bị nào. Bấm Thêm thiết bị để tạo QR cho điện thoại hoặc file config cho máy tính.</p>
+    <p class="muted nasOnly">Lưu lượng đi thẳng giữa thiết bị và NAS không tính ở đây.</p>
+  </section>
+  <section class="panel" id="controllerOverviewPanel" data-view="overview"><div class="row"><h2>Đồng bộ NAS</h2><span class="grow"></span><a class="plainLink" href="/settings#agents">Kết nối NAS</a></div>
+    <div class="overviewGrid">
+      <div class="detailItem"><small>Phiên bản Controller</small><span id="controllerVersion">—</span></div>
+      <div class="detailItem nasOnly"><small>Controller</small><span id="serverState">Đang tải…</span></div>
+      <div class="detailItem nasOnly"><small>NAS đang kết nối</small><span id="gatewayCount">—</span></div>
+      <div class="detailItem nasOnly"><small>Thiết bị được cấp quyền</small><span id="authorizedPeers">—</span></div>
+      <div class="detailItem"><small>Database</small><span id="databaseState">—</span></div>
+    </div>
+    <p class="muted soloOnly">Chưa kết nối NAS nào. Không bắt buộc: VPS vẫn quản lý WireGuard bình thường.</p>
+    <div id="healthSummary" class="nasOnly"></div>
+    <details class="compactDetails onlineList nasOnly"><summary id="controllerClientsTitle">Thiết bị đang kết nối tới VPS: —</summary>
+      <div id="controllerClients"></div>
+    </details>
+    <details class="compactDetails"><summary>Chẩn đoán đồng bộ</summary>
+      <h3 id="agentConnectionsTitle">Agent kết nối gần đây</h3>
+      <div class="scroll"><table><thead><tr><th>Agent</th><th>Phiên bản</th><th>Vai trò</th><th>Trạng thái</th><th>Đăng ký</th><th>Gửi danh sách</th><th>Xác nhận</th><th>Báo cáo</th></tr></thead>
+        <tbody id="agentConnections"></tbody></table></div><p id="agentConnectionsNote" class="muted"></p>
+      <h3>Quyền và danh sách gửi</h3><div id="overview">Đang tải…</div><div id="syncStatus">Đang tải…</div>
+      <h3>Tín hiệu gần nhất</h3><div id="activity" class="muted">Đang tải…</div>
+    </details>
+  </section>
+  <div data-view="peers" hidden>
+  <section class="panel" id="peerManagement"><div class="row"><h2>Thiết bị</h2><span class="grow"></span><a class="addPeer" href="/settings#add">Thêm thiết bị</a><button id="cleanPeers" type="button" class="danger" hidden></button><button id="refresh">Làm mới</button></div>
+    <div class="row filters">
+      <input id="filterText" type="search" placeholder="Tìm tên hoặc IP" aria-label="Tìm tên hoặc IP">
+      <select id="filterGateway" class="nasOnly" aria-label="Lọc theo NAS"><option value="">Mọi NAS</option></select>
+      <select id="filterPresence" aria-label="Lọc theo trạng thái">
+        <option value="">Mọi trạng thái</option><option value="online">Online</option>
+        <option value="offline">Offline</option><option value="unknown">Chưa xác nhận</option>
+      </select>
+      <span id="peerFilterCount" class="muted"></span>
+    </div>
+    <div class="scroll"><table><thead><tr><th>Thiết bị</th><th>Trạng thái</th><th>Lưu lượng qua VPS</th><th class="nasOnly">Đi qua NAS</th><th></th></tr></thead><tbody id="peers"></tbody></table></div>
+    <details class="compactDetails"><summary>Ý nghĩa đèn trạng thái</summary><p class="muted">Đèn thứ nhất sáng: bắt tay trong 180 giây. Đèn thứ hai nhấp nháy: đang có dữ liệu hai chiều. Dòng VPS là kết nối tới VPS, các dòng khác là kết nối tới NAS.</p></details>
+  </section>
+  <details class="fold advanced"><summary>Nâng cao: vai trò của máy, bản ghi chờ</summary>
+  <section class="panel">
+    <details class="compactDetails"><summary>Thêm bản ghi chờ</summary>
+      <p class="muted">Bản ghi chờ chưa kích hoạt WireGuard. Muốn thiết bị dùng được ngay, kèm QR và file config, hãy vào <a href="/settings#add">Thêm thiết bị</a>.</p>
+      <form id="add" class="row"><input id="ip" placeholder="IP WireGuard" required><input id="key" placeholder="WireGuard public key" required><input id="label" placeholder="Nhãn" maxlength="80" required><button>Thêm</button></form>
+    </details>
+  </section>
+  <section class="panel" id="gatewayManagement"><div class="row"><h2>Quản lý gateway</h2>
+    <button id="refreshGateways" type="button">Làm mới</button></div>
+    <p class="muted">Danh sách lấy từ database. Đặt vai trò không tự cài agent hoặc cấu hình WireGuard trên máy.</p>
+    <p id="gatewayAdminNotice" class="muted" role="status"></p>
+    <div class="scroll"><table><thead><tr><th>IP</th><th>Vai trò</th><th>Bản ghi</th><th>Quyền đi ra</th><th>Thao tác</th></tr></thead>
+      <tbody id="gatewayAdminRows"></tbody></table></div>
+    <div class="row"><select id="gatewayCandidate" aria-label="Peer"></select>
+      <select id="gatewayRole" aria-label="Vai trò"><option value="gateway">Gateway</option><option value="dual">Dual</option></select>
+      <button id="promoteGateway" type="button">Gán vai trò</button></div>
+  </section>
+  </details>
+  </div>
+  <section class="panel" data-view="log" hidden><h2>Nhật ký</h2>
+    <form id="auditFilter" class="row">
+      <select id="auditOperation" aria-label="Loại thay đổi">
+        <option value="">Tất cả loại</option><option value="label">Nhãn</option>
+        <option value="stage">Thêm chờ</option><option value="edit_pending">Sửa chờ</option><option value="delete_pending">Xóa chờ</option>
+        <option value="grant">Cấp quyền</option><option value="revoke">Thu hồi</option><option value="switch">Chuyển gateway</option>
+        <option value="revoke_all">Thu hồi mọi quyền</option><option value="gateway_role">Vai trò gateway</option><option value="allowed_ips">AllowedIPs</option><option value="web_action">Cài đặt và thao tác lỗi</option><option value="agent_apply">Agent áp dụng: thành công, lỗi</option>
+      </select>
+      <input id="auditTarget" placeholder="IP thiết bị hoặc gateway" aria-label="IP cần tìm">
+      <button>Lọc</button><button type="button" id="auditReset">Xóa lọc</button>
+    </form>
+    <div id="audit" class="muted"></div><button id="auditMore" hidden>Tải bản ghi cũ hơn</button>
+  </section>
+  <dialog id="configDialog" aria-labelledby="configTitle"><div class="dialogFrame">
+    <div class="dialogHead"><h2 id="configTitle"></h2><button id="configClose" type="button">Đóng</button></div>
+    <div id="configBody"></div>
+  </div></dialog>
+  <dialog id="peerDialog" aria-labelledby="peerDialogTitle"><div class="dialogFrame">
+    <div class="dialogHead"><h2 id="peerDialogTitle"></h2><button id="peerClose" type="button">Đóng</button></div>
+    <div id="peerDialogBody"></div>
+    <div class="dialogFoot"><span id="peerDialogNotice" role="status"></span><button id="peerSave" type="button" disabled>Lưu</button></div>
+  </div></dialog>
+</main><script src="/rules.js"></script><script src="/peerconfig.js"></script><script src="/enroll.js" defer></script>
+<script src="/ui.js"></script></body></html>

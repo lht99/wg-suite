@@ -1,0 +1,174 @@
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import wg_tunnel as tunnel
+
+
+class Machine:
+    """Interfaces of a pretend computer."""
+    def __init__(self, fail=''):
+        self.links, self.fail = {'wg0': {'address': '100.100.100.1/24', 'public': 'other'}}, fail
+
+    def __call__(self, *cmd):
+        if self.fail and self.fail in cmd:
+            raise subprocess.CalledProcessError(1, cmd, stderr='[#] ip link add\nRTNETLINK answers: refused\n[#] ip link delete')
+        if cmd[0] == 'wg-quick':
+            path = Path(cmd[2])
+            if cmd[1] == 'down':
+                del self.links[path.stem]
+            else:
+                values = dict(l.split(' = ', 1) for l in path.read_text().split('[Peer]')[0].splitlines() if ' = ' in l)
+                self.links[path.stem] = {'address': values['Address'], 'public': tunnel.public_key(values['PrivateKey'])}
+        elif cmd[:2] == ('wg', 'set'):
+            self.sets = getattr(self, 'sets', []) + [cmd[2:]]
+        elif cmd[:3] == ('wg', 'show', 'interfaces'):
+            return ' '.join(self.links)
+        elif cmd[:2] == ('wg', 'show'):
+            return self.links[cmd[2]]['public'] + '\n'
+        elif 'show' in cmd:
+            return json.dumps([{'ifname': n, 'addr_info': [{'local': l['address'].split('/')[0], 'prefixlen': 24}]} for n, l in self.links.items()])
+        return ''
+
+
+class TunnelTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def machine(self, **options):
+        machine = Machine(**options)
+        item = patch.object(tunnel, 'run', machine)
+        item.start()
+        self.addCleanup(item.stop)
+        return machine
+
+    def test_keys(self):
+        import base64
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        for _ in range(5):
+            private = tunnel.new_key()
+            other = X25519PrivateKey.from_private_bytes(base64.b64decode(private)).public_key().public_bytes_raw()
+            self.assertEqual(base64.b64decode(tunnel.public_key(private)), other)
+        raw = base64.b64decode(tunnel.new_key())
+        self.assertEqual((len(raw), raw[0] & 7, raw[31] & 192), (32, 0, 64))
+        self.assertFalse(tunnel.valid_key('x') or tunnel.valid_key(None))
+
+    def test_create_restore_delete(self):
+        machine = self.machine()
+        name = tunnel.create(self.folder, '10.66.0.2/24', peers=[{'public_key': 'P', 'allowed_ips': '10.66.0.1/32', 'endpoint': 'v:51820'}])
+        self.assertEqual(name, 'wgs0')
+        public = machine.links[name]['public']
+        del machine.links[name]  # Reboot.
+        self.assertEqual(tunnel.restore(self.folder), ['wgs0'])
+        self.assertEqual(machine.links[name], {'public': public, 'address': '10.66.0.2/24'})
+        self.assertEqual(tunnel.restore(self.folder), [])
+        with self.assertRaises(tunnel.Failed):
+            tunnel.delete(self.folder, 'wg0')
+        machine.links[name]['public'] = 'somebody else'
+        with self.assertRaises(tunnel.Failed):
+            tunnel.delete(self.folder, name)
+        machine.links[name]['public'] = public
+        tunnel.delete(self.folder, name)
+        self.assertEqual((list(machine.links), tunnel.saved(self.folder)), (['wg0'], {}))
+
+    def test_refuses_a_network_in_use(self):
+        self.machine()
+        with self.assertRaisesRegex(tunnel.Failed, 'wg0'):
+            tunnel.create(self.folder, '100.100.100.9/24')
+
+    def test_rules_follow_the_interface(self):
+        machine, calls = self.machine(), []
+        with patch.object(tunnel.wg_forward, 'ensure', lambda n, net: calls.append(('ensure', n, str(net)))), \
+                patch.object(tunnel.wg_forward, 'remove', lambda n, net: calls.append(('remove', n, str(net)))):
+            tunnel.create(self.folder, '10.66.0.1/24', forward=True)
+            tunnel.create(self.folder, '10.67.0.1/24')
+            machine.links.clear()
+            tunnel.restore(self.folder)
+            tunnel.delete(self.folder, 'wgs0')
+            tunnel.delete(self.folder, 'wgs1')
+        self.assertEqual(calls, [(a, 'wgs0', '10.66.0.0/24') for a in ('ensure', 'ensure', 'remove')])
+
+    def test_change_port(self):
+        machine = self.machine()
+        with patch.object(tunnel, 'udp_free', lambda port: port != 40000):
+            tunnel.create(self.folder, '10.66.0.2/24')
+            path = tunnel.saved(self.folder)['wgs0']
+            before = path.read_text()
+            tunnel.change_port(self.folder, 'wgs0', 41000)
+            self.assertEqual(machine.sets, [('wgs0', 'listen-port', '41000')])
+            self.assertEqual((path.read_text(), tunnel.listen_port(path)), (before.replace('51820', '41000'), 41000))
+            for name, port in (('wgs0', 40000), ('wg0', 42000)):
+                with self.assertRaises(tunnel.Failed):
+                    tunnel.change_port(self.folder, name, port)
+            with patch.object(tunnel.keep, 'write_tunnel', side_effect=OSError), self.assertRaises(tunnel.Failed):
+                tunnel.change_port(self.folder, 'wgs0', 43000)
+            self.assertEqual(machine.sets[-1], ('wgs0', 'listen-port', '41000'))
+        self.assertEqual(tunnel.checked('51820', '2'), [51820, 2])
+        for port, keepalive in (('80', '25'), ('x', '25'), ('51820', '0'), ('51820', '999')):
+            with self.assertRaises(tunnel.Failed):
+                tunnel.checked(port, keepalive)
+
+    def test_stop_all_keeps_the_files(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.1/24')
+        tunnel.create(self.folder, '10.67.0.1/24')
+        machine.links['wgs1']['public'] = 'somebody else'
+        tunnel.stop_all(self.folder)
+        self.assertEqual(set(machine.links), {'wg0', 'wgs1'})
+        self.assertEqual(set(tunnel.saved(self.folder)), {'wgs0', 'wgs1'})
+        self.assertEqual(tunnel.restore(self.folder), ['wgs0'])
+
+    def test_restart(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.1/24')
+        machine.links['wgs0']['mark'] = 1
+        tunnel.restart(self.folder, 'wgs0')
+        self.assertNotIn('mark', machine.links['wgs0'])
+        with self.assertRaises(tunnel.Failed):
+            tunnel.restart(self.folder, 'wg0')
+
+    def test_change_endpoint(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.2/24', peers=[{'public_key': 'P', 'allowed_ips': '10.66.0.1/32', 'endpoint': '1.2.3.4:51820'}])
+        tunnel.create(self.folder, '10.67.0.1/24')
+        path = tunnel.saved(self.folder)['wgs0']
+        self.assertEqual((tunnel.endpoint(path), tunnel.endpoint(tunnel.saved(self.folder)['wgs1'])), ('1.2.3.4:51820', ''))
+        before = path.read_text()
+        tunnel.change_endpoint(self.folder, 'wgs0', '1.2.3.4:51820')
+        self.assertFalse(hasattr(machine, 'sets'))
+        tunnel.change_endpoint(self.folder, 'wgs0', ' vpn.example.com:51000 ')
+        self.assertEqual(machine.sets, [('wgs0', 'peer', 'P', 'endpoint', 'vpn.example.com:51000')])
+        self.assertEqual(path.read_text(), before.replace('1.2.3.4:51820', 'vpn.example.com:51000'))
+        for name, value in (('wgs0', 'x'), ('wgs0', 'a b:1'), ('wgs0', 'x:0'), ('wgs0', 'x:1\nPostUp = y:1'), ('wgs1', '1.1.1.1:1'), ('wg0', '1.1.1.1:1')):
+            with self.assertRaises(tunnel.Failed):
+                tunnel.change_endpoint(self.folder, name, value)
+
+    def test_suggest(self):
+        self.machine()
+        self.assertEqual(tunnel.suggest(self.folder), {'name': 'wgs0', 'address': '10.66.0.1/24'})
+        tunnel.create(self.folder, '10.66.0.1/24')
+        self.assertEqual(tunnel.suggest(self.folder), {'name': 'wgs1', 'address': '10.67.0.1/24'})
+
+    def test_name(self):
+        self.machine()
+        self.assertEqual(tunnel.create(self.folder, '10.66.0.1/24', name='vpn-1'), 'vpn-1')
+        for name in ('wg0', 'vpn-1', '../x', '-a', 'a b', 'x' * 16):
+            with self.assertRaises(tunnel.Failed):
+                tunnel.create(self.folder, '10.67.0.1/24', name=name)
+        self.assertEqual([p.name for p in (self.folder / 'wireguard').iterdir()], ['vpn-1.conf'])
+
+    def test_file_is_plain_wg_quick(self):
+        self.assertEqual(tunnel.text('10.66.0.2/24', 'K', 51820, [{'public_key': 'P', 'allowed_ips': '10.66.0.1/32', 'endpoint': 'v:51820'}]),
+                         '[Interface]\nPrivateKey = K\nAddress = 10.66.0.2/24\nListenPort = 51820\nMTU = 1420\n\n'
+                         '[Peer]\nPublicKey = P\nEndpoint = v:51820\nAllowedIPs = 10.66.0.1/32\nPersistentKeepalive = 25\n')
+
+    def test_failure_leaves_nothing(self):
+        for step, message in (('up', 'refused'), ('wireguard', 'WireGuard')):
+            with patch.object(tunnel, 'run', Machine(fail=step)), self.assertRaisesRegex(tunnel.Failed, message):
+                tunnel.create(self.folder, '10.66.0.2/24')
+            self.assertEqual(tunnel.saved(self.folder), {})

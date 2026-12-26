@@ -1,0 +1,26 @@
+# Controller thử, chạy song song với bản đang dùng. Thư mục dữ liệu phải trống.
+version: "3.8"
+services:
+  wg-suite-test75:
+    image: lht99/wg-suite:100
+    container_name: wg-suite-test75
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    tmpfs:
+      - /tmp
+      - /run
+    environment:
+      WG_MODE: "controller"
+      WEB_PORT: "18081"
+      # WEB_HOSTS: "test.example.com"   # Khi mở qua Cloudflare Tunnel
+    volumes:
+      - /home/controller/state-test:/state

@@ -1,0 +1,80 @@
+"""Key agreement for approving an agent. Standard library only; the same file runs on
+the Controller and on the agent.
+
+The agent commits to its key before it sees the Controller key, so nobody in the
+middle can search for keys that give both sides the same confirmation code.
+"""
+import hashlib
+import hmac
+import secrets
+
+P = 2 ** 255 - 19
+
+
+def x25519(private, point=9):
+    """RFC 7748 scalar multiplication; `private` and the result are 32 bytes."""
+    k = int.from_bytes(private, 'little') & ~7 & ~(128 << 248) | (64 << 248)
+    u = point if isinstance(point, int) else int.from_bytes(point, 'little') & ((1 << 255) - 1)
+    x1, x2, z2, x3, z3, swap = u, 1, 0, u, 1, 0
+    for t in reversed(range(255)):
+        bit = k >> t & 1
+        if swap ^ bit:
+            x2, x3, z2, z3 = x3, x2, z3, z2
+        swap = bit
+        a, b, c, d = x2 + z2, x2 - z2, x3 + z3, x3 - z3
+        aa, bb, da, cb = a * a % P, b * b % P, d * a % P, c * b % P
+        e = aa - bb
+        x3, z3 = (da + cb) ** 2 % P, x1 * (da - cb) ** 2 % P
+        x2, z2 = aa * bb % P, e * (aa + 121665 * e) % P
+    if swap:
+        x2, z2 = x3, z3
+    return (x2 * pow(z2, P - 2, P) % P).to_bytes(32, 'little')
+
+
+def new_key():
+    private = secrets.token_bytes(32)
+    return private, x25519(private)
+
+
+def commitment(public, nonce):
+    return hashlib.sha256(b'wg-enroll-commit' + public + nonce).hexdigest()
+
+
+def transcript(wg_ip, public_key, agent, agent_nonce, controller, controller_nonce):
+    text = ('wg-enroll-v1|%s|%s|' % (wg_ip, public_key)).encode()
+    return hashlib.sha256(text + agent + agent_nonce + controller + controller_nonce).digest()
+
+
+def code(digest):
+    """Eight digits shown on both pages for the user to compare."""
+    text = '%08d' % (int.from_bytes(hashlib.sha256(b'code' + digest).digest()[:8], 'big') % 10 ** 8)
+    return text[:4] + ' ' + text[4:]
+
+
+def _keys(private, peer, digest, size):
+    shared = x25519(private, peer)
+    if not any(shared):
+        raise ValueError('invalid peer key')
+    root = hmac.new(digest, shared, hashlib.sha256).digest()
+    stream = b''
+    while len(stream) < size:
+        stream += hmac.new(root, b'enc%d' % len(stream), hashlib.sha256).digest()
+    return stream[:size], hmac.new(root, b'mac', hashlib.sha256).digest()
+
+
+def seal(private, peer, digest, secret):
+    """Encrypt once. The keys are never reused: every request has fresh key pairs."""
+    stream, mac = _keys(private, peer, digest, len(secret))
+    data = bytes(a ^ b for a, b in zip(secret, stream))
+    return data.hex() + '.' + hmac.new(mac, data, hashlib.sha256).hexdigest()
+
+
+def unseal(private, peer, digest, sealed):
+    data, _, tag = sealed.partition('.')
+    data = bytes.fromhex(data)
+    if len(data) > 2048:
+        raise ValueError('sealed data too long')
+    stream, mac = _keys(private, peer, digest, len(data))
+    if not hmac.compare_digest(hmac.new(mac, data, hashlib.sha256).hexdigest(), tag):
+        raise ValueError('sealed data was changed')
+    return bytes(a ^ b for a, b in zip(data, stream))

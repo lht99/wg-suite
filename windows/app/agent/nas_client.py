@@ -1,0 +1,371 @@
+"""This computer only uses the VPN: the Controller decides its peers and the tunnel follows by itself.
+
+The tunnel file is an ordinary WireGuard configuration with the VPS and every gateway that this computer
+may use. The Controller is asked for it every few seconds, signed with a key that is good for nothing
+else. A new address of a gateway is set on the running tunnel; other routes, DNS or IP need a restart of
+the tunnel, about two seconds. When the VPS cannot be reached through the tunnel it is asked at its
+public address, so a locked or deleted device and a moved VPS are noticed as well.
+"""
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import subprocess
+import threading
+import time
+
+import keep
+import nas_install
+import nas_pair
+from nas_interfaces import READER
+import store
+import wg_tunnel
+from modules.wg_dump import dump
+
+AVAILABLE = os.name == 'nt'
+FILE = 'client.json'
+EVERY, OUTSIDE_AFTER, TRIAL, PAUSE = 5, 3, 120, 300
+RUNNING = {}
+BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
+HOST = r'[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?'
+
+
+def checked(config):
+    """A configuration from the Controller, or ValueError. It ends up in a file for WireGuard."""
+    address, network = ipaddress.IPv4Address(config['address']), ipaddress.IPv4Network(config['network'])
+    if address not in network or not isinstance(config['peers'], list) or not 1 <= len(config['peers']) <= 64:
+        raise ValueError('address or peers')
+    dns, peers, seen = str(config.get('dns') or ''), [], set()
+    if dns:
+        dns = str(ipaddress.ip_address(dns))
+    for peer in config['peers']:
+        nets = [str(ipaddress.ip_network(n)) for n in peer['allowed_ips']]
+        host, _, port = str(peer['endpoint']).rpartition(':')
+        if (not wg_tunnel.valid_key(peer['public_key']) or not nets or seen & {peer['public_key'], *nets} or not re.fullmatch(HOST + r'|\[[0-9A-Fa-f:]+\]', host)
+                or not re.fullmatch('[0-9]{1,5}', port) or type(peer['keepalive']) is not int or not 0 <= peer['keepalive'] <= 120):
+            raise ValueError('peer')
+        seen |= {peer['public_key'], *nets}
+        peers.append({'public_key': peer['public_key'], 'endpoint': peer['endpoint'], 'allowed_ips': nets, 'keepalive': peer['keepalive'],
+                      'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80]})
+    return {'address': str(address), 'network': str(network), 'label': str(config.get('label') or '')[:80], 'dns': dns, 'peers': peers,
+            'missing': [str(m)[:15] for m in config.get('missing', [])][:64]}
+
+
+def text(private, config):
+    lines = ['[Interface]', 'PrivateKey = ' + private, 'Address = %s/32' % config['address'], *(['DNS = ' + config['dns']] if config['dns'] else []), 'MTU = 1420']
+    for p in config['peers']:
+        lines += ['', '[Peer]', 'PublicKey = ' + p['public_key'], 'Endpoint = ' + p['endpoint'], 'AllowedIPs = ' + ', '.join(p['allowed_ips']), 'PersistentKeepalive = %d' % p['keepalive']]
+    return '\n'.join(lines) + '\n'
+
+
+def routes(config):
+    return [ipaddress.ip_network(n) for p in config['peers'] for n in p['allowed_ips']]
+
+
+def covered(some, others):
+    return all(any(a.version == b.version and a.subnet_of(b) for b in others) for a in some)
+
+
+def needs_restart(old, new):
+    """Windows makes routes and DNS when the tunnel starts; everything else can be changed while it runs."""
+    return (old['address'], old['dns']) != (new['address'], new['dns']) or not covered(routes(new), routes(old)) or not covered(routes(old), routes(new))
+
+
+def commands(name, old, new):
+    """`wg set` commands from one configuration to the other. A route is taken by the last peer that asks for it."""
+    before, after = {p['public_key']: p for p in old['peers']}, {p['public_key']: p for p in new['peers']}
+    result = [['wg', 'set', name, 'peer', key, 'remove'] for key in before if key not in after]
+    for key, p in after.items():
+        was, words = before.get(key, {}), []
+        if p['endpoint'] != was.get('endpoint'):
+            words += ['endpoint', p['endpoint']]
+        if p['allowed_ips'] != was.get('allowed_ips'):
+            words += ['allowed-ips', ','.join(p['allowed_ips'])]
+        if p['keepalive'] != was.get('keepalive'):
+            words += ['persistent-keepalive', str(p['keepalive'])]
+        if words:
+            result.append(['wg', 'set', name, 'peer', key] + words)
+    return result
+
+
+def signed(body, key):
+    return hmac.new(key.encode(), json.dumps(body, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode(), hashlib.sha256).hexdigest()
+
+
+def path_of(name):
+    return store.ROOT / name / FILE
+
+
+def load(name):
+    return keep.unpack(json.loads(path_of(name).read_text(encoding='utf-8')))
+
+
+def names():
+    return [i for i in (store.manager() or {}).get('clients', []) if path_of(i).is_file()]
+
+
+class Client(threading.Thread):
+    """One tunnel. `data`: private, key, vps_ip, vps (public key), host, port, on, config."""
+    def __init__(self, name, request=nas_pair.request_controller, log=print):
+        super().__init__(daemon=True)
+        self.label, self.request = name, request
+        self.log = lambda line: log('[%s] %s' % (name, line), flush=True)
+        self.data, self.lock, self.stopping, self.wake = load(name), threading.RLock(), threading.Event(), threading.Event()
+        self.state, self.message, self.heard, self.failures = self.data.get('held') or 'starting', '', 0, 0
+        self.using = ''  # The configuration that runs now, as the Controller calls it.
+
+    # --- The tunnel
+    def file(self):
+        return store.ROOT / wg_tunnel.FOLDER / (self.label + '.conf')
+
+    def save(self, **changes):
+        self.data = dict(self.data, **changes)
+        nas_install.write_record(path_of(self.label), keep.pack(self.data))
+
+    def wanted(self):
+        """Off when the user switched it off, and when the Controller locked or deleted this device:
+        a dead tunnel that carries the Internet would cut this computer off."""
+        return self.data['on'] and self.state not in ('paused', 'gone')
+
+    def up(self):
+        if self.label not in wg_tunnel.interfaces():
+            wg_tunnel.quick('up', self.file())
+            READER.discovered_at = None
+
+    def down(self):
+        if self.label in wg_tunnel.interfaces():
+            wg_tunnel.quick('down', self.file())
+            READER.discovered_at = None
+
+    def use(self, new):
+        """Change the file and the tunnel. The earlier configuration comes back if WireGuard refuses the new one."""
+        old = self.data['config']
+        known = {p['public_key']: p['endpoint'] for p in old['peers']}
+        new = dict(new, peers=[p if p['live'] else dict(p, endpoint=known.get(p['public_key'], p['endpoint'])) for p in new['peers']])
+        if new == old:
+            return
+        same = text('', old) == text('', new)
+        if not same:
+            running = self.label in wg_tunnel.interfaces()
+            keep.write_tunnel(self.file(), text(self.data['private'], new))
+            try:
+                if running and needs_restart(old, new):
+                    wg_tunnel.quick('down', self.file())
+                    wg_tunnel.quick('up', self.file())
+                elif running:
+                    for command in commands(self.label, old, new):
+                        subprocess.run(command, capture_output=True, text=True, timeout=15, check=True)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                keep.write_tunnel(self.file(), text(self.data['private'], old))
+                if running:
+                    if self.label in wg_tunnel.interfaces():
+                        wg_tunnel.quick('down', self.file())
+                    wg_tunnel.quick('up', self.file())
+                raise
+            READER.discovered_at = None
+            self.tell(old, new)
+        self.save(config=new)
+
+    def tell(self, old, new):
+        before, after = {p['public_key']: p for p in old['peers']}, {p['public_key']: p for p in new['peers']}
+        named = lambda p: p['label'] or p['wg_ip']
+        if old['address'] != new['address']:
+            self.log('IP đổi từ %s sang %s' % (old['address'], new['address']))
+        for key, p in after.items():
+            if key not in before:
+                self.log('THÀNH CÔNG: đã thêm peer %s · %s' % (named(p), ', '.join(p['allowed_ips'])))
+            elif p['allowed_ips'] != before[key]['allowed_ips']:
+                self.log('THÀNH CÔNG: các dải đi qua %s nay là %s' % (named(p), ', '.join(p['allowed_ips'])))
+            elif p['endpoint'] != before[key]['endpoint']:
+                self.log('Peer %s đổi địa chỉ kết nối' % named(p))
+        for key in before.keys() - after.keys():
+            self.log('Đã gỡ peer %s' % named(before[key]))
+
+    # --- The Controller
+    def ask(self, host, port, outside=False):
+        """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
+        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else ''}
+        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {}))
+        answer = reply.get('answer') if isinstance(reply, dict) else None
+        good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
+        return answer if isinstance(answer, dict) and hmac.compare_digest(str(reply.get('mac')).encode(), good.encode()) else None
+
+    def follow(self, order):
+        """The Controller is on another VPS now. Stay there only when it answers; otherwise go back and try again later."""
+        host, port, udp = order.get('host'), order.get('port'), order.get('udp')
+        if not isinstance(host, str) or not re.fullmatch(HOST, host) or any(type(n) is not int or not 1 <= n <= 65535 for n in (port, udp)):
+            raise ValueError('move')
+        if time.time() < self.data.get('retry', 0):
+            return
+        before, there = {k: self.data[k] for k in ('host', 'port', 'config')}, '%s:%d' % (host, udp)
+        self.log('Đang đổi Controller: sang %s' % there)
+        config = dict(before['config'], peers=[dict(p, endpoint=there) if p['public_key'] == self.data['vps'] else p for p in before['config']['peers']])
+        self.use(config)
+        end = time.monotonic() + TRIAL
+        while time.monotonic() < end and not self.stopping.is_set():
+            for where in (*([self.data['vps_ip']] if self.wanted() else []), host):
+                answer = self.ask(where, port, where == host)
+                if answer and answer.get('state') != 'moved':
+                    self.save(host=host, port=port)
+                    self.log('Đã đổi Controller sang %s' % there)
+                    return self.take(answer)
+            self.stopping.wait(EVERY)
+        self.use(before['config'])
+        self.save(retry=time.time() + PAUSE)
+        self.log('Chưa sang được VPS mới, đã quay về địa chỉ cũ và sẽ thử lại sau 5 phút')
+
+    def take(self, answer):
+        state = answer.get('state')
+        if state == 'moved':
+            return self.follow(answer.get('move') or {})
+        if state in ('paused', 'gone'):
+            if self.state != state:
+                self.log({'paused': 'Controller đang tạm khóa máy này, đã tắt VPN', 'gone': 'Máy này đã bị xóa trên Controller, đã tắt VPN'}[state])
+                self.save(held=state)  # Also after a restart of the computer.
+            self.state, self.message = state, ''
+            return self.down()
+        if state != 'ok':
+            raise ValueError('state')
+        config, host, port = checked(answer['config']), answer['host'], answer['port']
+        if not re.fullmatch(HOST, host) or type(port) is not int or not 1 <= port <= 65535 or not any(p['public_key'] == self.data['vps'] for p in config['peers']):
+            raise ValueError('address of the VPS')
+        self.use(config)
+        self.using = str(answer.get('shape') or '')[:64]
+        if self.data.get('held'):
+            self.save(held='')
+            self.log('Controller đã cho máy này dùng lại, đang bật VPN')
+            self.wake.set()
+        if (host, port) != (self.data['host'], self.data['port']):
+            self.save(host=host, port=port)
+        self.state, self.message = 'ok', ''
+
+    def tick(self):
+        with self.lock:
+            if self.wanted():
+                self.up()
+            tunnel = self.wanted() and self.data['vps_ip']
+            answer = self.ask(tunnel, self.data['port']) if tunnel else None
+            self.failures = 0 if answer else self.failures + 1
+            if answer is None and (not tunnel or self.failures >= OUTSIDE_AFTER):
+                answer = self.ask(self.data['host'], self.data['port'], True)
+            if answer is None:
+                if self.state not in ('paused', 'gone') and (not tunnel or self.failures >= OUTSIDE_AFTER):
+                    self.state, self.message = 'lost', 'Chưa hỏi được VPS. Tunnel vẫn dùng cấu hình gần nhất.'
+                return
+            self.heard = time.time()
+            self.take(answer)
+
+    def run(self):
+        said = ''
+        while not self.stopping.is_set():
+            try:
+                self.tick()
+                said = ''
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+                self.state, self.message = 'error', str(exc) if isinstance(exc, wg_tunnel.Failed) else 'Cấu hình từ VPS chưa dùng được (%s).' % type(exc).__name__
+                if self.message != said:
+                    said = self.message
+                    self.log(said)
+            self.wake.wait(EVERY if self.state in ('ok', 'starting') else 30 if self.state in ('error', 'paused', 'gone') else 10)
+            self.wake.clear()
+
+    def stop(self):
+        self.stopping.set()
+        self.wake.set()
+
+    # --- The page
+    def switch(self, on):
+        with self.lock:
+            self.save(on=on)
+            if on:
+                self.state = 'starting'
+                self.up()
+            else:
+                self.down()
+        self.log('Đã bật VPN' if on else 'Đã tắt VPN')
+        self.wake.set()
+
+    def view(self):
+        data = self.data
+        try:
+            live = dump(self.label) if self.label in wg_tunnel.interfaces() else {}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            live = {}
+        now = time.time()
+        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'host': data['host'], 'port': data['port'],
+                'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'],
+                'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'],
+                           'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
+                          for p in data['config']['peers']]}
+
+
+def start(name):
+    RUNNING[name] = Client(name)
+    RUNNING[name].start()
+
+
+def stop(name):
+    client = RUNNING.pop(name, None)
+    if client:
+        client.stop()
+        with client.lock:  # Not in the middle of a change.
+            pass
+
+
+def off():
+    """Tunnels that must not be started again."""
+    return {name for name, c in RUNNING.items() if not c.wanted()}
+
+
+class Join:
+    """Ask the VPS to let this computer in as a client. `free()` makes room by taking away the tunnel that this one
+    replaces and returns a function that brings it back; `manage(name)` remembers the new one."""
+    def __init__(self, host, port, manage, free=lambda: (lambda: None), request=nas_pair.request_controller):
+        self.host, self.manage, self.free, self.private, self.result = host, manage, free, wg_tunnel.new_key(), {}
+        self.pairing = nas_pair.Pairing(host, port, {'wg_ip': '', 'public_key': wg_tunnel.public_key(self.private)}, self.approved, request, want=True, client=True)
+        self.start, self.cancelled = self.pairing.start, self.pairing.cancelled
+
+    def view(self):
+        return dict(self.pairing.view(), **self.result)
+
+    def approved(self, answer):
+        try:
+            answer = json.loads(answer)
+            tunnel, key = answer['tunnel'], answer['key']
+            config, vps_ip, port = checked(tunnel['config']), str(ipaddress.IPv4Address(tunnel['vps_ip'])), tunnel['port']
+            if not re.fullmatch('[0-9a-f]{64}', key) or type(port) is not int or not 1 <= port <= 65535 or config['peers'][0]['public_key'] != tunnel['public_key']:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('VPS trả về cấu hình không hợp lệ.') from None
+        undo, path, made = self.free(), None, False
+        try:
+            for other, net in wg_tunnel.networks_in_use():
+                if net.overlaps(ipaddress.ip_network(config['network'])):
+                    raise ValueError('Tunnel %s đang dùng dải %s của VPN này. Tắt nó rồi gửi lại yêu cầu.' % (other, net))
+            taken = set(wg_tunnel.interfaces()) | set(wg_tunnel.saved(store.ROOT))
+            name = next(n for n in wg_tunnel.NAMES if n not in taken)
+            path, folder = store.ROOT / wg_tunnel.FOLDER / (name + '.conf'), store.ROOT / name
+            keep.write_tunnel(path, text(self.private, config))
+            wg_tunnel.quick('up', path)
+            if folder.exists():
+                folder.rename(store.ROOT / ('%s.old-%d' % (name, time.time())))
+            folder.mkdir(mode=0o700)
+            nas_install.write_record(folder / FILE, keep.pack({'private': self.private, 'key': key, 'vps_ip': vps_ip, 'vps': tunnel['public_key'], 'host': self.host, 'port': port, 'on': True, 'config': config}))
+            READER.discovered_at = None
+            self.manage(name)
+            made = True
+        finally:
+            if not made:
+                if path:
+                    try:
+                        if path.stem in wg_tunnel.interfaces():
+                            wg_tunnel.quick('down', path)
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        pass
+                    keep.remove_tunnel(path)
+                undo()
+        print('Đã vào VPN với IP %s, %d peer' % (config['address'], len(config['peers'])), flush=True)
+        self.result = {'interface': name, 'wg_ip': config['address'], 'page': 0, 'client': True}

@@ -1,0 +1,85 @@
+"""The configuration of a computer that is only a client and keeps itself up to date.
+
+Such a computer never gets the registration key of the agents. Its own key is made from that key and its
+public key, so it can ask for its own configuration and nothing else. The answer says so as well when the
+device was locked or deleted, or when the Controller moved to another VPS.
+"""
+from contextlib import closing
+import hashlib
+import hmac
+import json
+import os
+import time
+
+import mover
+from modules.agent_registration import _claim_nonce, _valid_key, sign_request
+from modules.gateway_db import db_readonly
+import peer_issue
+import settings
+
+
+def client_key(public):
+    secret = os.environ.get('WG_AGENT_REGISTRATION_KEY', '')
+    if len(secret) < 32:
+        raise ValueError('registration disabled')
+    return hmac.new(secret.encode(), ('wg-client:' + public).encode(), hashlib.sha256).hexdigest()
+
+
+_KNOWN = {}  # public key -> (configuration that was told, problem that was told)
+
+
+def tell(public, answer, req):
+    """One line when that computer uses a changed configuration, or cannot."""
+    if answer.get('state') != 'ok':
+        return
+    from modules.applied import note
+    config, before = answer['config'], _KNOWN.get(public, (None, ''))
+    shape = [config['address'], config['dns'], [[p['wg_ip'], p['allowed_ips']] for p in config['peers']]]
+    problem = req['problem'][:200] if isinstance(req.get('problem'), str) and req['problem'].isprintable() else ''
+    using = req.get('using') == answer['shape']
+    if problem and problem != before[1]:
+        note(config['address'], config['address'], 'LỖI: máy {peer} chưa dùng được config mới: ' + problem.replace('{', '(').replace('}', ')'))
+    elif using and before[0] not in (None, shape):
+        note(config['address'], config['address'], 'THÀNH CÔNG: máy {peer} đang dùng config mới: ' + '; '.join('%s: %s' % (p['label'] or p['wg_ip'], ', '.join(p['allowed_ips'])) for p in config['peers']).replace('{', '(').replace('}', ')'))
+    _KNOWN[public] = shape if using or before[0] is None else before[0], problem
+
+
+def state(public):
+    direction = mover.direction()
+    if direction['state'] != 'here':
+        return {'state': 'moved', 'move': direction['move']}
+    with closing(db_readonly()) as con:
+        row = next((r for r in peer_issue.rows(con) if r['public_key'] == public), None)
+        if row is None:
+            return {'state': 'gone'}
+        if public in peer_issue.paused(con):
+            return {'state': 'paused'}
+    data = settings.read('settings.json')
+    config = peer_issue.for_machine(data, row['wg_ip'], public)
+    return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config}
+
+
+def client_config(req):
+    public = req.get('public_key')
+    try:
+        if not _valid_key(public):
+            raise ValueError('key')
+        key = client_key(public)
+        stamp, nonce = req.get('timestamp'), req.get('nonce')
+        if not isinstance(req.get('signature'), str) or not hmac.compare_digest(req['signature'].encode(), sign_request(req, key).encode()):
+            raise ValueError('signature')
+        if type(stamp) is not int or abs(time.time() - stamp) > 120 or not isinstance(nonce, str) or len(nonce) != 32:
+            raise ValueError('time')
+        _claim_nonce('client:' + public + ':' + nonce, int(time.time()))
+    except ValueError:
+        return {'status': 'error', 'message': 'invalid request'}
+    answer = state(public)
+    if answer['state'] == 'ok':
+        c = answer['config']
+        answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
+    try:
+        tell(public, answer, req)
+    except Exception as exc:  # A line in the log must never stop the answer.
+        print('CLIENT LOG ERROR', type(exc).__name__, flush=True)
+    answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
+    return {'status': 'ok', 'answer': answer, 'mac': sign_request({'protocol': 'client-config-v1', 'nonce': nonce, 'answer': answer}, key)}

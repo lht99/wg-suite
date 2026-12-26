@@ -1,0 +1,104 @@
+"""Reports from agents."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "app/next/controller"))
+from modules import agent_sync_ack as ack
+from modules import agent_registration as reg
+
+SECRET, IP = "x" * 40, "100.100.100.100"
+P5, P6 = "100.100.100.5", "100.100.100.6"
+
+
+class AckTests(unittest.TestCase):
+    def setUp(self):
+        self.token = self.id()  # Used nonces are remembered per session.
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "ack.json"; self.n = 0
+        for p in (patch.dict(os.environ, {"WG_AGENT_REGISTRATION_KEY": SECRET, "WG_AGENT_ACK_FILE": str(self.path)}),
+                  patch.dict(reg._SESSIONS, {self.token: (IP, "key", int(time.time()) + 300)}),
+                  patch.dict(ack._reports, {}, clear=True)):
+            p.start(); self.addCleanup(p.stop)
+
+    def send(self, peers, **extra):
+        self.n += 1
+        req = {"cmd": "agent_peer_status_v1", "state": "peer_status", "gateway_ip": IP, "session_id": self.token,
+               "timestamp": int(time.time()), "nonce": f"{self.n:032x}", "peers": peers, **extra}
+        req["signature"] = reg.sign_request(req, reg.session_key(SECRET, self.token))
+        return ack.handle_ack(req)["status"]
+
+    def peer(self, ip, routes=None):
+        row = {"wg_ip": ip, "handshake": 0, "rx_bytes": 1, "tx_bytes": 1}
+        return row if routes is None else {**row, "allowed_ips": routes}
+
+    def routes(self):
+        return json.loads(self.path.read_text())["reports"][IP].get("routes")
+
+    def test_stores_canonical_routes_and_change(self):
+        self.assertEqual(self.send([self.peer(P5, "100.100.100.5/32, 10.0.0.0/8")]), "ok")
+        self.assertEqual(self.routes()[P5]["allowed_ips"], "10.0.0.0/8,100.100.100.5/32")
+        self.assertIsNone(self.routes()[P5]["previous"])
+        self.send([self.peer(P5, "100.100.100.5/32")])
+        self.assertEqual(self.routes()[P5]["previous"], "10.0.0.0/8,100.100.100.5/32")
+
+    def test_errors_and_results_reach_the_journal(self):
+        import sqlite3
+        from modules import applied, gateway_db
+        path = self.path.with_name("gateway.db")
+        gateway_db.init_db(path)
+        con = sqlite3.connect(path)
+        con.execute("INSERT INTO gateways(wg_ip,role,public_key) VALUES(?,'client','k')", (P5,))
+        con.execute("INSERT INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES('k',?,1,1)", (P5,))
+        con.execute("INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips) VALUES(?,?,1,1,?)", (IP, P5, P5 + "/32,10.0.0.0/8"))
+        con.commit(); con.close()
+        connect = lambda: sqlite3.connect(path)
+        with patch.object(applied, "db", connect), patch.object(applied, "db_readonly", connect), patch.dict(applied._LOOKED, clear=True), patch.dict(applied._LATE, clear=True), patch("builtins.print") as said:
+            self.assertEqual(self.send([self.peer(P5, P5 + "/32")], problems={P5: "wg nói không"}), "ok")
+            self.assertEqual(self.send([self.peer(P5, P5 + "/32,10.0.0.0/8")]), "ok")
+            for bad in ("x", {"a": "b"}, {P5: 5}, {P5: "a\nb"}):
+                self.assertEqual(self.send([self.peer(P5, P5 + "/32")], problems=bad), "error")
+        self.assertNotIn("APPLIED ERROR", str(said.call_args_list))
+        con = connect()
+        lines = [json.loads(r[0])["text"] for r in con.execute("SELECT after_json FROM admin_api_audit WHERE operation='agent_apply' ORDER BY id")]
+        con.close()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("LỖI", lines[0]); self.assertIn("wg nói không", lines[0])
+        self.assertIn("THÀNH CÔNG", lines[1]); self.assertIn("10.0.0.0/8", lines[1])
+
+    def test_remembers_after_restart_and_after_peer_leaves(self):
+        self.send([self.peer(P5, "100.100.100.5/32,10.0.0.0/8"), self.peer(P6, "100.100.100.6/32")])
+        ack._reports.clear()  # Controller restarted
+        self.send([self.peer(P6, "100.100.100.6/32")])
+        self.assertEqual(self.routes()[P5]["allowed_ips"], "10.0.0.0/8,100.100.100.5/32")
+        self.assertFalse(self.routes()[P5]["present"]); self.assertTrue(self.routes()[P6]["present"])
+        self.send([])
+        self.assertFalse(self.routes()[P6]["present"])
+
+    def test_old_agents_still_accepted(self):
+        self.assertEqual(self.send([self.peer(P5)]), "ok")
+        self.assertIsNone(self.routes())
+
+    def test_old_format_and_sync_ack_keep_memory(self):
+        self.send([self.peer(P5, "100.100.100.5/32")]); before = self.routes()
+        self.send([self.peer(P5)]); self.assertEqual(self.routes(), before)
+
+    def test_rejects_invalid_routes(self):
+        for bad in ("", "x", "10.0.0.1/8", 5, None, ["10.0.0.0/8"], "1.1.1.1/32," * 200, ",".join(f"10.{i}.0.0/16" for i in range(65))):
+            row = {**self.peer(P5), "allowed_ips": bad}
+            self.assertEqual(self.send([row]), "error", bad)
+        self.assertFalse(self.path.exists())
+
+    def test_memory_is_bounded(self):
+        old = {f"10.0.{i // 200}.{i % 200}": {"allowed_ips": "x", "present": True, "seen_at": i} for i in range(300)}
+        kept = ack.remember_routes(old, {P5: "100.100.100.5/32"}, 1000)
+        self.assertEqual(len(kept), 256); self.assertIn(P5, kept)
+
+
+if __name__ == "__main__":
+    unittest.main()

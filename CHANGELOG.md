@@ -1,0 +1,342 @@
+# Thay đổi
+
+## 100
+
+- Bản công khai đầu tiên trên GitHub và Docker Hub.
+- DNS gợi ý cho thiết bị đi qua gateway là 1.1.1.1. DNS bạn nhập khi tạo thiết bị được nhớ cho lần sau.
+
+## Mới so với 98
+
+- Sửa lỗi log của agent: khi VPS khởi động lại, log Docker hiện một loạt "Logging error … Read-only file system: agent.log". Agent không còn ghi file log vào thư mục
+  chương trình. Đồng bộ không bị ảnh hưởng.
+- Lỗi kết nối ghi bằng một dòng dễ hiểu, ví dụ "Chưa lấy được danh sách từ Controller: VPS từ chối kết nối, có thể Controller đang khởi động lại. Agent tự thử lại."
+- Giờ trong mọi dòng log của Controller và agent đều là GMT+7. Trước đây một số dòng dùng giờ của máy.
+
+## Mới so với 96
+
+- Log lúc khởi động ghi rõ số bản: "WG Suite bản 98 · chế độ agent", và "Đã cập nhật từ bản … lên bản …" khi vừa đổi image (từ lần nâng sau bản 98).
+- Agent: "Thiết bị gửi qua đây" đổi thành **Nhận từ Controller**, trong log và trong bảng thiết bị.
+- Controller: log ghi **Đã gửi cho gateway** thay cho "ĐÃ GỬI cho agent".
+
+**NAS cập nhật không cần build.** Khi Controller có bản mới, Tổng quan của NAS có hai nút, dùng song song được:
+- **Cập nhật ngay**: tải bản đó từ Controller, kiểm tra chữ ký, để ở `state/program` rồi khởi động lại chương trình. Tunnel không bị tắt. Bản mới phải chạy ổn định
+  một phút; nếu dừng hoặc hỏng file thì bản trước tự chạy lại, trang và log ghi lý do.
+- **Tải về để build image**: như cũ, file nằm ở `state/source/wg-suite-vNN.tgz`, kèm lệnh build.
+Image mới bằng hoặc mới hơn bản đã tải thì image được dùng. Có nút **Quay về bản trong image**. Bản nào cần thêm thành phần trong image thì trang báo phải build.
+Image phải từ bản 98 trở lên. VPS vẫn cập nhật bằng image.
+
+**Tab Cài đặt của agent** nay lấy cùng dữ liệu với Tổng quan: tên, AllowedIPs, "Nhận từ Controller", địa chỉ, trạng thái khớp hay khác; tự cập nhật mỗi 5 giây.
+Trước đây tab này không hiện phần "Nhận từ Controller" và không tự tải lại nên có thể đang hiện giá trị cũ.
+
+**Thống nhất cách gọi** trên Controller và agent: thiết bị (không còn lẫn peer, client), bắt tay, địa chỉ kết nối, đang kết nối / mất kết nối; AllowedIPs luôn viết IP của
+thiết bị trước rồi các dải theo thứ tự; dung lượng dùng KB, MB, GB.
+
+## Mới so với 95
+
+- **Chỉ lưu** hoặc **Lưu và tạo QR** khi thêm, sửa thiết bị. Hai nút luôn nằm ở đáy màn hình. QR mở trong khung nhỏ hơn, vừa màn hình, nút Đóng luôn ở trên.
+- Cột "Đi qua NAS" chỉ hiện AllowedIPs khi có dải thêm, đang chờ, bị lệch hoặc lỗi. Dòng `/32 ✓ khớp` bình thường không hiện nữa.
+- **Mọi thao tác lưu, sửa, xóa đều có log**, cả khi bị từ chối, kèm lý do. Controller: log container và mục Nhật ký, bằng chữ dễ đọc. Agent: log container.
+  Mật khẩu và khóa không được ghi.
+- Log gọi thiết bị bằng tên và IP VPN thay cho public key, ví dụ "Phone (10.9.9.9) đổi địa chỉ: … → …", ở cả agent và Controller.
+- Trang agent: địa chỉ Controller và địa chỉ VPS nằm chung một ô.
+- **Tường lửa Windows**: mỗi lần khởi động, agent mở port UDP WireGuard để bắt tay được từ ngoài, và cho dải IP VPN đi vào máy. Có cả với tunnel tạo bằng ứng dụng
+  WireGuard mà agent đang quản lý. Log ghi thành công hay lỗi; trang của agent hiện trạng thái và lệnh để chạy tay. Gỡ agent thì hai quy tắc này bị gỡ theo.
+  Quy tắc dải VPN cho thiết bị trong VPN tới mọi dịch vụ của máy Windows đó, như chia sẻ file và Remote Desktop. Máy chỉ làm client không mở gì.
+- **Docker trên VPS và NAS**: container không tự sửa tường lửa của máy. Cài xong, chương trình đọc iptables/ufw và nếu port cần dùng đang bị chặn thì báo trên trang,
+  ở "Việc cần xử lý" và trong log, kèm lệnh để chạy tay; mở xong thì cảnh báo tự hết. Tường lửa của nhà cung cấp VPS không đọc được từ trong máy, phải tự mở.
+- Ô chi tiết thiết bị trên agent bỏ ba dòng địa chỉ khi chúng giống nhau; chỉ hiện khi bị lệch.
+
+## Mới so với 94
+
+**Dải lưu ở "Sửa thiết bị" nay tới được gateway.** Trước đây "Dải mạng đi qua gateway này" chỉ nằm trong config của thiết bị: trang báo đã lưu nhưng agent
+không nhận gì và không log nào ghi lại. Nay agent nhận, hiện "Nhận từ Controller: …" trong bảng thiết bị và ghi log; bảng Thiết bị của Controller cũng hiện.
+Điện thoại hoặc máy không chạy agent client vẫn phải quét lại QR thì mới gửi theo dải mới; máy Windows chạy agent client tự nhận.
+
+**Log từng chặng trên Controller**: "Đã lưu…" lúc bấm lưu, "Đã gửi cho gateway…" lúc agent lấy danh sách mới, rồi "THÀNH CÔNG", "LỖI" hoặc "CHƯA ÁP DỤNG".
+Máy chỉ làm client cũng báo lại config mới đã dùng được hay lỗi.
+
+**Sửa lỗi không mở được chi tiết thiết bị** trên trang agent khi đang có chữ được bôi đen ở chỗ khác, ví dụ vừa chép một dòng nhật ký.
+
+## Mới so với 93
+
+**Máy Windows chỉ làm client.** Trên Controller, mục NAS → Tạo gói Windows có thêm lựa chọn "Chỉ làm client". Máy đó xin vào VPN, bạn so mã và chọn
+gateway và dải mạng đi qua nó khi duyệt (0.0.0.0/0, hoặc chỉ 1.1.1.1/32…); sau đó nó tự thêm VPS và mọi gateway được cấp quyền, và tự cập nhật khi Controller đổi, không cần QR hay file config.
+- Agent Windows đang chạy gateway: mở trang của nó, bấm **Chuyển sang client** (hoặc ngược lại). Kết nối cũ chạy tới khi bạn duyệt; tunnel mới không lên thì kết nối cũ quay lại.
+  Máy được cấp IP mới, bản ghi cũ trên Controller phải tự xóa. Thiết bị khác đang đi qua máy đó sẽ mất đường đi.
+- Đổi địa chỉ gateway thì tunnel không ngắt; đổi IP, DNS hay dải mạng thì tunnel khởi động lại vài giây.
+- Bị tạm khóa hoặc xóa trên Controller thì máy tự tắt VPN để không mất Internet. Có nút Tắt VPN / Bật VPN.
+- Máy client không giữ khóa đăng ký chung, chỉ có khóa riêng để đọc config của chính nó.
+- Cần VPS và agent Windows bản 94. Muốn đổi gateway hay dải mạng: Thiết bị → Sửa, máy tự nhận.
+
+**AllowedIPs trên Controller**
+- Máy gateway (như PC Windows) giờ sửa được dải của chính nó trên từng gateway khác. Trước đây nút Quyền của nó chỉ hiện thiết bị đi qua nó,
+  nên dải nhập ở đó được lưu cho thiết bị khác.
+- Bảng Thiết bị và nút Quyền ghi rõ agent nào đang dùng AllowedIPs nào: khớp, đang chờ, khác cấu hình, có lỗi (kèm lý do) hoặc agent mất kết nối.
+- Nhập cả mạng VPN (như 10.9.9.0/24) cho một thiết bị thì trang báo ngay lý do và chỗ đúng để đặt.
+
+**Log thành công và lỗi.** Agent ghi "Đang đặt…", "THÀNH CÔNG…" hoặc "LỖI…" kèm tên thiết bị, giá trị và lý do. Controller ghi lúc lưu, lúc agent báo đã dùng,
+lúc agent báo lỗi, và "CHƯA ÁP DỤNG" nếu quá một phút; có trong log container và mục Nhật ký (loại "Agent áp dụng"). Lý do lỗi cần agent bản 94.
+
+**Bấm vào một thiết bị** trong bảng của agent để xem AllowedIPs, public key, các địa chỉ, keepalive, bắt tay.
+
+## Mới so với 92
+
+**Tổng quan của Controller hiện IP công khai của từng agent**, ở mục Đồng bộ NAS. Đó là địa chỉ và port UDP mà WireGuard trên VPS đang thấy,
+nên chỉ cần nâng VPS. Agent mất kết nối thì hiện địa chỉ cuối cùng và thời điểm; agent cùng mạng riêng với VPS thì ghi là mạng nội bộ.
+
+**Bảng Thiết bị mới trên trang agent** (NAS và Windows): trạng thái bằng chữ, địa chỉ kết nối, tốc độ và lưu lượng theo phía thiết bị giống trang VPS.
+Có ô tìm và nút lọc Đang kết nối / Mất kết nối; trên điện thoại mỗi thiết bị là một thẻ. Interface khác dùng cùng bảng này. Phần này cần nâng agent.
+Ba địa chỉ giống nhau thì chỉ hiện "Khớp tất cả"; khác nhau thì nêu địa chỉ bị lệch. Public key, AllowedIPs chuyển vào Chẩn đoán → So sánh endpoint.
+
+**Sửa lỗi agent không dùng dải AllowedIPs mới** (NAS và Windows, cần nâng agent):
+- Dải thêm trên Controller, ví dụ 192.168.50.0/24, trước đây chỉ vào WireGuard mà không có route trên máy nên không gửi gói tới được. Agent nay tự tạo và gỡ route.
+  Không tạo cho dải trùng mạng của chính máy đó, dải rộng hơn /8 hoặc dải chứa địa chỉ công khai của một máy trong VPN; log ghi rõ lý do.
+- Một dải được cấp cho hai thiết bị trước đây làm agent bỏ cả danh sách. Nay chỉ dải đó không áp dụng cho thiết bị thứ hai, và log nêu tên.
+- Danh sách có giá trị sai thì log nói sai chỗ nào.
+
+Dải này đặt ở Thiết bị → Quyền. "Dải mạng đi qua gateway" khi sửa thiết bị là chuyện khác: chỉ đổi config trên thiết bị, không gửi cho agent.
+
+## Mới so với 91
+
+**Trình cài và gỡ trên Windows hiện đúng dấu tiếng Việt** trong cửa sổ CMD: dùng UTF-8 và tự đổi sang font Consolas nếu font đang dùng không có
+chữ Việt. Các câu trước đây viết không dấu nay có dấu. Tìm được Python cả khi tên người dùng Windows có dấu.
+
+## Mới so với 90
+
+**VPS cũ báo rõ là đã chuyển.** Sau khi Kết thúc, mọi trang của nó thành một màn hình "Đã chuyển sang VPS khác": Controller mới ở đâu, interface đã
+tắt chưa, máy nào đã sang, và nhật ký chuyển. Không còn các trang quản lý trông như đang lỗi.
+
+**VPS cũ vẫn trả lời sau khi kết thúc**, ở IP công khai và port TCP đồng bộ của nó: chỉ về lần chuyển, không quản lý thiết bị nữa. Hãy giữ
+container đó chạy và port đó mở tới khi mọi máy đã sang. Agent không gọi được Controller quá 30 giây thì tự hỏi VPS cũ ở đó, lấy địa chỉ mới rồi sang.
+
+**Agent báo lỗi port.** Agent thử VPS mới từ chính mạng của nó và gửi về: TCP nào không trả lời, UDP nào không bắt tay được. Cả hai VPS hiện
+lý do cạnh tên máy. Agent gọi Controller qua IP công khai thì thử TCP trước, chưa mở thì không rời VPS cũ nên không bị ngắt.
+
+**Nhật ký chuyển** có trong log container và mục Nhật ký của cả hai VPS, và trong log của agent: "Đã đổi Controller: từ … sang …".
+
+Sửa lỗi trong luồng chuyển:
+- Agent không còn tự kéo về VPS mới khi bạn sửa Địa chỉ VPS về VPS cũ.
+- VPS cũ chỉ cho Kết thúc khi gọi được VPS mới ngay lúc đó.
+- VPS mới khởi động lại giữa lúc chờ đồng ý mà port bận thì báo lỗi trên trang, không khởi động lặp.
+- Bấm Thử lại nhanh không còn tạo hai lượt nhận dữ liệu chạy cùng lúc.
+- VPS cũ kết thúc thì VPS mới tự biết và đóng thông báo.
+
+## Mới so với 89
+
+**Chuyển VPS không cần file.** VPS cũ: Cài đặt → Sao lưu và chuyển VPS → **Tạo mã chuyển**. VPS mới: dán mã ở trang cài. Nó tự hỏi VPS cũ
+dải IP, port và điền địa chỉ của chính nó. Mã dùng được 7 ngày và chỉ cho phép hỏi; dữ liệu chỉ được giao sau khi so mã 8 số và đồng ý.
+
+**Hai VPS tự xác nhận nhau.** Khoảng 10 giây một lần, VPS cũ gọi thử địa chỉ, TCP, UDP của VPS mới, còn VPS mới tự báo trùng interface hay dải IP.
+Kết quả hiện trên cả hai trang; trang VPS mới kèm cách mở port còn đóng. Còn mục không đạt thì không đồng ý được, VPS cũ chưa bị khóa sửa.
+VPS mới chạy rồi, VPS cũ gọi thử lại và chỉ báo agent đổi địa chỉ khi đã gọi được TCP. UDP của WireGuard lúc đó không thử được từ ngoài.
+
+**Xóa trạng thái chuyển** có trên cả hai VPS. Đã đồng ý mà VPS mới chưa chạy: **Làm lại từ bước kiểm tra**, dùng lại được mã cũ.
+VPS mới đã nhận dữ liệu mà lỗi: **Chuyển bị lỗi? Hủy và chuyển lại từ đầu** xóa thiết bị, khóa, interface đã nhận và về lại trang cài; tài khoản giữ nguyên.
+VPS cũ bản 88, 89 thì bấm Hủy chuyển ở đó rồi tạo file chuyển mới.
+
+**Sao lưu và chuyển VPS** nằm chung một mục, chỉ còn một loại file. File có "chuyen-vps" trong tên dùng thay mã được trong 7 ngày, sau đó
+vẫn khôi phục được. File nay có cả khóa của interface do WGDashboard tạo, nên hãy giữ kín.
+
+VPS cũ chạy 88, 89 vẫn chuyển được sang 90 bằng file chuyển của bản đó; mã chuyển và phần tự kiểm tra cần VPS cũ chạy 90.
+
+## Mới so với 88
+
+Sửa lỗi chuyển VPS: VPS mới báo "Port UDP … đang có chương trình khác dùng" dù port trống, vì chính trang web chưa kịp nhả port.
+Khi nhận dữ liệu bị lỗi, trang có nút **Thử lại**, không cần tạo file chuyển mới. VPS cũ và agent chạy 88 dùng được với VPS mới 89.
+
+## Mới so với 87
+
+**Chuyển Controller sang VPS khác**, giữ dải IP, khóa, thiết bị và quyền:
+
+1. VPS cũ: Cài đặt → Chuyển VPS → Tạo file chuyển (mã hóa bằng mật khẩu, dùng trong 7 ngày).
+2. VPS mới: cài bản 88, ở trang cài chọn file đó, nhập địa chỉ và port mới, gửi yêu cầu. Chưa có interface nào được bật.
+3. VPS cũ: so mã rồi đồng ý. Nó thử TCP và UDP của VPS mới trước, và báo nếu port chưa mở.
+4. VPS mới lấy dữ liệu tại thời điểm đó và chạy. Khi nó chạy rồi, VPS cũ mới bảo agent đổi địa chỉ.
+5. Agent chỉ ở lại khi VPS mới xác nhận; sau 2 phút không được thì quay về VPS cũ và thử lại sau 5 phút.
+6. Mọi máy đã sang: bấm Kết thúc trên VPS cũ. Dữ liệu ở đó còn nguyên, có nút dùng lại.
+
+- Từ lúc đồng ý, VPS cũ vẫn chạy nhưng không cho sửa, vì dữ liệu đã giao cho VPS mới.
+- Interface do WGDashboard tạo cũng chuyển được: VPS cũ đọc khóa của interface lúc tạo file. Sau đó phải tự tắt interface cũ trong WGDashboard.
+  Thiết bị dùng PresharedKey phải tạo lại.
+- Agent trước bản 88 phải sửa tay "Địa chỉ VPS". Điện thoại, máy tính không có agent phải quét lại QR nếu config ghi IP; ghi tên miền thì trỏ DNS.
+- Tài khoản web không đi theo. Repo GitHub ở mục Nâng cấp nhập lại nếu cần.
+
+## Mới so với 86
+
+**Hướng dẫn, kiểm tra và giới thiệu** ngay trên trang quản trị của VPS, NAS và Windows (`/guide`): lấy mã trong log, mở tường lửa ở từng
+chặng, nối NAS, lỗi thường gặp. Đăng nhập rồi thì các lệnh có sẵn IP và port thật. "Kiểm tra và hỗ trợ" tạo báo cáo đã che IP công khai.
+
+**Tổng quan của agent** hiện đang nối tới Controller nào, bản mấy, qua địa chỉ WireGuard nào. Thiết bị hiện tên đặt trên Controller và IP;
+public key, AllowedIPs nằm trong "Chi tiết". VPS hiện phiên bản của chính nó ở đầu trang.
+
+**Nâng cấp**
+- VPS: Cài đặt → Nâng cấp, đưa file zip lên hoặc lấy từ Release của một repo GitHub công khai. Trang để sẵn và hiện **một** lệnh build.
+- NAS: khi VPS lên bản mới, trang agent báo và tải mã nguồn từ Controller, rồi hiện một lệnh build.
+- Windows (từ bản 87): bấm Cập nhật, agent tự cài và tự quay về bản cũ nếu bản mới không chạy.
+- Gói đi từ Controller được ký theo từng phần bằng khóa của phiên đồng bộ. Chương trình không điều khiển Docker, nên lệnh build do bạn chạy.
+
+**Gói Windows** tạo ở mục NAS → "Tạo gói Windows", điền sẵn địa chỉ VPS, không chứa khóa. Máy Windows tự cài trước WireGuard và Python.
+
+**Windows**: khóa WireGuard và cài đặt được mã hóa bằng DPAPI của tài khoản SYSTEM; dữ liệu của bản cũ được mã hóa ở lần chạy đầu.
+Trình cài hiện link và mã, tạo biểu tượng WG Agent trên desktop.
+
+**Nhẹ hơn**: các phần của agent dùng chung một lần đọc WireGuard thay vì mỗi phần tự đọc. Trang VPS chỉ hỏi lại phần đang mở.
+
+## Mới so với 85
+
+Phân biệt các agent trên Controller: mỗi máy có **tên**, **loại** (NAS hoặc Windows, tự nhận ra) và **phiên bản**. Đặt tên ở mục NAS ("Đặt tên")
+hoặc ngay lúc duyệt máy mới. Tên hiện ở Tổng quan, Thiết bị, ô chọn gateway và trong phần giải thích của QR.
+Trang của agent cũng hiện phiên bản đang chạy; phần này cần nâng agent.
+
+
+## Mới so với 84
+
+**Config của thiết bị có đủ mọi gateway mà nó thuộc về.** Gateway mặc định mang 0.0.0.0/0 để ra Internet; các gateway khác chỉ mang IP /32 của chúng, để liên lạc nội bộ. Muốn đổi đường ra Internet trên điện thoại thì chuyển 0.0.0.0/0
+sang peer khác trong ứng dụng WireGuard.
+
+- **Gateway mặc định** đặt ở mục NAS trên web VPS ("Đặt làm mặc định"). Chưa đặt thì là gateway có IP nhỏ nhất, thường là .2.
+  Thiết bị theo mặc định sẽ đổi theo khi mở lại QR; thiết bị đã chọn gateway riêng thì giữ nguyên.
+- Peer VPS mang cả dải /24, nên các thiết bị tới được nhau qua VPS. Đường tới gateway dùng /32 nên đi thẳng.
+- Khi tạo hoặc sửa thiết bị, chọn được từng gateway. Bỏ chọn là thu hồi quyền ở gateway đó.
+- Thiết bị tạo từ bản 79: bấm "QR / config" là có config mới, không phải tạo lại.
+- Duyệt thêm gateway mới thì thiết bị phải quét lại QR mới có gateway đó.
+
+## Mới so với 83
+
+**Sao lưu trên web VPS**: Cài đặt → Sao lưu. File `.wgbackup` mã hóa bằng mật khẩu bạn đặt (scrypt, AES-256-GCM), gồm thiết bị, quyền,
+khóa đăng ký, khóa đã lưu và interface do trang tạo; không có tài khoản web. Trang cài của VPS mới (từ bản 84) nhận cả file này và `.tgz`.
+
+## Mới so với 82
+
+**Nhập Controller cũ khi cài** (chuyển VPS hoặc khôi phục): trang cài nhận file `.tgz` của thư mục `state` trên VPS cũ, từ bản 70 trở lên.
+Giữ thiết bị, quyền, khóa đăng ký, khóa riêng đã lưu và interface do trang tạo. Tài khoản web là tài khoản mới tạo trên VPS này.
+Interface do WGDashboard tạo không có khóa trong file; khôi phục nó trước bằng cùng khóa. Controller đang chạy không cần nâng cấp.
+
+**Địa chỉ VPS trên NAS** sửa được ở "Port, keepalive và địa chỉ VPS", dùng khi VPS đổi IP. Chỉ có với interface do NAS tạo.
+
+## Mới so với 81
+
+**Punch nhanh hơn.** Khi thiết bị nối lại từ địa chỉ mới:
+
+- VPS nhìn địa chỉ mỗi 0,5 giây (trước là 2) và không bỏ lỡ khi bắt tay còn dở.
+- Agent giữ sẵn một yêu cầu chờ; VPS trả lời ngay khi danh sách thay đổi. Ngoài ra agent vẫn tự hỏi
+  mỗi 2 giây, đặt được từ 1 giây. Cài đặt cũ đang là 5 giây (mặc định trước đây) được hiểu là 2.
+- NAS gửi gói tới địa chỉ mới ngay, không đợi nhịp keepalive hay giới hạn 5 giây của WireGuard.
+
+Cần nâng **cả VPS và NAS** mới có đủ. Bản cũ và bản 82 vẫn nói chuyện được với nhau như trước.
+
+## Mới so với 80
+
+Sửa nút "Xem thiết bị và quyền" ở mục NAS trên VPS: trước đây báo "Query parameters are unsupported".
+
+Tên thiết bị có thể để trống khi tạo: trang tự đặt một tên dễ nhớ, không trùng.
+
+**Đổi chế độ trên web** khi cài nhầm VPS thành NAS hoặc ngược lại: cuối trang Cài đặt của VPS, hoặc cuối trang chính của NAS.
+Không cần sửa `WG_MODE` trong stack; lựa chọn trên web được giữ cho tới khi bạn đổi `WG_MODE`. Mỗi chế độ có dữ liệu và tài khoản
+riêng (`state/mode-agent` hoặc `state/mode-controller`), đổi lại là dùng tiếp. Interface do chế độ cũ tạo bị tắt khi đổi.
+Đã đổi chế độ thì đừng quay về image cũ hơn 81: bản cũ sẽ dừng vì `WG_MODE` không khớp.
+
+Compose cho NAS không còn đoạn `logging`: ép `json-file` làm log không hiện trong giao diện container của DSM.
+
+## Mới so với 79
+
+- **Quyền file trên VPS**: thư mục `data` là 0700 và mọi file trong đó là 0600, được siết lại mỗi lần container khởi động.
+- **Cảnh báo tường lửa trên NAS**: khi firewall DSM chặn dải IP của interface do NAS tạo, trang web hiện đúng dải IP và mặt nạ
+  cần cho phép, kèm từng bước. Log cũng có một dòng khi bắt đầu và khi hết bị chặn. Chương trình chỉ đọc, không sửa firewall DSM.
+- **Sửa thiết bị đã cấp**: tên, IP, DNS, NAS và dải mạng. Áp dụng cho thiết bị tạo từ bản 79. Khóa giữ nguyên nhưng phải quét lại QR.
+  Đổi sang NAS khác thì quyền trên NAS cũ vẫn còn; bỏ ở nút Quyền nếu không cần.
+- **Dùng VPS một mình, không cần NAS**: lưu lượng và tốc độ từng thiết bị, tạm khóa và mở khóa, chọn "Toàn bộ Internet qua VPS",
+  đổi port và khởi động lại interface do trang này tạo. Phần dành cho NAS tự ẩn cho tới khi có NAS tham gia.
+  Lưu lượng đếm từ lần interface khởi động gần nhất.
+- **Link chia sẻ** từng thiết bị: xem QR và tải config mà không cần đăng nhập. Hạn 1 giờ, 24 giờ hoặc 7 ngày, có loại chỉ mở một lần,
+  thu hồi được. Mỗi thiết bị có một link; tạo link mới thì link cũ hỏng. Cần web VPS mở được từ ngoài. Nếu dùng Cloudflare Access,
+  phải cho phép không đăng nhập ba đường dẫn `/share`, `/api/share` và `/peerconfig.js`.
+- **Hướng dẫn lấy mã cài đặt** ngay trên trang, có lệnh sao chép. VPS cũng in lại mã mỗi 5 phút.
+- **Trang đăng nhập mới**, báo lỗi tại ô nhập và có nút hiện mật khẩu. Mở port của từng interface trên NAS khi chưa đăng nhập
+  sẽ về trang đăng nhập chung.
+- **Menu gọn hơn**. VPS: Tổng quan, Thiết bị, NAS, Cài đặt, Nhật ký. NAS: Tổng quan, Cài đặt, Internet và firewall.
+
+## Mới so với 78
+
+- **Xóa peer** trên Controller: gỡ khỏi WireGuard của VPS, xóa bản ghi, quyền, nhãn, khóa đã lưu và trả lại IP. Mọi agent từ
+  bản 79 gỡ theo, kể cả peer mà agent không nhớ đã thêm. Nút "Dọn … peer đã xóa" dọn các bản ghi cũ còn sót.
+  Controller giữ public key vừa xóa trong 30 ngày để báo cho agent; danh sách này không hiện trên web.
+  Peer do WGDashboard tạo phải xóa cả trong WGDashboard, nếu không sẽ xuất hiện lại.
+- **Mở lại QR và tải config** ở "Thiết bị và quyền". QR được vẽ lúc bấm, địa chỉ VPS và NAS là địa chỉ hiện tại.
+  Để làm được việc này, khóa riêng của peer tạo từ bản 79 được lưu trong database: hãy giữ kín thư mục dữ liệu và bản sao lưu.
+  Peer tạo bằng bản cũ không mở lại được, phải xóa rồi tạo lại.
+- **Config client**: keepalive 25 giây tới VPS, 2 giây tới NAS. DNS mặc định DNS của bạn khi đi qua NAS, sửa được và được nhớ.
+  DNS trong mạng riêng tự được thêm vào dải đi qua NAS.
+- **NAS**: keepalive tới client mặc định 2 giây cho lần cài mới, sửa được từ 1 đến 120. Kết nối tới VPS dùng 25 giây.
+  Interface đã cài giữ giá trị cũ cho tới khi bạn đổi ở "Port và keepalive".
+- **Báo địa chỉ nhanh hơn**: VPS ghi nhận client vừa kết nối trong khoảng 2 giây thay vì 10 giây.
+- **Menu mới** trên VPS: Tổng quan, Thiết bị và quyền, Thêm thiết bị, NAS, Nhật ký, Cài đặt. Trang NAS bỏ các mục API.
+
+## Mới so với 77
+
+**NAS chọn được port UDP và keepalive của interface do NAS tạo**, lúc xin peer và cả sau đó (nút "Port và keepalive").
+Port được gợi ý từ 51820, bỏ qua port đang bận. Keepalive mặc định 25 giây, dùng cho cả VPS và client.
+Đổi port xong nhớ mở port mới trên firewall/router. Config client có Endpoint của NAS cũ có thể phải sửa.
+Interface có sẵn (WGDashboard) vẫn đổi port ở nơi đã tạo ra nó.
+
+Nếu firewall DSM đang bật, thêm dải IP của interface mới vào quy tắc Cho phép, đặt trên quy tắc từ chối.
+
+## Mới so với 76
+
+**Config của client có cả peer NAS** để kết nối thẳng (UDP hole punching), không chỉ VPS:
+
+- Khi tạo peer, chọn NAS và dải mạng đi qua NAS (mặc định 0.0.0.0/0). Client được cấp quyền trên NAS đó ngay.
+- Endpoint của NAS là địa chỉ VPS đang thấy. VPS báo endpoint của client cho agent, agent gửi gói tới client, hai bên cùng mở NAT.
+- Config tạo bằng bản cũ: mở "Config đã tạo trước đây chưa có NAS?" và thêm đoạn có sẵn vào cuối config.
+- Không đi thẳng được nếu router của NAS hoặc mạng của client đổi port theo từng đích (symmetric NAT). Khi đó mở port UDP của
+  interface trên router của NAS và sửa Endpoint trong config thành địa chỉ đó.
+- Nếu IP hoặc port công khai của NAS đổi, endpoint trong config cũ có thể phải cập nhật.
+
+## Mới so với 75
+
+**Tạo interface mới** luôn là một lựa chọn ngang hàng với các interface có sẵn, trên cả VPS và NAS. Tên và dải IP còn trống được gợi ý sẵn.
+
+**Rule forward và NAT** được tạo cùng interface mới, theo đúng tên và dải IP của nó (bỏ chọn được):
+
+    FORWARD      -i wgs0 -s 10.66.0.0/24 -j ACCEPT
+    FORWARD      -o wgs0 -d 10.66.0.0/24 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    POSTROUTING  -s 10.66.0.0/24 ! -o wgs0 -j MASQUERADE
+
+Rule bị mất do firewall nạp lại sẽ được tạo lại sau khoảng 10 giây. Xóa interface trên web thì rule được gỡ.
+Interface có sẵn và rule của nó không bị thay đổi. `ip_forward` là cài đặt của máy: trang web chỉ báo nếu đang tắt.
+Rule không mở port vào máy; TCP đồng bộ và UDP WireGuard vẫn phải mở trên tường lửa VPS.
+
+## Mới so với 74
+
+- **Trang cài NAS gọn hơn**: hiện interface và tình trạng tunnel, nhập IP Controller, gửi yêu cầu, duyệt trên VPS là xong.
+  IP Controller luôn do bạn quyết định; trang chỉ gợi ý khi có Controller trả lời trong tunnel (port 9555 rồi 9000).
+- **NAS chưa có interface**: gửi yêu cầu xin peer tới IP công khai của VPS. Duyệt xong, VPS cấp IP và NAS tự tạo
+  interface bằng wg-quick. Khóa riêng được tạo trên NAS và không rời khỏi NAS.
+- **VPS**: chọn interface đang có hoặc tạo interface mới với IP ban đầu, port UDP và tên tự đặt.
+- **Tạo peer** cho điện thoại, máy tính: mã QR và file .conf.
+- **Phiên bản agent** hiện trên dashboard VPS. Agent trước bản 75 hiện "Chưa rõ".
+- Port đồng bộ mặc định của bản cài mới là TCP 9555. Bản đã cài giữ port cũ.
+- Mã cài đặt của NAS được in lại mỗi 5 phút cho tới khi tạo tài khoản.
+
+## Interface và peer do chương trình tạo
+
+- File nằm ở `state/wireguard/<tên>.conf`, đúng chuẩn wg-quick. Container bật lại sau khi khởi động máy, nên
+  không cần `systemctl enable wg-quick@…`. Không chép file này sang WGDashboard để hai nơi cùng quản lý.
+- Dừng container không tắt interface. Muốn bỏ hẳn trên NAS: Ngừng quản lý rồi Xóa interface trên web.
+  Trên VPS: dừng container, chạy `sudo ip link delete wgs0`; rule còn lại không khớp gì và mất khi khởi động lại máy.
+- Peer do VPS cấp được thêm trực tiếp vào WireGuard và nạp lại nếu interface khởi động lại. Với interface của
+  WGDashboard, WGDashboard không biết các IP này: nếu nó cấp trùng IP cho máy khác thì peer của Controller không được nạp lại.
+- Xóa peer trên web làm máy đó mất kết nối ngay.
+
+## Lên từ 73 hoặc 74
+
+Đổi image thành `wg-suite:v100`, giữ nguyên thư mục `/state`. Với gói 73 phải bấm chuyển sang 74 trên web trước.
+Quay lại được bằng cách đổi image về bản cũ, miễn là chưa tạo interface mới bằng bản 75/76.
+Nâng VPS trước, NAS sau. NAS 76 chạy được với VPS 73/74, trừ việc xin peer.
+
+## Chạy thử song song
+
+`compose.test-vps.yml` và `compose.test-nas.yml` dùng container, port và thư mục riêng. Trên VPS hãy **tạo interface mới**
+với dải IP khác; không chọn interface mà Controller đang dùng quản lý. Cần mở TCP 9555 và port UDP của interface mới.
+
+Test: `python tests/run.py` (cần `cryptography`).

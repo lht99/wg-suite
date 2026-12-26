@@ -1,0 +1,47 @@
+"""Peers that one gateway may use."""
+from contextlib import closing
+import json
+
+from modules.gateway_db import db_readonly
+import mover
+import peer_removal
+import settings
+
+
+def sent_through(con, gateway):
+    """{public key: networks} that devices made here send through this gateway, from their own configuration.
+    WireGuard on the gateway does not need them; its page and log show them beside the AllowedIPs."""
+    if 'issued_secrets' not in peer_removal.tables(con):
+        return {}
+    try:
+        default = (settings.read('settings.json') or {}).get('default_gateway', '')
+    except (OSError, ValueError):
+        default = ''
+    result = {}
+    for key, text in con.execute('SELECT public_key,settings FROM issued_secrets'):
+        kept = json.loads(text)
+        chosen = kept.get('gateway')
+        if chosen and (default if default and kept.get('follow', True) else chosen) == gateway:
+            result[key] = [n for n in kept.get('through', ()) if n not in (chosen + '/32', gateway + '/32')]
+    return result
+
+
+def export_gateway(gateway_ip, *, read_only=True):
+    with closing(db_readonly()) as con:
+        rows = con.execute("""
+            SELECT g.wg_ip, g.public_key, g.endpoint, gp.allowed_ips FROM gateway_peers gp
+            JOIN gateways g ON g.wg_ip = gp.client_ip
+            JOIN wg_peer_registry wr ON wr.public_key = g.public_key AND wr.wg_ip = g.wg_ip AND wr.active = 1
+            WHERE gp.gateway_ip = ? AND gp.enabled = 1 AND gp.client_ip <> gp.gateway_ip
+              AND NOT EXISTS (SELECT 1 FROM gateway_peer_denials d
+                              WHERE d.gateway_ip = gp.gateway_ip AND d.peer_public_key = g.public_key)
+            """, (gateway_ip,)).fetchall()
+        names = {}
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
+            names = dict(con.execute('SELECT public_key,label FROM admin_api_labels'))
+        gone = list(peer_removal.removed(con))
+        through = sent_through(con, gateway_ip)
+    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **(mover.instruction(gateway_ip) or {}), 'peers': [
+        {'wg_ip': ip, 'public_key': key, 'endpoint': endpoint, 'allowed_ips': allowed or ip + '/32',
+         'label': names.get(key, ''), 'through': ','.join(through.get(key, ()))}
+        for ip, key, endpoint, allowed in rows]}

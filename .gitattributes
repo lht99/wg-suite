@@ -1,0 +1,2 @@
+# Giữ nguyên từng byte: file .cmd cần CRLF, phần còn lại dùng LF.
+* -text

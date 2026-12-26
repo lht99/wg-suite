@@ -1,0 +1,28 @@
+# Dùng chung cho VPS và NAS. Chỉ cần sửa WG_MODE và thư mục dữ liệu.
+version: "3.8"
+services:
+  wg-suite:
+    image: lht99/wg-suite:100
+    container_name: wg-suite
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    # NAS Synology: xóa 3 dòng logging dưới đây, nếu không giao diện DSM không hiện log.
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    tmpfs:
+      - /tmp
+      - /run
+    environment:
+      WG_MODE: "controller"   # VPS: controller · NAS: agent
+      # Không bắt buộc. Bỏ dấu # khi muốn tự chọn:
+      # WEB_PORT: "18080"       # VPS tự chọn port trống; NAS bắt đầu từ 44350
+      # WEB_BIND: "192.168.1.10" # NAS tự tìm IP LAN
+    volumes:
+      - /home/controller/state:/state   # NAS: ví dụ /volume1/docker/wg-suite/state

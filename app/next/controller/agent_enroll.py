@@ -1,0 +1,185 @@
+"""Controller side of agent approval.
+
+Commands from an unknown agent: agent_enroll_start, agent_enroll_reveal and
+agent_enroll_status. They only create a pending row; nothing else changes until the
+administrator approves it after comparing the code. The registration key leaves the
+Controller encrypted for that agent only, and only after approval.
+
+A machine without a WireGuard interface sends want_peer and no address. The address is
+chosen at approval and travels in the same encrypted answer. With want_client it only uses the VPN:
+it gets a key for its own configuration instead of the registration key.
+"""
+import base64
+import ipaddress
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import closing
+
+from modules.client_config import client_key
+from modules.gateway_db import db_readonly
+from pairing_crypto import code, commitment, new_key, seal, transcript
+from wgenv import DATA, NETWORK as WG_NETWORK
+
+TTL = 3600
+MAX_PENDING, MAX_PER_SOURCE = 10, 3
+_PRIVATE = {}  # Request id -> ephemeral keys. In memory only; a restart ends open requests.
+_LOCK = threading.Lock()
+
+
+def _db():
+    con = sqlite3.connect(os.environ.get('WG_ENROLL_DB') or str(DATA / 'agent-enroll.db'), timeout=5)
+    con.row_factory = sqlite3.Row
+    con.execute('CREATE TABLE IF NOT EXISTS enroll(id TEXT PRIMARY KEY, wg_ip TEXT, public_key TEXT, source TEXT,'
+                ' code TEXT, state TEXT, created INTEGER)')
+    con.execute('CREATE TABLE IF NOT EXISTS enroll_tunnel(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+    return con
+
+
+def _hex(value, size=32):
+    raw = bytes.fromhex(value) if isinstance(value, str) and len(value) == size * 2 else b''
+    if len(raw) != size:
+        raise ValueError('invalid enrollment data')
+    return raw
+
+
+def handle(req, source):
+    """Entry point for the TCP server."""
+    try:
+        action = {'agent_enroll_start': _start, 'agent_enroll_reveal': _reveal,
+                  'agent_enroll_status': _status}[req.get('cmd')]
+        with _LOCK, closing(_db()) as con, con:
+            old = int(time.time()) - TTL
+            for row in con.execute('SELECT id FROM enroll WHERE created<?', (old,)):
+                _PRIVATE.pop(row['id'], None)
+            con.execute('DELETE FROM enroll WHERE created<?', (old,))
+            con.execute('DELETE FROM enroll_tunnel WHERE id NOT IN (SELECT id FROM enroll)')
+            return action(con, req, source)
+    except (KeyError, ValueError, TypeError) as exc:
+        return {'status': 'error', 'message': str(exc)}
+
+
+def _start(con, req, source):
+    want = req.get('want_peer') is True and req.get('wg_ip') == ''
+    client = want and req.get('want_client') is True
+    address = '' if want else ipaddress.IPv4Address(req.get('wg_ip'))
+    if not want and address not in WG_NETWORK:
+        raise ValueError('node outside managed WireGuard subnet')
+    key = req.get('public_key')
+    if not isinstance(key, str) or len(base64.b64decode(key, validate=True)) != 32:
+        raise ValueError('invalid node identity')
+    _hex(req.get('commit'))
+    # Requests that lost their keys in a restart can never finish.
+    for row in con.execute("SELECT id FROM enroll WHERE state IN ('new','pending')").fetchall():
+        if row['id'] not in _PRIVATE:
+            con.execute('DELETE FROM enroll WHERE id=?', (row['id'],))
+    open_rows = con.execute("SELECT source FROM enroll WHERE state IN ('new','pending')").fetchall()
+    if len(open_rows) >= MAX_PENDING or sum(r['source'] == source for r in open_rows) >= MAX_PER_SOURCE:
+        raise ValueError('too many enrollment requests')
+    identifier, nonce = secrets.token_urlsafe(24), secrets.token_bytes(32)
+    private, public = new_key()
+    _PRIVATE[identifier] = {'private': private, 'public': public, 'nonce': nonce, 'commit': req['commit'], 'want': want, 'client': client}
+    con.execute('INSERT INTO enroll VALUES(?,?,?,?,?,?,?)',
+                (identifier, str(address), key, source, '', 'new', int(time.time())))
+    return {'status': 'ok', 'id': identifier, 'controller_key': public.hex(), 'nonce': nonce.hex(), 'client': client}
+
+
+def _find(con, req):
+    row = con.execute('SELECT * FROM enroll WHERE id=?', (str(req.get('id')),)).fetchone()
+    if row is None or row['id'] not in _PRIVATE:
+        raise ValueError('enrollment expired')
+    return row, _PRIVATE[row['id']]
+
+
+def _reveal(con, req, source):
+    row, keys = _find(con, req)
+    agent, nonce = _hex(req.get('agent_key')), _hex(req.get('nonce'))
+    if row['state'] != 'new' or not secrets.compare_digest(commitment(agent, nonce), keys['commit']):
+        raise ValueError('enrollment data does not match')
+    keys['agent'] = agent
+    keys['digest'] = transcript(row['wg_ip'], row['public_key'], agent, nonce, keys['public'], keys['nonce'])
+    con.execute("UPDATE enroll SET state='pending',code=? WHERE id=?", (code(keys['digest']), row['id']))
+    return {'status': 'ok', 'state': 'pending'}
+
+
+def _role(ip, key):
+    try:
+        with closing(db_readonly()) as con:
+            row = con.execute('SELECT role FROM gateways WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone()
+        return row[0] if row else ''
+    except (sqlite3.Error, OSError):
+        return ''
+
+
+def _status(con, req, source):
+    row, keys = _find(con, req)
+    answer = {'status': 'ok', 'state': row['state']}
+    if row['state'] == 'approved':
+        secret = os.environ.get('WG_AGENT_REGISTRATION_KEY', '')
+        if len(secret) < 32:
+            raise ValueError('registration disabled')
+        if keys['want']:
+            tunnel = con.execute('SELECT data FROM enroll_tunnel WHERE id=?', (row['id'],)).fetchone()
+            secret = json.dumps({'key': client_key(row['public_key']) if keys['client'] else secret, 'tunnel': json.loads(tunnel['data'])})
+        # Repeatable until it expires, in case the answer is lost on the way.
+        answer['role'] = _role(row['wg_ip'], row['public_key'])
+        answer['sealed'] = seal(keys['private'], keys['agent'], keys['digest'], secret.encode())
+    return answer
+
+
+# --- Used by the web page -------------------------------------------------
+
+def pending():
+    with closing(_db()) as con:
+        return [dict(r, client=_PRIVATE.get(r['id'], {}).get('client', False)) for r in con.execute(
+            "SELECT id,wg_ip,public_key,source,code,created FROM enroll WHERE state='pending' AND created>=? ORDER BY created",
+            (int(time.time()) - TTL,))]
+
+
+def assign(identifier, ip, tunnel):
+    """Give the chosen address to a request that came without one."""
+    with closing(_db()) as con, con:
+        if con.execute("UPDATE enroll SET wg_ip=? WHERE id=? AND state='pending' AND wg_ip=''", (ip, identifier)).rowcount != 1:
+            raise ValueError('Yêu cầu đã hết hạn hoặc đã được xử lý.')
+        con.execute('INSERT OR REPLACE INTO enroll_tunnel VALUES(?,?)', (identifier, json.dumps(tunnel)))
+
+
+def unassign(identifier):
+    with closing(_db()) as con, con:
+        con.execute("UPDATE enroll SET wg_ip='' WHERE id=? AND state='pending'", (identifier,))
+        con.execute('DELETE FROM enroll_tunnel WHERE id=?', (identifier,))
+
+
+def decide(identifier, approve, gateway_db, grant_all=True):
+    """Approve or reject. Approval also records the gateway identity, but never
+    replaces the key of an address that already belongs to another machine."""
+    with closing(_db()) as con, con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute("SELECT * FROM enroll WHERE id=? AND state='pending' AND created>=?",
+                          (identifier, int(time.time()) - TTL)).fetchone()
+        if row is None:
+            raise ValueError('Yêu cầu đã hết hạn hoặc đã được xử lý.')
+        if approve and not _PRIVATE.get(identifier, {}).get('client'):  # A client is no gateway; peer_issue has recorded it.
+            with closing(sqlite3.connect(gateway_db, timeout=5)) as target, target:
+                target.execute('BEGIN IMMEDIATE')
+                known = target.execute('SELECT wg_ip,public_key FROM gateways WHERE wg_ip=? OR public_key=?',
+                                       (row['wg_ip'], row['public_key'])).fetchall()
+                if any(tuple(k) != (row['wg_ip'], row['public_key']) for k in known):
+                    raise ValueError('IP hoặc public key này đã thuộc về máy khác. Kiểm tra lại trước khi duyệt.')
+                if known:
+                    target.execute("UPDATE gateways SET role=CASE role WHEN 'dual' THEN 'dual' ELSE 'gateway' END,updated=? "
+                                   'WHERE wg_ip=?', (int(time.time()), row['wg_ip']))
+                else:
+                    target.execute("INSERT INTO gateways(wg_ip,role,public_key,updated) VALUES(?,'gateway',?,?)",
+                                   (row['wg_ip'], row['public_key'], int(time.time())))
+                if not grant_all and not (known and target.execute(
+                        'SELECT 1 FROM gateway_peers WHERE gateway_ip=? LIMIT 1', (row['wg_ip'],)).fetchone()):
+                    # The same record the web page writes when it takes over a gateway: no automatic grants.
+                    target.execute('CREATE TABLE IF NOT EXISTS admin_gateway_roles '
+                                   '(wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL, role TEXT NOT NULL)')
+                    target.execute("INSERT OR REPLACE INTO admin_gateway_roles VALUES(?,?,'gateway')",
+                                   (row['wg_ip'], row['public_key']))
+        con.execute('UPDATE enroll SET state=? WHERE id=?', ('approved' if approve else 'rejected', identifier))

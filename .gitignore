@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+agent.log*
+*.zip
+.env
+# Dữ liệu khi chạy: có khóa riêng và tài khoản, không bao giờ đưa lên.
+state/
+data/
+*.db
+*.conf
+*.dpapi
+*.wgbackup
+*.tgz
+settings.json
+manager.json
+config.json

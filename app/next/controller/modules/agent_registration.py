@@ -1,0 +1,291 @@
+"""Opt-in authenticated peer subscriptions for Windows OPS4 agents.
+
+No deletions; existing AllowedIPs and legacy gateway APIs remain unchanged.
+"""
+
+import hashlib
+import hmac
+import ipaddress
+import base64
+import json
+import os
+import secrets
+import time
+import threading
+import sqlite3
+
+from version import VERSION
+from modules.gateway_db import db
+from wgenv import NETWORK as WG_NETWORK
+
+_SEEN = {}
+_SESSIONS = {}
+_REPLAY_LOCK = threading.Lock()
+MAX_PEERS = 128
+SESSION_TTL = 3600
+
+
+def _valid_key(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return len(base64.b64decode(value, validate=True)) == 32
+    except (ValueError, base64.binascii.Error):
+        return False
+
+
+def canonical_request(request):
+    body = {key: value for key, value in request.items() if key != "signature"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+def sign_request(request, key):
+    return hmac.new(key.encode(), canonical_request(request), hashlib.sha256).hexdigest()
+
+
+def session_key(master_key, session_id):
+    return hmac.new(master_key.encode(), ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
+
+
+def _claim_nonce(key, now, error="replayed session request"):
+    with _REPLAY_LOCK:
+        for value, expiry in tuple(_SEEN.items()):
+            if expiry < now:
+                _SEEN.pop(value, None)
+        if key in _SEEN:
+            raise ValueError(error)
+        _SEEN[key] = now + 120
+
+
+def _authenticate(req):
+    secret = os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
+    if len(secret) < 32:
+        raise ValueError("registration disabled: missing 32-character server key")
+    if not isinstance(req.get("signature"), str) or not hmac.compare_digest(
+        sign_request(req, secret), req["signature"]
+    ):
+        raise ValueError("invalid registration signature")
+    now = int(time.time())
+    ts = req.get("timestamp")
+    nonce = req.get("nonce")
+    if type(ts) is not int or abs(now - ts) > 60:
+        raise ValueError("stale registration timestamp")
+    if not isinstance(nonce, str) or len(nonce) != 32 or any(c not in "0123456789abcdef" for c in nonce):
+        raise ValueError("invalid registration nonce")
+    _claim_nonce(nonce, now, "replayed registration nonce")
+
+
+
+def _admin_gateway_role(cur, ip, key):
+    if not cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_gateway_roles'").fetchone():
+        return None
+    row = cur.execute("SELECT role FROM admin_gateway_roles WHERE wg_ip=? AND public_key=?", (ip, key)).fetchone()
+    if row and row[0] not in ("client", "gateway", "dual"):
+        raise ValueError("invalid managed gateway role")
+    return row[0] if row else None
+
+def agent_register(req):
+    """Verify a pre-provisioned node and add only exact-host peer subscriptions.
+
+    Inventory is not authoritative for node identity or endpoint. Unknown nodes
+    are ignored, existing assignments are preserved, and no routes are changed.
+    """
+    try:
+        _authenticate(req)
+        role = req.get("role")
+        if role not in ("client", "gateway", "dual"):
+            raise ValueError("invalid registration role")
+        own_address = ipaddress.IPv4Address(req.get("wg_ip"))
+        if own_address not in WG_NETWORK:
+            raise ValueError("node outside managed WireGuard subnet")
+        own_ip = str(own_address)
+        own_key = req.get("public_key")
+        if not _valid_key(own_key):
+            raise ValueError("invalid node identity")
+        peers = req.get("peers")
+        if not isinstance(peers, list) or len(peers) > MAX_PEERS:
+            raise ValueError("invalid peer inventory")
+        candidates = {}
+        for peer in peers:
+            if not isinstance(peer, dict):
+                raise ValueError("invalid peer entry")
+            key = peer.get("public_key")
+            if not _valid_key(key):
+                raise ValueError("invalid peer key")
+            allowed = peer.get("allowed_ips")
+            if not isinstance(allowed, str):
+                continue
+            try:
+                network = ipaddress.ip_network(allowed, strict=True)
+            except ValueError:
+                continue
+            if (network.version == 4 and network.prefixlen == 32 and
+                    network.network_address in WG_NETWORK and str(network.network_address) != own_ip):
+                if key in candidates and candidates[key] != str(network):
+                    raise ValueError("duplicate peer identity")
+                candidates[key] = str(network)
+
+        con = db()
+        try:
+            cur = con.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            cur.execute("SELECT public_key FROM gateways WHERE wg_ip=?", (own_ip,))
+            row = cur.fetchone()
+            if row is None or row[0] != own_key:
+                raise ValueError("node does not match pre-provisioned database identity")
+            # Role changes are explicit, signed, and limited to the caller's row.
+            role = _admin_gateway_role(cur, own_ip, own_key) or role
+            cur.execute("UPDATE gateways SET role=?,updated=? WHERE wg_ip=?", (role, int(time.time()), own_ip))
+            added = []
+            skipped = []
+            # Peer authorization is Controller-owned.
+            # Agent inventory must not create gateway permissions.
+            con.commit()
+            token = secrets.token_urlsafe(32)  # Public session ID, NOT a bearer credential.
+            expires = int(time.time()) + SESSION_TTL
+            for old, value in list(_SESSIONS.items()):
+                if value[2] <= time.time():
+                    _SESSIONS.pop(old, None)
+            _SESSIONS[token] = (own_ip, own_key, expires)
+            result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
+                      "session_id": token, "session_expires": expires, "controller_version": VERSION}
+            if role == "gateway" and req.get("request_gateway_cli_key") is True:
+                try:
+                    from modules.gateway_peer_cli import seal_gateway_key
+                    sealed = seal_gateway_key(own_ip, own_key, req["nonce"])
+                    if sealed:
+                        result["gateway_cli_enrollment"] = sealed
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    # Credential enrollment is optional for peer synchronization.
+                    result["gateway_cli_enrollment_error"] = "Gateway key enrollment unavailable"
+            return result
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+    except (ValueError, TypeError) as exc:
+        return {"status": "error", "message": str(exc)}
+
+
+
+def sign_export_response_v2(signed_key, req, response, *, version=2):
+    """Sign an export using the existing derived HMAC session key."""
+    if not isinstance(response, dict):
+        raise ValueError("invalid export response")
+
+    if response.get("status") != "ok":
+        return response
+
+    if response.get("gateway") != req.get("gateway_ip"):
+        raise ValueError("export gateway mismatch")
+
+    if not isinstance(response.get("peers"), list):
+        raise ValueError("invalid export peer list")
+
+    nonce = req.get("nonce")
+    timestamp = req.get("timestamp")
+
+    if (
+        not isinstance(nonce, str)
+        or len(nonce) != 32
+        or any(c not in "0123456789abcdef" for c in nonce)
+    ):
+        raise ValueError("invalid request nonce")
+
+    if type(timestamp) is not int:
+        raise ValueError("invalid request timestamp")
+
+    payload = dict(response)
+    payload["export_complete"] = True
+
+    envelope = {
+        "protocol": f"ops4-agent-export-response-v{version}",
+        "request_nonce": nonce,
+        "request_timestamp": timestamp,
+        "response": payload,
+    }
+
+    # Existing API contract:
+    # sign_request(request: dict, key: str) -> hex HMAC.
+    mac = sign_request(envelope, signed_key)
+
+    if not isinstance(mac, str) or len(mac) != 64:
+        raise ValueError("invalid response signature")
+
+    result = dict(payload)
+    result["response_auth"] = {
+        "version": version,
+        "request_nonce": nonce,
+        "request_timestamp": timestamp,
+        "mac": mac,
+    }
+
+    return result
+
+
+def agent_export(req):
+    """Read-only peer export authenticated by a short-lived derived session key."""
+    return _agent_export(req, "agent_export_v2", 2)
+
+
+def agent_export_v3(req):
+    """Opt-in export using an existing registration session."""
+    return _agent_export(req, "agent_export_v3", 3)
+
+
+def _agent_export(req, command, version):
+    from modules.gateway_manager import export_gateway
+
+    token = req.get("session_id")
+    ip = req.get("gateway_ip")
+    if not isinstance(token, str) or not isinstance(ip, str):
+        return {"status": "error", "message": "missing session"}
+    session = _SESSIONS.get(token)
+    if session is None or session[0] != ip or session[2] <= int(time.time()):
+        _SESSIONS.pop(token, None)
+        return {"status": "error", "message": "session expired or invalid"}
+    try:
+        secret = os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
+        if len(secret) < 32:
+            raise ValueError("registration disabled")
+        signed_key = session_key(secret, token)
+        if (req.get("cmd") != command or
+                not isinstance(req.get("signature"), str) or
+                not hmac.compare_digest(req["signature"], sign_request(req, signed_key))):
+            raise ValueError("invalid session signature")
+        now = int(time.time())
+        ts, nonce = req.get("timestamp"), req.get("nonce")
+        if type(ts) is not int or abs(now - ts) > 60:
+            raise ValueError("stale session request")
+        if not isinstance(nonce, str) or len(nonce) != 32 or any(c not in "0123456789abcdef" for c in nonce):
+            raise ValueError("invalid session nonce")
+        replay_key = token + ":" + nonce
+        _claim_nonce(replay_key, now)
+    except (ValueError, TypeError) as exc:
+        return {"status": "error", "message": str(exc)}
+    try:
+        con = db()
+        try:
+            managed_role = _admin_gateway_role(con.cursor(), ip, session[1])
+        finally:
+            con.close()
+        if managed_role == "client":
+            return {"status": "error", "message": "gateway role disabled"}
+    except (sqlite3.Error, ValueError):
+        return {"status": "error", "message": "gateway role unavailable"}
+    # Read-only export: no role/peer mutations; session is bound to registered IP.
+    # OPS4: session-signed response bound to request.
+    if version == 3:
+        try:
+            response = export_gateway(ip, read_only=True)
+        except sqlite3.Error:
+            return {"status": "error", "message": "export unavailable"}
+    else:
+        response = export_gateway(ip)
+    try:
+        from modules import applied
+        applied.sent(ip, response)
+    except Exception as exc:  # A line in the log must never stop the list.
+        print("APPLIED ERROR", type(exc).__name__, flush=True)
+    return sign_export_response_v2(signed_key, req, response, version=version)

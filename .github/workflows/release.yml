@@ -1,0 +1,36 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version from the tag
+        run: echo "N=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: The tag and the program must say the same version
+        run: |
+          grep -q "^VERSION = '$N'" app/common/version.py
+          grep -q "^VERSION = '$N-win'" app/windows/app/version.py
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:${{ env.N }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:latest
+      # The name that the update page of the Controller looks for.
+      - run: git archive --format=zip --prefix=wg-suite-phase$N/ -o wg-suite-phase$N.zip HEAD
+      - run: gh release create "$GITHUB_REF_NAME" "wg-suite-phase$N.zip" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

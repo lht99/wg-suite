@@ -1,0 +1,227 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAS Agent</title><link rel="icon" href="data:,"><style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#0b1220;color:#e4eaf4;font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:32px 16px 48px}h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:19px;margin:0 0 6px}
+p{margin:0 0 14px;color:#aab9ce}#bar{height:5px;border-radius:5px;background:#22344d;margin:18px 0;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#24a07b;transition:width .2s}
+section{background:#131f32;border:1px solid #293950;border-radius:14px;padding:20px}
+label{display:block;font-size:14px;color:#c4d3e7;margin:0 0 14px}label small{display:block;color:#9baac0;margin-top:3px}
+input,select{display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4}
+.pair{display:grid;grid-template-columns:2fr 1fr;gap:12px}.half{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{font:inherit;min-height:44px;padding:9px 16px;border-radius:9px;border:1px solid #3a506c;background:#22344d;color:#e4eaf4;cursor:pointer}
+button.main{background:#12664f;border-color:#24876c}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.actions{display:flex;gap:10px;justify-content:space-between;margin-top:18px;flex-wrap:wrap}.stack{display:grid;gap:10px}
+.option{display:flex;gap:12px;align-items:flex-start;border:1px solid #3a506c;border-radius:10px;padding:12px;cursor:pointer}.option input{width:20px;height:20px;margin:2px 0 0;flex:none}
+.option b{display:block;color:#e4eaf4;font-size:15px}.option:has(input:checked){border-color:#24a07b;background:#12291f}
+#error{background:#3b1d24;border:1px solid #7f3542;color:#ffc4c4;border-radius:10px;padding:10px 14px;margin:0 0 14px;overflow-wrap:anywhere}
+ol{list-style:none;margin:0;padding:0}ol li{display:grid;grid-template-columns:26px 1fr;padding:9px 0;border-bottom:1px solid #26354a;overflow-wrap:anywhere}
+li b{font-size:15px}li small{display:block;color:#aab9ce;font-size:14px}.ok{color:#6ee7a0}.bad{color:#ff9c9c}
+details{margin:0 0 14px}summary{cursor:pointer;color:#91c5ff;font-size:14px;margin-bottom:12px}
+@media(max-width:480px){.pair,.half{grid-template-columns:1fr;gap:0}.actions button{flex:1}}
+.row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:10px;align-items:center;border:1px solid #3a506c;border-radius:10px;padding:14px}
+.row b{font-size:17px}.row small{display:block;color:#aab9ce;overflow-wrap:anywhere}.row .use{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.row .use label{display:flex;gap:6px;align-items:center;margin:0}.row .use input{width:92px;margin:0}.warn{color:#ffd18c}.quiet{border-color:transparent;background:none;color:#aab9ce}
+.head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.head h2{margin:0}@media(max-width:480px){.row{grid-template-columns:1fr}.row .use{justify-content:flex-start}}
+h3{font-size:15px;margin:14px 0 4px}.copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start;margin:0 0 10px}pre{background:#0e192a;border:1px solid #293950;border-radius:8px;padding:10px 12px;margin:0;font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.option small{display:block;color:#aab9ce;font-size:14px}.ways{grid-template-columns:1fr 1fr;margin-bottom:16px}@media(max-width:560px){.ways{grid-template-columns:1fr}}.warn ol{color:#e4eaf4;list-style:decimal;padding-left:22px;margin-top:6px}.warn li{display:list-item;border:0;padding:2px 0}.warnbox{grid-column:1/-1;border:1px solid #8a6a24;background:#2b2413;border-radius:9px;padding:12px}
+
+body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gradient(900px 500px at 50% -10%,#17385a55,transparent),#0b1220}
+.gate main{width:100%;max-width:440px;padding:24px 16px}.gate header,.gate main>h1,.gate #subtitle{display:none}.gate section{padding:28px 26px;border-radius:18px;box-shadow:0 18px 50px #0007;margin:0}
+.brand{display:flex;gap:14px;align-items:center;margin:0 0 22px}.brand svg{width:46px;height:46px;flex:none;padding:10px;border-radius:13px;background:#12664f;color:#dffcf0}.brand b{display:block;font-size:21px;line-height:1.25;color:#fff}.brand small{color:#aab9ce;font-size:14px;overflow-wrap:anywhere}
+.gate section>label,.gate .half label{font-size:14px;margin-bottom:16px}.gate input:not([type=checkbox]){min-height:48px;font-size:16px;border-radius:10px;margin-top:6px}.gate input:focus{outline:2px solid #24a07b;outline-offset:1px}.gate input[aria-invalid=true]{border-color:#ff9c9c}
+.secret{position:relative;display:block}.secret input{padding-right:62px!important}.secret button{position:absolute;right:5px;bottom:5px;min-height:38px;padding:4px 10px;border:0;background:none;color:#91c5ff;font-size:14px}
+.gate .actions{margin-top:4px}.gate .actions button.main{width:100%;min-height:50px;font-size:16px;font-weight:600;justify-content:center;border-radius:11px}.gate .actions span:empty{display:none}.gate #error{position:static;margin:0 0 14px}
+.gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
+</style></head><body><main>
+<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="help" hidden><a href="/guide" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" style="color:#91c5ff">Giới thiệu</a></p><div id="error" role="alert" hidden></div>
+<section data-step="account" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>Tạo tài khoản quản trị</b><small class="where" data-where="Agent trên NAS"></small></div></div>
+<p>Nhập mã 8 số trong log của container để xác nhận bạn là chủ máy. Chỉ cần làm một lần.</p>
+<p class="wrongSide">Trang này dành cho NAS. Nếu máy này là VPS, tạo tài khoản xong hãy chọn <b>Đổi chế độ</b> ở cuối trang.</p>
+<label>Mã cài đặt<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+<details id="codeHelp" open><summary>Lấy mã ở đâu?</summary>
+<h3>Cách 1: dòng lệnh</h3><p>Đăng nhập SSH vào NAS, dán lệnh này. Kết quả là đường link; 8 số cuối là mã.</p><div id="codeCommand"></div>
+<h3>Cách 2: Portainer</h3><p>Mở <b>Containers</b> → tên container → <b>Logs</b>. Tìm dòng <b>MÃ CÀI ĐẶT</b>. Nếu có nhiều dòng, dùng dòng cuối.</p>
+<h3>Cách 3: Container Manager trên Synology</h3><p>Mở <b>Container</b> → chọn container → <b>Chi tiết</b> → <b>Nhật ký</b>. Nếu ở đây trống, dùng cách 1.</p>
+<p>Mã được in lại mỗi 5 phút và mất hiệu lực khi tạo xong tài khoản. <a href="/guide" style="color:#91c5ff">Hướng dẫn cài đặt đầy đủ</a></p></details>
+<label>Tên đăng nhập<input id="username" autocomplete="username" value="admin"></label>
+<div class="half"><label>Mật khẩu<input id="password" type="password" autocomplete="new-password"><small>Ít nhất 8 ký tự, không dấu.</small></label>
+<label>Nhập lại mật khẩu<input id="again" type="password" autocomplete="new-password"></label></div>
+<div class="actions"><span></span><button class="main" id="create">Tạo tài khoản</button></div></section>
+<section data-step="login" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>NAS Agent</b><small class="where" data-where="NAS"></small></div></div><label>Tên đăng nhập<input id="loginName" autocomplete="username"></label>
+<label>Mật khẩu<input id="loginPassword" type="password" autocomplete="current-password"></label>
+<div class="actions"><span></span><button class="main" id="login">Đăng nhập</button></div></section>
+<section data-step="interfaces" id="managedBox" hidden style="margin-bottom:16px"><h2>Đang quản lý</h2><div class="stack" id="managed"></div></section>
+<section data-step="interfaces" hidden><div class="head"><h2>Kết nối với VPS</h2><button id="scan">Quét lại</button></div>
+<div class="stack ways"><label class="option"><input type="radio" name="way" value="use"><span><b>Dùng interface có sẵn</b><small>Đã tạo bằng WGDashboard hoặc wg-quick. IP và khóa giữ nguyên.</small></span></label>
+<label class="option"><input type="radio" name="way" value="new"><span><b>Tạo interface mới</b><small>VPS cấp IP, NAS tự tạo. Interface đang có vẫn chạy như cũ.</small></span></label></div>
+<label class="option" id="wayClientBox" hidden style="margin-bottom:16px"><input type="radio" name="way" value="client"><span><b>Chỉ làm client</b><small>Máy này dùng VPN. Các peer được tự thêm và cập nhật theo Controller, không có thiết bị nào đi qua máy này.</small></span></label>
+<div id="wayUse" hidden><div class="stack" id="list"></div></div>
+<div id="wayNew" hidden><div class="pair"><label>IP công khai hoặc tên miền của VPS<input id="joinHost" autocomplete="off" spellcheck="false" placeholder="Ví dụ 203.0.113.7"></label><label>Port đồng bộ<input id="joinPort" inputmode="numeric" value="9555"></label></div>
+<p>Trên tường lửa VPS cần mở port TCP này và port UDP của WireGuard.</p>
+<p id="forwardWarn" class="warn" hidden>NAS đang tắt chuyển tiếp gói tin (ip_forward) nên thiết bị chưa đi qua NAS được. Bật lại trong hệ điều hành của NAS.</p>
+<label id="replaceBox" hidden>Thay cho kết nối đang có<select id="replace"></select><small>Kết nối cũ vẫn chạy cho tới khi bạn duyệt trên VPS, sau đó bị gỡ. Bản ghi cũ trên Controller phải tự xóa ở mục Thiết bị.</small></label>
+<details id="gatewayOptions"><summary>Tùy chọn: port, keepalive, rule</summary><div class="half"><label>Port WireGuard trên NAS (UDP)<input id="joinUdp" inputmode="numeric"><small>Để nguyên nếu không có yêu cầu riêng.</small></label><label>Keepalive tới thiết bị (giây)<input id="joinKeep" inputmode="numeric" value="2"><small>Kết nối tới VPS luôn dùng 25 giây.</small></label></div>
+<label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="joinForward" checked style="width:20px;height:20px;margin:2px 0 0;flex:none"><span>Tạo rule forward và NAT cho interface mới. Thiết bị đi được vào mạng LAN của NAS và ra Internet qua NAS.</span></label></details>
+<button id="join" class="main">Gửi yêu cầu tới VPS</button></div></section>
+<section data-step="join" hidden><h2>Chờ bạn duyệt trên VPS</h2><p id="joinText"></p><p id="joinCode" style="font-size:40px;letter-spacing:.1em;color:#e4eaf4;text-align:center;margin:4px 0 14px"></p>
+<p>Mở web VPS, vào mục <b>NAS</b>, phần <b>Chờ duyệt</b>. Hai mã giống nhau thì duyệt. NAS sẽ tự tạo interface rồi chạy tiếp.</p>
+<div class="actions"><button id="joinBack">Quay lại</button></div></section>
+<section id="suite" hidden style="margin-top:16px"></section>
+</main><script nonce="__NONCE__">
+"use strict";
+const $ = id => document.getElementById(id);
+function show(step) { gate(step); for (const s of document.querySelectorAll("[data-step]")) s.hidden = s.dataset.step !== step; }
+function fail(message) { $("error").textContent = message; $("error").hidden = !message; if (message && !document.body.classList.contains("gate")) scrollTo(0, 0); setTimeout(() => mark(message)); }
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+
+// The two screens before signing in: one centred card, with messages beside the fields.
+const errorHome = document.createComment("error"); $("error").before(errorHome);
+function gate(name) {
+  const on = name === "account" || name === "login"; document.body.classList.toggle("gate", on);
+  if (on) document.querySelector(`[data-step=${name}] .actions`).before($("error")); else errorHome.after($("error"));
+}
+const FIELDS = [[/^Mã|Sai mã/, "code"], [/^Hai lần/, "again"], [/^Tên đăng nhập hoặc|quá nhiều/, "loginPassword"], [/^Tên đăng nhập/, "username"], [/^Mật khẩu/, "password"]];
+function mark(message) {
+  for (const n of document.querySelectorAll("[aria-invalid]")) n.removeAttribute("aria-invalid");
+  const id = message && document.body.classList.contains("gate") && FIELDS.find(([rule]) => rule.test(message))?.[1], field = id && $(id);
+  if (field && field.offsetParent) { field.setAttribute("aria-invalid", "true"); field.focus(); field.select(); }
+}
+for (const input of document.querySelectorAll("[data-step=account] [type=password], [data-step=login] [type=password]")) {
+  const box = el("span", undefined, "secret"), eye = el("button", "Hiện"); eye.type = "button"; input.before(box); box.append(input, eye);
+  eye.setAttribute("aria-label", "Hiện mật khẩu"); eye.onclick = () => { const hidden = input.type === "password"; input.type = hidden ? "text" : "password"; eye.textContent = hidden ? "Ẩn" : "Hiện"; eye.setAttribute("aria-label", (hidden ? "Ẩn" : "Hiện") + " mật khẩu"); input.focus(); };
+}
+for (const n of document.querySelectorAll(".where")) n.textContent = n.dataset.where + " · " + location.hostname;
+$("code").oninput = () => { if (/^\d{8}$/.test($("code").value.trim())) { $("codeHelp").open = false; $("password").focus(); } };
+$("loginName").onkeydown = e => { if (e.key === "Enter") $("loginPassword").focus(); };
+async function call(path, body) {
+  let r;
+  try { r = await fetch("/api/" + path, body === undefined ? {} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)}); }
+  catch { throw new Error("Mất liên lạc với NAS. Kiểm tra container còn chạy."); }
+  const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
+}
+async function busy(button, label, action) {
+  const text = button.textContent; button.disabled = true; button.textContent = label; fail("");
+  try { await action(); } catch (e) { fail(e.message); } finally { button.disabled = false; button.textContent = text; }
+}
+function copyRow(text) {
+  const row = el("div", "", "copy"), pre = el("pre", text), b = el("button", "Sao chép"); b.type = "button";
+  b.onclick = async () => { try { await navigator.clipboard.writeText(text); b.textContent = "Đã chép"; } catch { getSelection().selectAllChildren(pre); b.textContent = "Nhấn Ctrl+C"; } setTimeout(() => b.textContent = "Sao chép", 1800); };
+  row.append(pre, b); return row;
+}
+function visit(port, path) { const u = new URL(path, location.origin); u.port = port; location.href = u.href; }
+const states = {ok: ["Đang đồng bộ", "ok"], setup: ["Chưa cài xong", "warn"], paused: ["Đang tạm dừng", "warn"], empty_export: ["Đã kết nối, chưa có thiết bị được cấp quyền", "warn"], error: ["Cần kiểm tra", "bad"]};
+async function load() {
+  const data = await call("interfaces"); show(data.step);
+  if (data.step === "account") {
+    const port = data.web_port; $("codeCommand").replaceChildren(copyRow(`for c in $(sudo docker ps -q); do sudo docker logs $c 2>&1; done | grep -o "http://.*:${port}/#ma=[0-9]*" | tail -1`));
+    if ($("code").value) $("codeHelp").open = false;
+  }
+  if (data.step !== "interfaces") return document.querySelector(`[data-step=${data.step}] input`).focus();
+  $("help").hidden = false; $("subtitle").textContent = "Quản lý đồng bộ WireGuard · phiên bản " + data.version;
+  $("forwardWarn").hidden = data.forwarding !== false;
+  if (!$("joinUdp").value) $("joinUdp").value = data.udp_port;
+  if (data.suggested && !$("joinHost").value) { $("joinHost").value = data.suggested.controller; $("joinPort").value = data.suggested.port; }
+  $("wayClientBox").hidden = !data.client_mode; replaceable = data.interfaces.filter(i => i.own && (i.port || i.client));
+  const rows = data.interfaces.map(i => {
+    if ("client" in i) return [clientRow(i), 1];
+    const row = el("div", "", "row"), info = el("div"), use = el("div", "", "use");
+    info.append(el("b", i.interface), el("small", i.addresses === null ? "Không thấy trên NAS" : i.addresses.join(", ") || "Chưa có địa chỉ IPv4"));
+    if (i.rules !== null) info.append(el("small", i.rules ? "Rule forward và NAT: đủ" : "Rule forward và NAT: đang thiếu, sẽ tự tạo lại", i.rules ? "ok" : "warn"));
+    if (i.port) {
+      const [text, cls] = states[i.state] || states.error; info.append(el("small", `${text} · trang quản lý port ${i.port}`, cls), ...(i.controller ? [el("small", "Controller: " + i.controller)] : []));
+      const open = el("button", i.state === "setup" ? "Cài tiếp" : "Mở", "main"), drop = el("button", "Ngừng quản lý", "quiet");
+      open.onclick = () => visit(i.port, "/");
+      drop.onclick = () => confirm(`Ngừng quản lý ${i.interface}? Thiết bị trên WireGuard và dữ liệu đã lưu vẫn được giữ.`) &&
+        busy(drop, "Đang dừng…", async () => { await call("remove", {interface: i.interface}); await load(); });
+      use.append(open, drop);
+      if (data.client_mode && i.own) { const turn = el("button", "Chuyển sang client", "quiet"); turn.onclick = () => turnInto("client", i.interface, i.vps, i.controller.split(":").pop()); use.append(turn); }
+    } else if (i.addresses?.length) {
+      const label = el("label", "Port trang quản lý"), port = el("input"), pick = el("button", "Cài đặt", "main");
+      port.inputMode = "numeric"; port.value = data.port; label.append(port);
+      pick.onclick = () => busy(pick, "Đang mở…", async () => visit((await call("add", {interface: i.interface, port: port.value})).port, "/"));
+      use.append(label, pick);
+    }
+    if (i.own && !i.port) { const kill = el("button", "Xóa interface", "quiet"); kill.onclick = () => confirm(`Xóa ${i.interface}? NAS sẽ mất kết nối tới VPS qua interface này. Muốn dùng lại phải xin VPS cấp lại.`) && busy(kill, "Đang xóa…", async () => { await call("delete-interface", {interface: i.interface}); await load(); }); use.append(kill); }
+    row.append(info, use);
+    if (i.firewall) {
+      const box = el("div", "", "warn warnbox"), how = el("ol"), [net] = i.firewall.network.split("/"); box.setAttribute("role", "alert");
+      for (const step of ["Trong DSM, mở Bảng điều khiển → Bảo mật → Tường lửa → Chỉnh sửa quy tắc.", `Tạo quy tắc: cổng Tất cả, IP nguồn là mạng con ${net}, mặt nạ ${i.firewall.mask}, hành động Cho phép.`, "Kéo quy tắc này lên trên quy tắc từ chối rồi lưu. Cảnh báo tự hết khi bấm Quét lại."]) how.append(el("li", step));
+      box.append(el("b", i.firewall.text), how); row.append(box);
+    }
+    if (i.windows_firewall) {
+      const f = i.windows_firewall, box = el("details"); box.style.gridColumn = "1 / -1"; box.append(el("summary", f.open ? "Tường lửa Windows: đã mở port và dải VPN" : "Tường lửa Windows: CHƯA mở đủ, xem lệnh"));
+      box.append(el("p", "Agent tự mở mỗi lần khởi động. Cần mở tay thì chạy trong CMD hoặc PowerShell quyền Administrator:"), ...f.commands.map(copyRow), el("p", "Máy nằm sau router thì có thể phải chuyển tiếp thêm port UDP này trên router."));
+      if (!f.open) { box.open = true; info.append(el("small", "Tường lửa Windows chưa mở đủ", "warn")); } row.append(box);
+    }
+    if (i.udp_closed) info.append(el("small", `Tường lửa của NAS đang chặn UDP ${i.listen_port}. Mở trong DSM: Bảng điều khiển → Bảo mật → Tường lửa, thêm quy tắc Cho phép cho port UDP này. Nếu không dùng DSM: sudo iptables -I INPUT -p udp --dport ${i.listen_port} -j ACCEPT`, "warn"));
+    if (i.own) {
+      info.append(el("small", `UDP ${i.listen_port}` + (i.keepalive === null ? "" : ` · keepalive tới thiết bị ${i.keepalive} giây`)));
+      const box = el("details"), pair = el("div", "", "half"), port = el("input"), keep = el("input"), a = el("label", "Port WireGuard (UDP)"), b = el("label", "Keepalive tới thiết bị (giây)"), save = el("button", "Lưu", "main");
+      box.style.gridColumn = "1 / -1"; box.append(el("summary", "Port, keepalive và địa chỉ VPS")); port.value = i.listen_port; keep.value = i.keepalive ?? 2; b.hidden = i.keepalive === null; port.inputMode = keep.inputMode = "numeric"; a.append(port); b.append(keep); pair.append(a, b); const vps = el("input"), c = el("label", "Địa chỉ VPS (WireGuard)"); vps.value = i.vps; vps.spellcheck = false; c.append(vps, el("small", "Chỉ sửa khi VPS chuyển sang IP hoặc tên miền khác.")); c.hidden = !i.vps;
+      save.onclick = () => (port.value === String(i.listen_port) || confirm("Đổi port?\n\nNhớ mở port UDP mới trên firewall và router của NAS. Thiết bị có địa chỉ cũ của NAS có thể phải sửa config.")) &&
+        busy(save, "Đang lưu…", async () => { await call("tune", {interface: i.interface, listen_port: port.value, keepalive: keep.value, vps: vps.value.trim()}); await load(); });
+      box.append(pair, c, el("p", "Số nhỏ như 2 giữ đường punch luôn mở và nối lại nhanh hơn, nhưng điện thoại tốn pin hơn. Kết nối tới VPS dùng 25 giây."), save); row.append(box);
+    }
+    return [row, i.port];
+  });
+  $("managed").replaceChildren(...rows.filter(r => r[1]).map(r => r[0])); $("managedBox").hidden = !rows.some(r => r[1]);
+  $("list").replaceChildren(...rows.filter(r => !r[1]).map(r => r[0]));
+  if (rows.length && rows.every(r => r[1])) $("list").append(el("p", "Mọi interface trên NAS đều đang được quản lý."));
+  if (!document.querySelector("[name=way]:checked")) document.querySelector(`[name=way][value=${data.suggested?.mode === "client" ? "client" : !data.suggested && data.interfaces.some(i => !i.port && i.addresses?.length) ? "use" : "new"}]`).checked = true;
+  way();
+  if (!data.interfaces.length) $("list").append(el("p", "Chưa thấy interface WireGuard nào. Trong WGDashboard trên NAS, bật interface có sẵn rồi bấm Quét lại, hoặc chọn Tạo interface mới."));
+}
+let replaceable = [];
+const wayNow = () => document.querySelector("[name=way]:checked").value;
+function way() {
+  const now = wayNow(), before = $("replace").value; $("wayNew").hidden = now === "use"; $("wayUse").hidden = now !== "use"; $("gatewayOptions").hidden = now === "client";
+  const list = now === "client" ? replaceable : replaceable.filter(i => i.client);  // Two tunnels cannot share one VPN network.
+  $("replace").replaceChildren(...list.map(i => new Option(`${i.interface} · ${i.client ? "client" : "gateway"}`, i.interface)), new Option("Không thay, đây là một VPS khác", "")); $("replaceBox").hidden = !list.length;
+  if (list.some(i => i.interface === before)) $("replace").value = before;
+}
+function turnInto(mode, name, vps, port) {
+  document.querySelector(`[name=way][value=${mode === "client" ? "client" : "new"}]`).checked = true; way(); $("replace").value = name;
+  if (vps) $("joinHost").value = vps.replace(/:\d+$/, ""); if (port) $("joinPort").value = port;
+  $("wayNew").scrollIntoView({block: "center"});
+  $("joinHost").focus({preventScroll: true});
+}
+const clientStates = {ok: ["Đang chạy, tự cập nhật", "ok"], starting: ["Đang kết nối…", "warn"], off: ["Đã tắt VPN", "warn"], paused: ["Controller đang tạm khóa máy này", "bad"], gone: ["Đã bị xóa trên Controller", "bad"], lost: ["Chưa hỏi được VPS", "warn"], error: ["Cần kiểm tra", "bad"]};
+function clientRow(i) {
+  const row = el("div", "", "row"), info = el("div"), use = el("div", "", "use"), c = i.client; row.append(info, use); info.append(el("b", c ? `${c.label || "Máy này"} · chỉ làm client` : i.interface));
+  if (!c) { info.append(el("small", "Không đọc được cài đặt. Xem file log.", "bad")); return row; }
+  const [text, cls] = clientStates[c.state] || clientStates.error;
+  info.append(el("small", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : ""), cls), ...(c.message ? [el("small", c.message, "warn")] : []), el("small", `${i.interface} · IP ${c.address} · Controller ${c.host}:${c.port}${c.dns ? " · DNS " + c.dns : ""}`));
+  const button = (words, kind, action, ask) => { const b = el("button", words, kind); b.onclick = () => (!ask || confirm(ask)) && busy(b, "Đang làm…", async () => { await call("client", {interface: i.interface, action}); await load(); }); use.append(b); };
+  if (c.state !== "gone" && c.state !== "paused") button(c.on ? "Tắt VPN" : "Bật VPN", c.on ? "" : "main", c.on ? "off" : "on");
+  const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);
+  button("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa.");
+  const list = el("details"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("summary", `${c.peers.length} peer, ${c.peers.filter(p => p.connected).length} đang kết nối`));
+  for (const p of c.peers) list.append(el("small", `${p.connected ? "●" : "○"} ${p.name} · ${p.wg_ip}${p.internet ? " · ra Internet qua đây" : ""} · dải ${p.allowed_ips.join(", ")}`, p.connected ? "ok" : ""));
+  if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
+  row.append(list); return row;
+}
+for (const r of document.querySelectorAll("[name=way]")) r.onchange = way;
+$("create").onclick = () => busy($("create"), "Đang tạo…", async () => {
+  if ($("password").value !== $("again").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
+  await call("account", {code: $("code").value, username: $("username").value, password: $("password").value}); await load();
+});
+$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value}); $("loginPassword").value = ""; await load(); });
+async function waitJoin(r) {
+  show("join"); const waiting = () => !document.querySelector("[data-step=join]").hidden;
+  $("joinText").textContent = `Đã gửi yêu cầu tới ${r.controller}:${r.port}. Yêu cầu có hiệu lực trong 1 giờ.`; $("joinCode").textContent = r.code;
+  while (waiting() && r.state !== "failed" && r.page === undefined) { if (r.state === "approved") $("joinText").textContent = "Đã được duyệt. Đang tạo interface…"; await new Promise(x => setTimeout(x, 1500)); try { r = await call("join"); } catch { /* try again */ } }
+  if (!waiting()) return;
+  if (r.page) return visit(r.page, "/");
+  await load(); if (r.client) return setTimeout(() => load().catch(() => {}), 6000); fail(r.message || "Yêu cầu không được duyệt.");
+}
+$("join").onclick = () => busy($("join"), "Đang gửi…", async () => {
+  const m = $("joinHost").value.trim().match(/^([^:]+):(\d+)$/); if (m) { $("joinHost").value = m[1]; $("joinPort").value = m[2]; }
+  if (!$("joinHost").value.trim()) throw new Error("Hãy nhập IP công khai của VPS."); waitJoin(await call("join", {mode: wayNow(), replace: $("replaceBox").hidden ? "" : $("replace").value, controller: $("joinHost").value.trim(), port: $("joinPort").value.trim(), forward: $("joinForward").checked, listen_port: $("joinUdp").value.trim(), keepalive: $("joinKeep").value.trim()}));
+});
+$("joinBack").onclick = () => busy($("joinBack"), "Đang tải…", load);
+$("scan").onclick = () => busy($("scan"), "Đang quét…", load);
+for (const [field, button] of [["again", "create"], ["loginPassword", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
+const code = location.hash.match(/^#ma=(\d{8})$/); if (code) { $("code").value = code[1]; history.replaceState(null, "", location.pathname); }
+load().then(async () => {
+  if (!document.querySelector("[data-step=interfaces]").hidden) { const r = await call("join"); if (r.state === "pending") return waitJoin(r); }
+  if (code && !$("code").closest("section").hidden) $("password").focus(); }).catch(e => fail(e.message));
+</script><script nonce="__NONCE__" src="/suite.js"></script></body></html>

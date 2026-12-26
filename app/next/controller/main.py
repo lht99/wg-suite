@@ -1,0 +1,1426 @@
+"""Starts first: the web page. It scans, installs, then runs the Controller and the sync process."""
+import base64
+from contextlib import closing
+import hmac
+from http.server import ThreadingHTTPServer
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import admin_api
+import agent_enroll
+import connection_code
+import github
+import host
+import identities
+import mover
+import old_state
+from modules import gateway_db
+from modules.agent_registration import sign_request
+import peer_issue
+import peer_removal
+import peer_share
+import release
+import settings
+import suite
+from settings import Invalid
+import tls
+import version
+import wg_forward
+import wg_tunnel
+import windows_package
+from wgenv import DATA, DB, RUNTIME, STATE
+
+HERE = Path(__file__).resolve().parent
+FIXED_PORT = os.environ.get('VPS_WEB_PORT', '').strip()
+START_PUBLIC = os.environ.get('VPS_WEB_BIND', '127.0.0.1').strip() == '0.0.0.0'
+# Domains from the stack; they work before the installation and need no entry on the web page.
+STACK_HOSTS = {h for h in re.split(r'[\s,;]+', os.environ.get('VPS_WEB_HOSTS', '').strip().lower()) if h}
+TRUSTED = set()  # The domain on which the setup code was entered.
+IMPORT = STATE / 'import' / 'gateway.db'
+LOCK = threading.RLock()
+STOPPING = threading.Event()
+CHILDREN = {}
+PEER_DNS = '1.1.1.1'  # Suggested for clients that connect to the NAS, until another one is used.
+CODE, FAILURES = '', 0
+WEB = {}  # port, public, allow, hosts, tls, fingerprint of the running web page
+
+
+def config():
+    """Settings of a finished installation, or None."""
+    data = settings.read('settings.json')
+    return data if data and data.get('interface') else None
+
+
+def web_settings():
+    return (config() or {}).get('web') or {'public': START_PUBLIC, 'allow': [], 'hosts': []}
+
+
+def new_code():
+    global CODE, FAILURES
+    CODE, FAILURES = '%08d' % secrets.randbelow(10 ** 8), 0
+    show_code()
+
+
+def show_code():
+    print('MÃ CÀI ĐẶT: ' + CODE, flush=True)
+    if WEB.get('port'):  # The page shows a command that looks for this link.
+        print('Hoặc mở thẳng (qua SSH tunnel): http://127.0.0.1:%d/#ma=%s' % (WEB['port'], CODE), flush=True)
+
+
+def repeat_code():
+    """Log viewers that open late or drop the first lines still show it."""
+    while not STOPPING.wait(300) and settings.read('settings.json') is None:
+        show_code()
+
+
+# --- Processes ------------------------------------------------------------
+
+def environment(data, **extra):
+    return dict(os.environ, WG_STATE_DIR=str(STATE), WG_RUNTIME_DIR=str(RUNTIME), WG_INTERFACE=data['interface'],
+                WG_NETWORK=data['network'], WG_SYNC_PORT=str(data['port']), WG_AGENT_REGISTRATION_KEY=data['key'],
+                WG_SYNC_STATS='1', WG_SYNC_STATUS_FILE=str(DATA / 'controller-sync-status.json'),
+                WG_AGENT_ACK_FILE=str(DATA / 'controller-agent-acks.json'), PYTHONIOENCODING='utf-8', **extra)
+
+
+class Child(threading.Thread):
+    def __init__(self, label, script, env):
+        super().__init__(daemon=True)
+        self.label, self.script, self.env, self.process = label, script, env, None
+        self.stopping, self.lock = threading.Event(), threading.Lock()
+
+    def run(self):
+        delay = 2
+        while not self.stopping.is_set():
+            started = time.monotonic()
+            with self.lock:
+                if self.stopping.is_set():
+                    return
+                self.process = subprocess.Popen([sys.executable, '-B', '-u', str(HERE / self.script)], env=self.env,
+                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
+            for line in self.process.stdout:
+                print('[%s] %s' % (self.label, line.rstrip()), flush=True)
+            code = self.process.wait()
+            if self.stopping.is_set():
+                return
+            delay = 2 if time.monotonic() - started > 60 else min(60, delay * 2)
+            print('[%s] Tiến trình dừng (mã %s), chạy lại sau %d giây' % (self.label, code, delay), flush=True)
+            self.stopping.wait(delay)
+
+    def alive(self):
+        return self.process is not None and self.process.poll() is None
+
+    def stop(self):
+        with self.lock:
+            self.stopping.set()
+            if self.alive():
+                self.process.terminate()
+        self.join(8)
+        if self.alive():
+            self.process.kill()
+
+
+def start_children(data, only=''):
+    stop_children()
+    admin_api.NETWORK = ipaddress.ip_network(data['network'])
+    os.environ['WG_NETWORK'] = data['network']
+    for label, script in (('controller', 'controller_server.py'), ('sync', 'wg_sync.py')):
+        if only not in ('', label):
+            continue
+        CHILDREN[label] = Child(label, script, environment(data))
+        CHILDREN[label].start()
+
+
+def stop_children():
+    children = [CHILDREN.pop(k) for k in list(CHILDREN)]
+    stoppers = [threading.Thread(target=c.stop) for c in children]
+    for t in stoppers:
+        t.start()
+    for t in stoppers:
+        t.join(10)
+
+
+def ask(port, request):
+    with socket.create_connection(('127.0.0.1', port), 3) as s:
+        s.settimeout(5)
+        s.sendall(json.dumps(request).encode() + b'\n')
+        data = b''
+        while b'\n' not in data:
+            part = s.recv(65536)
+            if not part:
+                break
+            data += part
+    return json.loads(data)
+
+
+def speaks(port, key, network):
+    """A signed request from an unknown machine must be understood and refused for that reason only."""
+    request = {'cmd': 'agent_register_v2', 'role': 'gateway', 'wg_ip': str(ipaddress.ip_network(network)[1]),
+               'public_key': 'A' * 43 + '=', 'peers': [], 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16)}
+    request['signature'] = sign_request(request, key)
+    return 'pre-provisioned' in str(ask(port, request).get('message'))
+
+
+def answers(port):
+    """The running Controller is reachable. Unsigned, so it never appears as an agent."""
+    return ask(port, {'cmd': 'ready'}).get('message') == 'unsupported command'
+
+
+def wait_for(test, *args):
+    end = time.monotonic() + 12
+    while time.monotonic() < end:
+        try:
+            return test(*args)
+        except (OSError, ValueError):
+            time.sleep(0.2)
+    return False
+
+
+# --- Installation ---------------------------------------------------------
+
+def scan():
+    try:
+        wg_tunnel.restore(STATE)  # Made before the installation was finished, then the VPS restarted.
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    address, public = host.public_address()
+    try:
+        found, error = host.interfaces(), ''
+    except (OSError, subprocess.SubprocessError):
+        found, error = [], ('Không đọc được WireGuard. Container cần mạng host và quyền NET_ADMIN; '
+                            'VPS kiểu OpenVZ/LXC có thể không hỗ trợ.')
+    port = next((p for p in range(9555, 9655) if host.port_free(p)), 0)
+    own = wg_tunnel.saved(STATE)
+    for row in found:
+        row['own'] = row['interface'] in own
+        row['rules'] = wg_tunnel.rules_complete(STATE, row['interface']) if row['own'] else None
+    udp = next((p for p in range(51820, 51920) if host.udp_free(p)), 0)
+    try:
+        new = wg_tunnel.suggest(STATE)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        new = {'name': 'wgs0', 'address': '10.66.0.1/24'}
+    return {'interfaces': found, 'error': error, 'port': port, 'udp_port': udp, 'new': new, 'forwarding': wg_forward.enabled(), 'public_host': address, 'public': public,
+            'host_only': os.environ.get('ADMIN_HOST_ONLY_GATEWAYS', ''), 'import': IMPORT.is_file(), 'import_key': (IMPORT.parent / 'registration.key').is_file(), 'web_public': WEB.get('public', False)}
+
+
+def make_interface(form):
+    """A new interface for a VPS that has none, or that should keep its own separate one."""
+    with LOCK:
+        if config():
+            raise Invalid('VPS này đã được cài. Hãy tải lại trang.')
+        try:
+            address = ipaddress.IPv4Interface(str(form.get('address') or '').strip())
+        except ValueError:
+            raise Invalid('IP của VPS phải có dạng 10.66.0.1/24.') from None
+        network = address.network
+        if address.ip in (network.network_address, network.broadcast_address):
+            raise Invalid('IP %s là địa chỉ mạng, không dùng cho máy được. Ví dụ dùng %s/%d.' % (address.ip, network[1], network.prefixlen))
+        if not 16 <= network.prefixlen <= 30 or not (network.is_private or network.subnet_of(ipaddress.ip_network('100.64.0.0/10'))):
+            raise Invalid('Hãy chọn dải IP nội bộ từ /16 đến /30, ví dụ 10.66.0.1/24.')
+        port = settings.port(form.get('udp_port'), 'Port WireGuard')
+        if not host.udp_free(port):
+            raise Invalid('Port UDP %d đang có chương trình khác dùng.' % port)
+        name = wg_tunnel.create(STATE, str(address), listen_port=port, name=str(form.get('name') or '').strip(), forward=form.get('forward') is True)
+        print('Đã tạo interface %s · %s' % (name, address), flush=True)
+        return {'interface': name}
+
+
+def drop_interface(form):
+    with LOCK:
+        if config():
+            raise Invalid('VPS này đã được cài. Hãy tải lại trang.')
+        wg_tunnel.delete(STATE, str(form.get('interface') or ''))
+        return {'ok': True}
+
+
+def candidate(form):
+    """Settings from the form, or Invalid."""
+    name = str(form.get('interface') or '')
+    row = next((r for r in host.interfaces() if r['interface'] == name), None)
+    if row is None:
+        raise Invalid('Interface không còn trên VPS. Hãy quét lại.')
+    try:
+        network = ipaddress.IPv4Network(str(form.get('network') or '').strip())
+    except ValueError:
+        raise Invalid('Dải IP client phải có dạng 10.8.0.0/24.') from None
+    if not 16 <= network.prefixlen <= 30:
+        raise Invalid('Dải IP client phải từ /16 đến /30.')
+    address = next((n['ip'] for n in row['networks'] if ipaddress.ip_address(n['ip']) in network), '')
+    if not address:
+        raise Invalid('Dải %s không chứa địa chỉ của %s.' % (network, name))
+    data = {'interface': name, 'network': str(network), 'address': address}
+    data.update(connection(form))
+    key = str(form.get('key') or '').strip()
+    if not key and form.get('import') is True:
+        key = old_key()
+    data['key'] = new_key(key) if key else secrets.token_urlsafe(33)
+    return data
+
+
+def old_key():
+    """The registration key of the old Controller, when it was copied beside the database."""
+    try:
+        return (IMPORT.parent / 'registration.key').read_text(encoding='utf-8').partition('\n')[0].strip()
+    except FileNotFoundError:
+        return ''
+    except (OSError, UnicodeError):
+        raise Invalid('Không đọc được state/import/registration.key.') from None
+
+
+def connection(form):
+    return {'port': settings.port(form.get('port'), 'Port đồng bộ'), 'public_host': settings.host(form.get('public_host')),
+            'agents': settings.sources(form.get('agents')), 'web': settings.web(form),
+            'host_only': settings.addresses(form.get('host_only'))}
+
+
+def apply_host_only(data):
+    os.environ['ADMIN_HOST_ONLY_GATEWAYS'] = ','.join(data['host_only'])
+
+
+def new_key(key):
+    if not 32 <= len(key) <= 256 or not key.isascii() or not key.isprintable() or ' ' in key:
+        raise Invalid('Khóa đăng ký phải có ít nhất 32 ký tự, không dấu, không khoảng trắng.')
+    return key
+
+
+def check(form):
+    """Try everything before anything is saved. Returns (settings or None, steps)."""
+    data, steps = candidate(form), []
+
+    def step(name, ok, text):
+        steps.append({'name': name, 'ok': ok, 'text': text})
+        return ok
+
+    try:
+        peers, others = host.peer_ips(data['interface'], ipaddress.ip_network(data['network']))
+        text = '%d peer trong %s' % (len(peers), data['network'])
+        if others:
+            text += '; %d peer không có đúng một IP /32 trong dải này nên sẽ không được quản lý' % others
+        step('Đọc ' + data['interface'], True, text)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, steps + [{'name': 'Đọc ' + data['interface'], 'ok': False, 'text': 'WireGuard không trả về danh sách peer.'}]
+    if form.get('import') is True:
+        reason = gateway_db.problem(IMPORT) if IMPORT.is_file() else 'không thấy tệp'
+        if reason:
+            step('Database cũ', False, 'Không dùng được gateway.db: %s.' % reason)
+        else:
+            with closing(sqlite3.connect(IMPORT.resolve().as_uri() + '?mode=ro', uri=True)) as con:
+                ips = [r[0] for r in con.execute('SELECT wg_ip FROM gateways')]
+            inside = sum(in_network(ip, data['network']) for ip in ips)
+            step('Database cũ', bool(inside) or not ips, '%d máy trong dải %s%s. Tệp gốc được giữ nguyên.' % (
+                inside, data['network'], '; %d bản ghi ngoài dải không được dùng' % (len(ips) - inside) if inside < len(ips) else ''))
+    if not host.port_free(data['port']):
+        step('Port đồng bộ', False, 'Port %d đang có chương trình khác dùng.' % data['port'])
+    elif step('Port đồng bộ', True, 'TCP %d còn trống' % data['port']):
+        folder = Path(tempfile.mkdtemp())
+        (folder / 'data').mkdir()
+        log = folder / 'log'
+        with log.open('wb') as output:
+            process = subprocess.Popen([sys.executable, '-B', str(HERE / 'controller_server.py')], stdout=output, stderr=output,
+                                       env=environment(data, WG_SYNC_BIND='127.0.0.1') | {
+                                           'WG_STATE_DIR': str(folder), 'WG_SYNC_STATS': '0', 'WG_ENROLL_DB': ''})
+            try:
+                answered = wait_for(speaks, data['port'], data['key'], data['network'])
+            finally:
+                process.terminate()
+                try:
+                    process.wait(5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(5)
+        shutil.rmtree(folder, ignore_errors=True)
+        step('Controller trả lời', answered, 'Đăng ký có chữ ký hoạt động' if answered else 'Controller không khởi động được. Xem log container.')
+    kind = host.firewall()
+    steps.append({'name': 'Tường lửa', 'ok': True, 'info': True, 'text': host.NOTES[kind]})
+    return (data if all(s['ok'] for s in steps) else None), steps
+
+
+def in_network(ip, network):
+    try:
+        return ipaddress.ip_address(ip) in ipaddress.ip_network(network)
+    except ValueError:
+        return False
+
+
+def copy_database():
+    """A consistent copy of the old database; the original is opened read-only."""
+    temporary = DATA / '.import.db'
+    temporary.unlink(missing_ok=True)
+    try:
+        with closing(sqlite3.connect(IMPORT.resolve().as_uri() + '?mode=ro', uri=True)) as old, closing(sqlite3.connect(str(temporary))) as new:
+            old.backup(new)
+        reason = gateway_db.problem(temporary)
+        if reason:
+            raise Invalid('Bản sao database không dùng được: ' + reason)
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, DB)
+    finally:
+        temporary.unlink(missing_ok=True)
+    for name in ('gateway_cli_keys.json', 'controller-agent-acks.json'):
+        if (IMPORT.parent / name).is_file():
+            shutil.copyfile(IMPORT.parent / name, DATA / name)
+            os.chmod(DATA / name, 0o600)
+
+
+def install(form):
+    with LOCK:
+        if config():
+            raise Invalid('VPS này đã được cài. Hãy tải lại trang.')
+        data, steps = check(form)
+        if data is None:
+            return {'ok': False, 'steps': steps}
+        if data['web']['public'] and form.get('web_confirm') is not True:
+            raise Invalid('Hãy xác nhận việc mở web ra Internet.')
+        DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if DB.exists():  # Left by an earlier installation in this folder.
+            os.replace(DB, DATA / ('gateway.db.before-install-%d' % time.time()))
+        if form.get('import') is True:
+            copy_database()
+        gateway_db.init_db()
+        kept = old_state.finish(STATE) if form.get('import') is True else {}
+        settings.write('settings.json', dict(settings.read('settings.json'), **data, **kept))
+        start_children(data)
+        if not wait_for(answers, data['port']):
+            raise Invalid('Đã lưu nhưng Controller chưa trả lời. Xem log container.')
+        return {'ok': True, 'steps': steps, 'restart': apply_web(data)}
+
+
+def install_by_hand(form):
+    if mover.role('new').get('stage') == 'asking':
+        raise Invalid('Đang chờ VPS cũ đồng ý. Hủy yêu cầu đó trước khi cài mới.')
+    return install(form)
+
+
+def apply_web(data):
+    """Use the new web settings now. True when the listener itself has to be opened again."""
+    web = data['web']
+    if web['public'] != WEB['public'] or (web['public'] and data['public_host'] != WEB['address']):
+        apply_host_only(data)
+        return True
+    apply_host_only(data)
+    WEB.update(web)
+    return False
+
+
+def change(form):
+    """Edit an installation. The interface and network stay, because the database belongs to them."""
+    with LOCK:
+        data = config()
+        new = dict(data, **connection(form))
+        key = str(form.get('key') or '').strip()
+        if key:
+            new['key'] = new_key(key)
+        if new['web']['public'] and not data['web']['public'] and form.get('web_confirm') is not True:
+            raise Invalid('Hãy xác nhận việc mở web ra Internet.')
+        if new['port'] != data['port'] and not host.port_free(new['port']):
+            raise Invalid('Port %d đang có chương trình khác dùng.' % new['port'])
+        settings.write('settings.json', new)
+        web_action('Đã lưu cài đặt Controller: ' + told_settings(data, new))
+        if (new['port'], new['key']) != (data['port'], data['key']):
+            start_children(new)
+            if not wait_for(answers, new['port']):
+                settings.write('settings.json', data)
+                start_children(data)
+                raise Invalid('Controller không chạy được với cài đặt mới. Đã quay lại cài đặt cũ.')
+        return {'ok': True, 'restart': apply_web(new)}
+
+
+# --- Result page and approvals -------------------------------------------
+
+def interface_row(data):
+    try:
+        return host.interface(data['interface'])
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def live_peers(data):
+    try:
+        return host.peer_ips(data['interface'], ipaddress.ip_network(data['network']))[0]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def overview():
+    data = config()
+    row = interface_row(data) or {'udp_port': 0, 'public_key': '', 'peers': None}
+    try:
+        sync = json.loads((RUNTIME / 'wg-sync-status.json').read_text())
+        if time.time() - sync['updated_at'] > 45:
+            sync = {'ok': False, 'message': 'Tiến trình đồng bộ không cập nhật. Xem log container.'}
+    except (OSError, ValueError, KeyError):
+        sync = {'ok': False, 'message': 'Đang chờ lần đọc đầu tiên.'}
+    web, own = data['web'], wg_tunnel.saved(STATE)
+    return {
+        'controller': {'host': data['public_host'], 'port': data['port'], 'running': bool(CHILDREN.get('controller')) and CHILDREN['controller'].alive()},
+        'wireguard': {'interface': data['interface'], 'network': data['network'], 'address': data['address'],
+                      'public_key': row['public_key'], 'udp_port': row['udp_port'], 'peers': row['peers'],
+                      'own': data['interface'] in own, 'rules': wg_tunnel.rules_complete(STATE, data['interface']), 'forwarding': wg_forward.enabled()},
+        'sync': {k: sync.get(k) for k in ('ok', 'message', 'live', 'skipped')},
+        'blocked': firewall_state(), 'agents': data['agents'], 'host_only': os.environ.get('ADMIN_HOST_ONLY_GATEWAYS', ''), 'web': dict(web, port=WEB['port'], fingerprint=WEB.get('fingerprint', '')),
+        'firewall': host.firewall_help(host.firewall_kind(), data['port'], row['udp_port'], ','.join(data['agents'][:1]) if len(data['agents']) == 1 else '',
+                                       WEB['port'] if web['public'] else 0, web['allow'])
+        if len(data['agents']) <= 1 else several_agents(data, row, web)}
+
+
+def guide():
+    """Real addresses and ports for the instructions, and the state of each part for the quick check."""
+    data, view = config(), overview()
+    try:
+        machines = peer_issue.gateways(data)
+    except (OSError, subprocess.SubprocessError):
+        machines = []
+    return {'role': 'controller', 'signed': True, 'version': version.VERSION, 'dns': data.get('peer_dns', PEER_DNS), **view,
+            'machines': [{k: g[k] for k in ('wg_ip', 'label', 'machine', 'version', 'endpoint')} for g in machines]}
+
+
+def firewall_state():
+    """Whether devices and agents can come in through the firewall of this VPS: {'closed': ['TCP 9555'], 'commands'}, or closed None if unknown."""
+    data = config()
+    row = interface_row(data) or {'udp_port': 0}
+    wanted = [(data['port'], 'tcp'), (row['udp_port'], 'udp')] + ([(WEB['port'], 'tcp')] if data['web']['public'] else [])
+    kind = host.firewall_kind()
+    closed = host.remembered('closed ports', 30, lambda: host.closed_ports(kind, wanted))
+    commands = host.firewall_help(kind, data['port'], row['udp_port'], '', WEB['port'] if data['web']['public'] else 0)['commands']
+    return {'closed': None if closed is None else ['%s %d' % (protocol.upper(), port) for port, protocol in closed],
+            'commands': [c for c in commands if closed and any(str(port) in c.split() or 'port=%d' % port in c or '%d/%s' % (port, protocol) in c for port, protocol in closed)]}
+
+
+def watch_firewall():
+    """After the installation and whenever it changes: one line in the log, with the commands."""
+    said = None
+    while not STOPPING.wait(10):
+        try:
+            if not config() or mover.finished():
+                continue
+            state = firewall_state()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            continue
+        if state['closed'] == said:
+            continue
+        if state['closed']:
+            web_action('CẢNH BÁO: tường lửa của VPS đang chặn %s, nên máy ở ngoài chưa vào được. Chạy trên VPS: %s' % (', '.join(state['closed']), ' ; '.join(state['commands'])))
+        elif state['closed'] == []:
+            print(version.now(), 'Tường lửa trên VPS: các port cần dùng đều mở. Tường lửa của nhà cung cấp VPS thì máy này không đọc được.', flush=True)
+        else:
+            print(version.now(), 'Không đọc được tường lửa của VPS. Xem lệnh mở port ở Cài đặt → Mở port.', flush=True)
+        said = state['closed']
+
+
+def several_agents(data, row, web):
+    kind = host.firewall_kind()
+    result = host.firewall_help(kind, data['port'], row['udp_port'], data['agents'][0], WEB['port'] if web['public'] else 0, web['allow'])
+    for source in data['agents'][1:]:
+        extra = [c for c in host.firewall_help(kind, data['port'], 0, source)['commands'] if 'reload' not in c]
+        result['commands'][:0] = extra
+    result['ports'][0]['sources'] = data['agents']
+    return result
+
+
+def requests():
+    data = config()
+    live = live_peers(data)
+    result, waiting = [], agent_enroll.pending()
+    row = waiting and interface_row(data) or {'udp_port': 0, 'public_key': ''}  # Usually nobody waits.
+    with closing(gateway_db.db_readonly()) as con:
+        granted = dict(con.execute('SELECT gateway_ip,count(*) FROM gateway_peers WHERE enabled=1 GROUP BY gateway_ip'))
+    try:
+        free = peer_issue.next_address(data) if any(not i['wg_ip'] for i in waiting) else ''
+    except (OSError, ValueError, subprocess.SubprocessError):
+        free = ''
+    for item in waiting:
+        if not item['wg_ip']:  # A machine without an interface: it gets its address now.
+            result.append(dict(item, state='want', other=[], free=free, network=data['network'], interface=data['interface']))
+            continue
+        state, other = identities.known(item['wg_ip'], item['public_key'])
+        peer = None if live is None else live.get(item['wg_ip']) == item['public_key']
+        result.append(dict(item, state=state, other=other, peer=peer, granted=granted.get(item['wg_ip'], 0),
+                           interface=data['interface'], commands={
+            'vps': 'sudo wg set %s peer %s allowed-ips %s/32' % (data['interface'], item['public_key'], item['wg_ip']),
+            'vps_file': '[Peer]\nPublicKey = %s\nAllowedIPs = %s/32' % (item['public_key'], item['wg_ip']),
+            'nas': '[Peer]\nPublicKey = %s\nEndpoint = %s:%d\nAllowedIPs = %s/32\nPersistentKeepalive = 25'
+                   % (row['public_key'], data['public_host'], row['udp_port'], data['address'])}))
+    return {'move': mover.asked(), 'leaving': mover.frozen() and not mover.finished(), 'requests': result, 'changed': identities.changed(live) if live else []}
+
+
+def approve(form):
+    identifier, accept = str(form.get('id') or ''), form.get('approve') is True
+    waiting = next((r for r in agent_enroll.pending() if r['id'] == identifier), None)
+    if waiting is None:
+        raise Invalid('Yêu cầu đã hết hạn hoặc đã được xử lý.')
+    data, given = config(), ''
+    try:
+        if accept and not waiting['wg_ip']:
+            given, tunnel = (peer_issue.for_client(data, waiting['public_key'], form) if waiting['client'] else
+                             peer_issue.for_agent(data, waiting['public_key'], str(form.get('wg_ip') or '').strip()))
+            agent_enroll.assign(identifier, given, tunnel)
+            waiting = dict(waiting, wg_ip=given)
+        agent_enroll.decide(identifier, accept, str(DB), form.get('grant_all') is not False)
+    except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        if given:
+            agent_enroll.unassign(identifier)
+            peer_removal.delete(data['interface'], given, waiting['public_key'])
+        raise Invalid(str(exc)) from None if isinstance(exc, ValueError) else exc
+    with closing(gateway_db.db()) as con, con:
+        admin_api.Store.audit(con, 'agent_approved' if accept else 'agent_rejected', waiting['wg_ip'], {},
+                              {'public_key': waiting['public_key'], 'source': waiting['source']})
+    if accept and not waiting['client'] and str(form.get('label') or '').strip():
+        name_machine({'wg_ip': waiting['wg_ip'], 'public_key': waiting['public_key'], 'label': form['label']})
+    return {'ok': True, 'wg_ip': waiting['wg_ip']}
+
+
+def audit(operation, ip, detail):
+    with closing(gateway_db.db()) as con, con:
+        admin_api.Store.audit(con, operation, ip, {}, detail)
+
+
+def create_peer(form):
+    data = config()
+    answer = peer_issue.create(data, form)
+    dns = str(form.get('dns') or '').strip()
+    if form.get('gateway') and dns and dns != data.get('peer_dns', PEER_DNS):
+        with LOCK:  # Suggested the next time.
+            settings.write('settings.json', dict(config(), peer_dns=dns))
+    audit('peer_issued', answer['wg_ip'], {'label': answer['label'], 'gateway': answer['gateway']})
+    return answer
+
+
+def delete_peer(form):
+    ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    data = config()
+    if ip == data['address'] or not host.valid_key(key):
+        raise Invalid('Peer không hợp lệ.')
+    role = peer_removal.delete(data['interface'], ip, key)
+    audit('peer_deleted', ip, {'public_key': key, 'role': role})
+    return {'ok': True, 'own': data['interface'] in wg_tunnel.saved(STATE)}
+
+
+def open_config(form):
+    ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    answer = peer_issue.show(config(), ip, key)
+    audit('peer_config_opened', ip, {})
+    return answer
+
+
+def tell_saved(answer):
+    """One line for the log: what was saved for a device, and who still has to take it over."""
+    s, name = answer['settings'], '%s (%s)' % (answer['label'], answer['wg_ip']) if answer['label'] else answer['wg_ip']
+    text = 'Đã lưu config của %s: đi qua VPS %s; %s; DNS %s. %s' % (
+        name, s['allowed'], 'đi qua gateway %s: %s' % (s['gateway'], s['through'] or 'chỉ máy đó') if s['gateway'] else 'không qua gateway nào', s['dns'] or 'không đặt',
+        'Máy đó tự nhận sau vài giây.' if answer['managed'] else 'Thiết bị CHỈ đổi khi quét lại QR hoặc tải lại config.')
+    return text
+
+
+def change_peer(form):
+    ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    answer = peer_issue.change(config(), ip, key, form)
+    audit('peer_changed', answer['wg_ip'], {'before': ip, 'gateway': answer['gateway'], 'text': tell_saved(answer)})
+    return answer
+
+
+def pause_peer(form):
+    ip, key, stop = str(form.get('wg_ip') or ''), str(form.get('public_key') or ''), form.get('pause') is True
+    peer_issue.pause(config(), ip, key, stop)
+    audit('peer_paused' if stop else 'peer_resumed', ip, {})
+    return {'ok': True}
+
+
+def share_peer(form, header=''):
+    ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    if form.get('revoke') is True:
+        peer_share.revoke(key)
+        audit('peer_share_revoked', ip, {})
+        return {'ok': True}
+    token, expires = peer_share.create(ip, key, form.get('hours'), form.get('once') is True)
+    audit('peer_shared', ip, {'expires': expires, 'once': form.get('once') is True})
+    return {'base': outside_address(header), 'path': '/share#' + token, 'expires': expires}
+
+
+def outside_address(header):
+    """Where somebody else can open this site, or '' when it only listens inside the VPS."""
+    name, web = host_name(header), web_settings()
+    try:
+        inside = ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        inside = name == 'localhost'
+    if not inside:
+        return 'https://' + header.strip().lower()
+    domains = sorted(set(web['hosts']) | STACK_HOSTS | TRUSTED)
+    return 'https://' + domains[0] if domains else 'https://%s:%d' % (config()['public_host'], WEB['port']) if web['public'] else ''
+
+
+def wireguard():
+    """The interface and its live counters."""
+    data = config()
+    row = interface_row(data)
+    try:
+        peers = peer_issue.traffic(data['interface']) if row else {}
+    except (OSError, subprocess.SubprocessError):
+        row, peers = None, {}
+    return {'running': row is not None, 'interface': data['interface'], 'address': data['address'], 'network': data['network'], 'now': int(time.time()),
+            'udp_port': row['udp_port'] if row else 0, 'public_key': row['public_key'] if row else '', 'host': data['public_host'],
+            'own': data['interface'] in wg_tunnel.saved(STATE), 'blocked': firewall_state(), 'peers': peers}
+
+
+def interface_port(form):
+    data = config()
+    with LOCK:
+        port = wg_tunnel.checked(form.get('port'), 25)[0]
+        wg_tunnel.change_port(STATE, data['interface'], port)
+        host.forget()
+    audit('interface_port', data['address'], {'port': port})
+    return {'udp_port': port}
+
+
+def interface_restart(form):
+    data = config()
+    with LOCK:
+        wg_tunnel.restart(STATE, data['interface'])
+        host.forget()
+        peer_issue.keep(data['interface'], ipaddress.ip_network(data['network']))
+    audit('interface_restarted', data['address'], {})
+    return {'ok': True}
+
+
+def release_view(fresh=False):
+    """This version, a prepared one, and what the chosen repository offers."""
+    repo = config().get('release_repo', '')
+    answer = {'version': version.VERSION, 'ready': release.prepared(STATE), 'repo': repo, 'offer': '', 'problem': ''}
+    if repo:
+        try:
+            found = github.latest(repo, fresh)['version']
+            answer['offer'] = found if release.newer(found) else ''
+        except Invalid as exc:
+            answer['problem'] = str(exc)
+    return answer
+
+
+def release_repo(form):
+    repo = github.repository(form.get('repo'))
+    with LOCK:
+        settings.write('settings.json', dict(config(), release_repo=repo))
+    return release_view(True)
+
+
+def release_fetch(form):
+    repo = config().get('release_repo', '')
+    if not repo:
+        raise Invalid('Chưa nhập repo GitHub.')
+    try:
+        found, content = github.fetch(repo)
+    except release.Refused as exc:
+        raise Invalid(str(exc)) from None
+    if not release.newer(found):
+        raise Invalid('File trong bản phát hành là bản %s, không mới hơn bản đang chạy.' % found)
+    release.keep(STATE, found, content)
+    audit('release_downloaded', config()['address'], {'version': found, 'repo': repo})
+    return release_view()
+
+
+# --- Move to another VPS ---------------------------------------------------
+
+OFFERED = {}  # The move part of the file that was just read and its settings, until the request is sent.
+
+
+def machines():
+    try:
+        return [{k: g[k] for k in ('wg_ip', 'label', 'machine', 'version')} for g in peer_issue.gateways(config())]
+    except (OSError, subprocess.SubprocessError, sqlite3.Error):
+        return []
+
+
+def move_view():
+    known = machines() if config() and not mover.finished() else ()
+    view = config() and mover.old_view(known) or mover.new_view(known)
+    if view and view['stage'] == 'finished':
+        name = config()['interface']
+        view.update(interface=name, port=config()['port'], own=name in wg_tunnel.saved(STATE), up=name in wg_tunnel.interfaces(), journal=mover.journal())
+    if view and view['role'] == 'new' and view['wanted'] and not (view['checked'] or {}).get('ok'):
+        view['firewall'] = host.firewall_help(host.firewall_kind(), view['wanted']['port'], view['wanted']['udp'])
+    return {'move': view}
+
+
+def move_code(form):
+    made = mover.make_code(config())
+    mover.note('đã tạo mã chuyển')
+    return made
+
+
+def move_read(form):
+    """New VPS: the code of the old one instead of a file. Everything else is asked from there."""
+    offered, old, seen = mover.read_code(form.get('code'))
+    return {'move': move_summary(offered, old, (True, seen))}
+
+
+def move_summary(offered, old, answered=None):
+    OFFERED.clear()
+    OFFERED.update(offered, old=old)
+    address, public = host.public_address()
+    answers, seen = answered or mover.hello(offered)
+    return {'answers': answers, 'from': str(offered.get('host'))[:253], 'interface': old['interface'], 'network': old.get('network', ''), 'port': old.get('port', 0), 'udp': offered.get('udp', 0), 'public_host': address if public else seen}
+
+
+def move_ask(form):
+    """New VPS: nothing is installed yet, only the request goes out."""
+    if not OFFERED:
+        raise Invalid('Hãy dán lại mã chuyển.')
+    wanted = mover.place(form.get('public_host'), form.get('port'), form.get('udp'))
+    if wanted['host'] == OFFERED.get('host') and wanted['port'] == OFFERED.get('port'):
+        raise Invalid('Địa chỉ này là của VPS cũ. Hãy nhập địa chỉ của VPS mới.')
+    wg_tunnel.check_kernel()
+    mover.begin(OFFERED, wanted, OFFERED['old'])
+    try:
+        begin_moving()
+    except Invalid:
+        mover.close()
+        raise
+    mover.note('đã xin nhận chuyển từ VPS cũ %s về %s' % (OFFERED['host'], mover.where(wanted)))
+    return move_view()
+
+
+def begin_moving():
+    drop_half()
+    mover.Mover(install_moved, mover.mover_arrived, move_problems, lambda: [m['wg_ip'] for m in machines()]).start()
+
+
+def move_problems(move):
+    try:
+        return old_state.obstacles(move['interface'], ipaddress.ip_network(move['network'])) if move.get('network') else []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ['Không đọc được danh sách interface của VPS này.']
+
+
+def drop_half():
+    """An interface from the move file, left when the container stopped in the middle of the installation."""
+    name = mover.role('new').get('interface')
+    if config() or not name or not (STATE / 'import' / old_state.MARK).is_file() or name not in wg_tunnel.saved(STATE):
+        return
+    try:
+        wg_tunnel.delete(STATE, name)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print('Chưa dọn được interface %s: %s' % (name, exc), flush=True)
+
+
+def install_moved(content, move):
+    """The data of the old VPS as it is now, with the address of this one."""
+    with LOCK:
+        if config():
+            return  # Restarted just after the installation.
+        wanted, end = move['wanted'], time.monotonic() + 10
+        while time.monotonic() < end and not (wg_tunnel.udp_free(wanted['udp']) and host.port_free(wanted['port'])):
+            time.sleep(0.5)
+        found = old_state.take(content, STATE, move['key'], wanted['udp'])
+        form = {'interface': found['interface'], 'network': found['network'], 'import': True, 'public_host': wanted['host'], 'port': wanted['port'], 'agents': '', 'host_only': found['host_only'],
+                'web_public': WEB['public'], 'web_confirm': True, 'web_allow': ', '.join(WEB.get('allow', ())), 'web_hosts': ', '.join(found['web_hosts'])}
+        try:
+            result = install(form)
+            if not result['ok']:
+                raise Invalid(next((s['name'] + ': ' + s['text'] for s in result['steps'] if not s['ok']), 'Không cài được.'))
+        except Exception as exc:
+            if config():  # Installed; it is only slow. The old VPS sends nobody before it could call this one.
+                mover.note('dữ liệu đã cài nhưng cần xem lại: %s' % exc)
+                return
+            if found['made']:  # Nothing may be left in the way of the next attempt.
+                wg_tunnel.delete(STATE, found['interface'])
+            raise
+
+
+def move_again(form):
+    mover.again()
+    try:
+        begin_moving()
+    except Invalid as exc:
+        mover.fail(str(exc))
+        raise
+    return move_view()
+
+
+def move_approve(form):
+    result = mover.approve(form)
+    if result['ok']:
+        mover.note('đã đồng ý chuyển sang ' + mover.where(mover.role('old')['wanted']) if form.get('approve') is True else 'đã từ chối yêu cầu của VPS mới')
+    return result
+
+
+def move_check(form):
+    return mover.check()
+
+
+def move_redo(form):
+    mover.redo()
+    mover.note('đã rút lại đồng ý, quay về bước kiểm tra')
+    return {'ok': True}
+
+
+def move_cancel(form):
+    mover.cancel()
+    mover.note('đã xóa trạng thái chuyển')
+    return {'ok': True}
+
+
+def move_finish(form):
+    """The old VPS stops for good. Its data stays, so that it can come back."""
+    mover.finish(machines())
+    mover.note('đã kết thúc trên VPS này, %s quản lý từ bây giờ' % mover.role('old')['wanted']['host'])
+
+    def end():
+        time.sleep(6)  # The new VPS asks every few seconds and learns it.
+        if mover.finished():
+            start_children(config(), 'controller')  # It only answers questions about the move from now on.
+            wg_tunnel.stop_all(STATE)
+            host.forget()
+            mover.note('đã tắt interface, VPS này không còn quản lý máy nào, chỉ trả lời về lần chuyển')
+    threading.Thread(target=end, daemon=True).start()
+    return {'ok': True, 'own': config()['interface'] in wg_tunnel.saved(STATE), 'interface': config()['interface']}
+
+
+def move_resume(form):
+    mover.resume()
+    wg_tunnel.restore(STATE)
+    host.forget()
+    start_children(config())
+    mover.note('dùng lại VPS này làm Controller')
+    return {'ok': True}
+
+
+def move_wipe(form):
+    """New VPS: undo an installation that came from the old one, and go back to the page before it. The account stays."""
+    if not config() or not mover.role('new') or form.get('confirm') != 'XOA':
+        raise Invalid('Chỉ xóa được Controller nhận từ VPS cũ, sau khi gõ XOA để xác nhận.')
+    if mover.Mover.current:
+        mover.Mover.current.stop()
+    with LOCK:
+        name = config()['interface']
+        stop_children()
+        try:
+            if name in wg_tunnel.saved(STATE):
+                wg_tunnel.delete(STATE, name)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            start_children(config())
+            raise Invalid('Chưa xóa gì, vì không tắt được interface %s: %s' % (name, exc)) from None
+        settings.write('settings.json', {k: v for k, v in settings.read('settings.json').items() if k in ('version', 'auth', 'trusted')})
+        for base in ('gateway.db', 'agent-enroll.db'):
+            for part in ('', '-wal', '-shm', '-journal'):
+                (DATA / (base + part)).unlink(missing_ok=True)
+        for path in (DATA / 'gateway_cli_keys.json', DATA / 'controller-agent-acks.json', DATA / 'controller-sync-status.json', RUNTIME / 'wg-sync-status.json', RUNTIME / 'wg-runtime-status.json'):
+            path.unlink(missing_ok=True)
+        old_state.finish(STATE)
+        mover.cancel()
+        host.forget()
+    print('Đã xóa dữ liệu nhận từ VPS cũ, có thể chuyển lại', flush=True)
+    return {'ok': True, 'restart': True}
+
+
+def move_close(form):
+    if config():
+        mover.close()
+        return {'ok': True}
+    if mover.Mover.current:
+        mover.Mover.current.stop()
+    with LOCK:  # Not in the middle of an installation.
+        if not config():
+            drop_half()
+            old_state.finish(STATE)  # Copies of the keys.
+        mover.close()
+    return {'ok': True}
+
+
+def name_machine(form):
+    ip = str(form.get('wg_ip') or '')
+    label = peer_issue.name(ip, str(form.get('public_key') or ''), form.get('label'))
+    audit('label', ip, label)
+    return {'label': label}
+
+
+def set_default_gateway(form):
+    address = str(form.get('wg_ip') or '')
+    if address not in [g['wg_ip'] for g in peer_issue.gateways(config())]:
+        raise Invalid('Gateway này không còn hoạt động. Hãy tải lại trang.')
+    with LOCK:
+        settings.write('settings.json', dict(config(), default_gateway=address))
+    audit('default_gateway', address, {})
+    return {'default': address}
+
+
+def clean_peers(form):
+    """Delete all records of peers that no longer exist, but only those the user was shown."""
+    interface, wanted = config()['interface'], form.get('wg_ips')
+    if not isinstance(wanted, list):
+        raise Invalid('Dữ liệu không hợp lệ')
+    done = []
+    for ip, key in peer_removal.gone(interface):
+        if ip in wanted:
+            peer_removal.delete(interface, ip, key)
+            audit('peer_deleted', ip, {'public_key': key})
+            done.append(ip)
+    return {'deleted': done}
+
+
+def issued():
+    data, shares = config(), peer_share.active()
+    live = live_peers(data) or {}
+    try:
+        free = peer_issue.next_address(data)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        free = ''
+    try:
+        nas = peer_issue.gateways(data)
+    except (OSError, subprocess.SubprocessError):
+        nas = []
+    try:
+        gone = [ip for ip, _ in peer_removal.gone(data['interface'])]
+    except (OSError, subprocess.SubprocessError):
+        gone = []
+    return {'gone': gone, 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'dns': data.get('peer_dns', PEER_DNS), 'gateways': nas, 'default': peer_issue.default_gateway(data, nas), 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key'])) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
+
+
+def replace_key(form):
+    data = config()
+    ip, old, new = (str(form.get(k) or '') for k in ('wg_ip', 'old_key', 'public_key'))
+    if not (host.valid_key(old) and host.valid_key(new)):
+        raise Invalid('Key không hợp lệ.')
+    live = live_peers(data)
+    if live is None:
+        raise Invalid('Không đọc được WireGuard nên chưa thể đổi key.')
+    identities.replace(ip, old, new, live)
+    print(version.now(), 'Đã đổi key của máy: ' + ip, flush=True)
+    return {'ok': True}
+
+
+def create_account(form, domain=''):
+    global FAILURES
+    with LOCK:
+        if settings.read('settings.json') is not None:
+            raise Invalid('Tài khoản đã được tạo. Hãy đăng nhập.')
+        if not hmac.compare_digest(str(form.get('code', '')).strip().encode(), CODE.encode()):
+            FAILURES += 1
+            if FAILURES >= 10:
+                new_code()
+                raise Invalid('Sai mã quá nhiều lần. Mã mới đã được in ra log.')
+            raise Invalid('Mã không đúng. Lấy mã mới nhất trong log của container.')
+        auth = settings.new_login(str(form.get('username', '')).strip(), str(form.get('password') or ''))
+        # Whoever knows the code from the log opened this domain on purpose, so it stays allowed.
+        settings.write('settings.json', {'version': 1, 'auth': auth, 'trusted': [domain] if domain else []})
+        if domain:
+            TRUSTED.add(domain)
+
+
+# --- Web ------------------------------------------------------------------
+
+def host_name(header):
+    name = header.strip().lower()
+    return name[1:name.index(']')] if name.startswith('[') and ']' in name else name.rpartition(':')[0] if ':' in name else name
+
+
+def host_allowed(header):
+    """IP addresses cannot be used for DNS rebinding; other names must be listed."""
+    name = host_name(header)
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return name == 'localhost' or name in STACK_HOSTS or name in TRUSTED or name in WEB['hosts']
+
+
+FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
+MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/move-cancel', '/api/move-finish', '/api/move-resume'}
+GETS = {'/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
+POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
+         '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
+WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-repo': 'nơi lấy bản mới', '/api/release-fetch': 'tải bản mới',
+             '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
+             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface',
+             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/release': 'file bản mới', '/api/account': 'tài khoản'}
+
+
+def told_settings(before, after):
+    """What changed, without the key."""
+    said = []
+    for key, word in (('public_host', 'địa chỉ VPS'), ('port', 'port đồng bộ'), ('agents', 'IP agent được phép'), ('host_only', 'gateway chỉ nhận /32'), ('web', 'truy cập web'), ('peer_dns', 'DNS')):
+        old, new = (json.dumps(d.get(key), ensure_ascii=False) for d in (before, after))
+        if old != new:
+            said.append('%s %s → %s' % (word, old, new))
+    if before.get('key') != after.get('key'):
+        said.append('khóa đăng ký (không ghi giá trị)')
+    return '; '.join(said) or 'không có gì khác'
+
+
+def web_action(text):
+    if config():
+        audit('web_action', '-', {'text': text})
+    else:
+        print(version.now(), text, flush=True)
+
+
+INSTALLED_POSTS = {'/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
+                   '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
+                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine,
+                   '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/clean-peers': clean_peers}
+
+
+class Handler(admin_api.Handler):
+    basic_auth = False
+    timeout = 20
+
+    def cookies(self):
+        return self.headers.get('Cookie', '')
+
+    @staticmethod
+    def first_visit():
+        """Before the account exists there is nothing to protect but the code from the log."""
+        return settings.read('settings.json') is None
+
+    def visitor(self):
+        """Address for the sign-in lock. Cloudflare Tunnel connects from this machine and names the visitor."""
+        source = self.client_address[0]
+        try:
+            if ipaddress.ip_address(source).is_loopback:
+                return str(ipaddress.ip_address(self.headers.get('Cf-Connecting-Ip', '')))
+        except ValueError:
+            pass
+        return source
+
+    def guard(self):
+        """Same-site requests to a known host name only."""
+        header = self.headers.get('Host', '').lower()
+        if not host_allowed(header) and not (self.first_visit() and settings.is_domain(host_name(header))):
+            raise admin_api.Problem(403, 'Tên miền này chưa được cho phép. Thêm vào WEB_HOSTS trong stack rồi cập nhật stack.')
+        origin = self.headers.get('Origin')
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site' or (origin is not None and origin not in ('http://' + header, 'https://' + header)):
+            raise admin_api.Problem(403, 'Yêu cầu từ trang khác bị từ chối')
+
+    def authorize(self):
+        self.guard()
+        if config() is None or not settings.signed_in(self.cookies()):
+            raise admin_api.Problem(401, 'Hãy đăng nhập lại.')
+        if self.command != 'GET' and self.headers.get('X-Admin-Request') != '1':
+            raise admin_api.Problem(403, 'Admin request header required')
+        if self.command != 'GET' and mover.frozen():
+            raise admin_api.Problem(409, FROZEN)
+
+    def send(self, status, body, kind='application/json', headers=()):
+        body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        for name, value in (('Content-Type', kind + '; charset=utf-8'), ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'),
+                            ('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY'), ('Referrer-Policy', 'no-referrer'), *headers):
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def page(self, name='setup.html', headers=(), content=None):
+        nonce = secrets.token_urlsafe(16)
+        policy = ("default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-%s'; "
+                  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % nonce)
+        self.send(200, (content or (HERE / name).read_bytes()).replace(b'__NONCE__', nonce.encode()), 'text/html',
+                  [('Content-Security-Policy', policy), *headers])
+
+    def backup_password(self):
+        """Sent beside the file, in a header that can carry any text."""
+        try:
+            return base64.b64decode(self.headers.get('X-Backup-Password', ''), validate=True).decode('utf-8')
+        except ValueError:
+            return ''
+
+    def step(self):
+        if settings.read('settings.json') is None:
+            return 'account'
+        if not settings.signed_in(self.cookies()):
+            return 'login'
+        return 'done' if config() else 'install'
+
+    def dispatch(self):
+        path = self.path.partition('?')[0]
+        if path == '/ready' and self.command == 'GET':
+            return self.send(200 if healthy() else 503, {'ready': healthy()})
+        try:
+            if path == '/' and self.command == 'GET':
+                self.path = '/'  # Mail and chat programs add their own parameters to links.
+            if path in ('/install', '/settings') or (path == '/' and (self.step() != 'done' or mover.finished())):
+                self.guard()
+                return self.page()
+            if path == '/share' and self.command == 'GET':  # Opened from a chat or mail, so another site may lead here.
+                if not host_allowed(self.headers.get('Host', '').lower()):
+                    raise admin_api.Problem(403, 'Tên miền này chưa được cho phép.')
+                return self.page('share.html', [('X-Robots-Tag', 'noindex')])
+            if path == '/guide' and self.command == 'GET':
+                self.guard()
+                return self.page(content=suite.shared('guide.html'))
+            if path == '/guide.js':
+                return self.send(200, suite.shared('guide.js'), 'application/javascript')
+            if path == '/suite.js':
+                return self.send(200, suite.script(), 'application/javascript')
+            if path in ('/enroll.js', '/peerconfig.js'):
+                return self.send(200, (HERE / path[1:]).read_bytes(), 'application/javascript')
+            if path.startswith('/api/'):
+                self.guard()
+                return self.api(path)
+        except admin_api.Problem as exc:
+            return self.send(exc.status, {'error': exc.message})
+        except (Invalid, suite.Refused, wg_tunnel.Failed) as exc:
+            if self.command == 'POST' and path in WEB_WORDS:
+                try:
+                    web_action('LỖI: không lưu được %s: %s' % (WEB_WORDS[path], exc))
+                except (OSError, sqlite3.Error):
+                    print('LỖI: không lưu được %s: %s' % (WEB_WORDS[path], exc), flush=True)
+            return self.send(400, {'error': str(exc)})
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+            print('Lỗi web %s: %s' % (path, type(exc).__name__), flush=True)
+            return self.send(500, {'error': 'Không thực hiện được (%s). Xem log container.' % type(exc).__name__})
+        super().dispatch()
+
+    do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = dispatch
+
+    def api(self, path):
+        step = self.step()
+        if self.command == 'GET':
+            if path == '/api/state':
+                return self.send(200, {'step': 'moved' if step == 'done' and mover.finished() else step, **({'port': WEB['port']} if step == 'account' else {'version': version.VERSION} if step != 'login' else {})})
+            if path == '/api/guide':
+                return self.send(200, guide() if step == 'done' else {'role': 'controller', 'signed': False, 'web': {'port': WEB['port']}})
+            if step in ('account', 'login'):
+                return self.send(401, {'error': 'Hãy đăng nhập lại.'})
+            if path == '/api/move' and step == 'install':
+                return self.send(200, move_view())
+            if path == '/api/scan' and step == 'install':
+                return self.send(200, scan())
+            if path == '/api/suite':
+                return self.send(200, suite.status())
+            if step == 'done' and path == '/api/windows-package':
+                data = config()
+                try:
+                    client = self.path.partition('?')[2] == 'mode=client'
+                    content = windows_package.build(data['public_host'], data['port'], 'client' if client else '')
+                except ValueError as exc:
+                    raise Invalid(str(exc)) from None
+                return self.send(200, content, 'application/zip', [('Content-Disposition', 'attachment; filename="wg-%s-windows-%s.zip"' % ('client' if client else 'agent', version.VERSION))])
+            if step == 'done' and path in GETS:
+                return self.send(200, GETS[path]())
+            return self.send(404, {'error': 'Không tìm thấy'})
+        # A custom header cannot be sent by a form or by another site.
+        if self.command != 'POST' or self.headers.get('X-Setup') != '1':
+            return self.send(403, {'error': 'Yêu cầu không hợp lệ'})
+        size = self.headers.get('Content-Length', '')
+        if path == '/api/import-state' and step == 'install':
+            if not size.isascii() or not size.isdigit() or not 0 < int(size) <= old_state.LIMIT:
+                return self.send(413, {'error': 'File trống hoặc lớn hơn 64 MB.'})
+            self.connection.settimeout(120)
+            content, password = self.rfile.read(int(size)), self.backup_password()
+            with LOCK:
+                about, old = old_state.look(content, password)
+                move = isinstance(about.get('move'), dict) and self.headers.get('X-Move') != 'skip'
+                taken = None if move else old_state.take(content, STATE, password)
+            return self.send(200, {'move': move_summary(about['move'], old)} if move else taken)
+        if path == '/api/release' and step == 'done':
+            if not size.isascii() or not size.isdigit() or not 0 < int(size) <= release.LIMIT:
+                return self.send(413, {'error': 'File trống hoặc lớn hơn 32 MB.'})
+            self.connection.settimeout(120)
+            try:
+                found, content = release.from_zip(self.rfile.read(int(size)))
+            except release.Refused as exc:
+                raise Invalid(str(exc)) from None
+            if not release.newer(found):
+                raise Invalid('Gói này là bản %s, không mới hơn bản %s đang chạy.' % (found, version.VERSION))
+            release.keep(STATE, found, content)
+            audit('release_uploaded', config()['address'], {'version': found, 'source': self.visitor()})
+            return self.send(200, release_view())
+        if not size.isascii() or not size.isdigit() or int(size) > 16384:
+            return self.send(413, {'error': 'Dữ liệu quá lớn'})
+        try:
+            form = json.loads(self.rfile.read(int(size)) or b'{}')
+        except ValueError:
+            form = None
+        if not isinstance(form, dict):
+            raise Invalid('Dữ liệu không hợp lệ')
+        if path == '/api/share' and config():  # The only call that needs no account: the link itself is the secret.
+            answer = peer_share.read(config(), form.get('token'), form.get('open') is True)
+            if 'config' in answer:
+                audit('peer_share_opened', answer['wg_ip'], {'source': self.visitor()})
+            return self.send(200, answer)
+        if path in ('/api/account', '/api/login'):
+            if path == '/api/account':
+                name = host_name(self.headers.get('Host', ''))
+                create_account(form, '' if host_allowed(name) else name)
+            else:
+                saved = settings.read('settings.json')
+                if saved is None:
+                    raise Invalid('Chưa có tài khoản. Hãy tải lại trang.')
+                settings.sign_in(saved['auth'], str(form.get('username', '')), str(form.get('password', '')), self.visitor())
+            cookie = '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
+            if isinstance(self.connection, ssl.SSLSocket) or self.headers.get('X-Forwarded-Proto') == 'https':
+                cookie += '; Secure'
+            return self.send(200, {'ok': True}, headers=[('Set-Cookie', cookie)])
+        if step in ('account', 'login'):
+            return self.send(401, {'error': 'Hãy đăng nhập lại.'})
+        if path == '/api/logout':
+            settings.close_session(self.cookies())
+            return self.send(200, {'ok': True})
+        if path == '/api/key' and step == 'done':
+            data = config()
+            return self.send(200, {'key': data['key'], 'code': connection_code.encode(data['public_host'], data['port'], data['key'])})
+        if path in suite.ACTIONS:
+            result = suite.ACTIONS[path](form)
+            self.send(200, result)
+            if result.get('restart'):
+                print('Khởi động lại để đổi bản', flush=True)
+                STOPPING.set()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return None
+        if path == '/api/backup' and step == 'done':
+            content, shared, whole, movable = mover.export(config(), str(form.get('password') or ''))
+            audit('backup_made', config()['address'], {'interface_key': whole, 'for_move': movable, 'source': self.visitor()})
+            return self.send(200, content, 'application/octet-stream', [('X-Interface-Key', 'yes' if whole else 'no'), ('X-Preshared', str(shared)), ('X-Movable', 'yes' if movable else 'no')])
+        if path == '/api/share-peer' and step == 'done':
+            return self.send(200, share_peer(form, self.headers.get('Host', '')))
+        action = (POSTS if step == 'install' else INSTALLED_POSTS).get(path)
+        if step == 'done' and mover.frozen() and path not in MOVE_POSTS:
+            raise Invalid(FROZEN)
+        if action is None:
+            return self.send(404, {'error': 'Không tìm thấy'})
+        result = action(form)
+        self.send(200, result)
+        if result.get('restart'):
+            print('Mở lại trang web với cài đặt mới', flush=True)
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name == 'posix'
+
+    def verify_request(self, request, address):
+        source = ipaddress.ip_address(address[0])
+        return source.is_loopback or not WEB['allow'] or any(source in ipaddress.ip_network(n) for n in WEB['allow'])
+
+    def finish_request(self, request, address):
+        """One port: HTTPS from anywhere, plain HTTP only from this machine (SSH tunnel, local proxy)."""
+        request.settimeout(10)
+        if request.recv(1, socket.MSG_PEEK) == b'\x16' and WEB['tls']:
+            with WEB['tls'].wrap_socket(request, server_side=True) as secure:
+                return super().finish_request(secure, address)
+        if ipaddress.ip_address(address[0]).is_loopback:
+            return super().finish_request(request, address)
+        found = re.search(rb'\r\nhost: *([a-z0-9.-]+(?::\d+)?)\r\n', request.recv(4096), re.I)
+        if found:
+            request.sendall(b'HTTP/1.1 308 Permanent Redirect\r\nLocation: https://' + found[1] +
+                            b'/\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+
+    def handle_error(self, request, address):
+        pass  # Broken connections and refused certificates.
+
+
+def choose_port():
+    if FIXED_PORT:
+        return settings.port(FIXED_PORT, 'VPS_WEB_PORT')
+    saved = (settings.read('web.json') or {}).get('port')
+    if saved and host.port_free(saved):
+        return saved
+    if saved:
+        print('Port web %d đang bị chiếm, chọn port khác' % saved, flush=True)
+    port = host.random_port()
+    settings.write('web.json', {'port': port})
+    return port
+
+
+def open_web(port):
+    web = web_settings()
+    WEB.update(web, port=port, tls=None, fingerprint='', address='')
+    if web['public']:
+        WEB['address'] = (config() or {}).get('public_host') or host.public_address()[0]
+        WEB['tls'], WEB['fingerprint'] = tls.context(WEB['address'])
+    server = Server(('0.0.0.0' if web['public'] else '127.0.0.1', port), Handler)
+    server.store, server.token = STORE, ''
+    print('WEB: http://127.0.0.1:%d (chỉ trong VPS)' % port, flush=True)
+    print('  Mở từ máy của bạn: ssh -L %d:127.0.0.1:%d USER@IP-VPS  rồi vào http://127.0.0.1:%d' % (port, port, port), flush=True)
+    if web['public']:
+        print('  Từ Internet: https://%s:%d' % (WEB['address'] or 'IP-VPS', port), flush=True)
+        print('  Vân tay chứng chỉ SHA-256: ' + WEB['fingerprint'], flush=True)
+    return server
+
+
+STORE = admin_api.Store(DB)
+
+
+def healthy():
+    return config() is None or mover.finished() or (len(CHILDREN) == 2 and all(c.alive() for c in list(CHILDREN.values())))
+
+
+def private_files():
+    """The database holds private keys of clients: nobody but the owner may read this folder."""
+    os.umask(0o077)  # Also for the files the two programs make.
+    if not DATA.is_dir():
+        return
+    try:
+        os.chmod(DATA, 0o700)
+        for path in DATA.iterdir():
+            if path.is_file() and not path.is_symlink():
+                os.chmod(path, 0o600)
+    except FileNotFoundError:
+        pass  # A temporary file that was just replaced.
+    except OSError:
+        print('Không siết được quyền thư mục data. Trên VPS, hãy chạy: sudo chown -R root:root và chmod 700 cho thư mục dữ liệu.', flush=True)
+
+
+def run():
+    try:
+        (STATE / '.write-test').touch()
+        (STATE / '.write-test').unlink()
+    except OSError as exc:
+        raise SystemExit('Không ghi được thư mục /state: ' + type(exc).__name__)
+    private_files()
+    os.environ.setdefault('ADMIN_HOST_ONLY_GATEWAYS', '')
+    os.environ['ADMIN_GATEWAY_ROLES_ENABLED'] = '1'
+    saved = settings.read('settings.json') or {}
+    TRUSTED.update(saved.get('trusted', ()))
+    if 'host_only' in saved:
+        apply_host_only(saved)
+    os.environ['ADMIN_RUNTIME_DIR'] = str(RUNTIME)
+    port = choose_port()
+    WEB['port'] = port
+    if settings.read('settings.json') is None:
+        new_code()
+        threading.Thread(target=repeat_code, daemon=True).start()
+    elif config():
+        if mover.finished():
+            print('Controller đã chuyển sang %s. VPS này không còn quản lý máy nào, chỉ trả lời về lần chuyển.' % mover.role('old')['wanted']['host'], flush=True)
+            start_children(config(), 'controller')
+        else:
+            start_children(config())
+    if mover.role('new').get('stage') == 'asking' and config():  # Stopped just after the installation.
+        mover.write(mover.MINE, dict(mover.role('new'), stage='running'))
+    if mover.role('new').get('stage') in ('asking', 'running'):
+        try:
+            begin_moving()
+        except Invalid as exc:  # A port is taken: say so on the page instead of not starting.
+            mover.fail(str(exc))
+    threading.Thread(target=admin_api.poll_presence, args=(STORE.presence, RUNTIME / 'wg-runtime-status.json',
+                                                           DATA / 'controller-agent-acks.json', STOPPING), daemon=True).start()
+    threading.Thread(target=watch_firewall, daemon=True).start()
+    suite.watch(healthy, STOPPING)
+    while not STOPPING.is_set():
+        server = open_web(port)
+
+        def stop(*_):
+            STOPPING.set()
+            threading.Thread(target=server.shutdown, daemon=True).start()
+        for number in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(number, stop)
+        server.serve_forever(0.3)
+        server.server_close()
+    stop_children()
+    suite.relaunch()
+
+
+if __name__ == '__main__':
+    run()

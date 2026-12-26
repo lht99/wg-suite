@@ -1,0 +1,521 @@
+"""Peers given out by the Controller: address, live WireGuard entry, configuration and QR code.
+
+They are added to the running interface with `wg set` and written to no configuration file, so a
+restart of the interface drops them; keep() puts them back. Peers made elsewhere (WGDashboard,
+wg-quick) are not listed here and are never changed.
+"""
+from contextlib import closing
+import ipaddress
+import json
+import re
+import secrets
+import sqlite3
+import time
+
+import host
+from modules.gateway_db import db, db_readonly
+from peer_removal import tables
+import qr
+from settings import Invalid
+from wg_tunnel import new_key, public_key
+from wgenv import DATA
+
+TABLE = '''CREATE TABLE IF NOT EXISTS issued_peers (wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL, created INTEGER NOT NULL)'''
+SECRETS = 'issued_secrets'  # Private keys of clients made here, so that their configuration can be opened again.
+SECRETS_TABLE = 'CREATE TABLE IF NOT EXISTS issued_secrets (public_key TEXT PRIMARY KEY, private_key TEXT NOT NULL, settings TEXT NOT NULL)'
+NAMES = ('Sao Mai', 'Sao Hôm', 'Hải Âu', 'Hải Đăng', 'Bình Minh', 'Hoàng Hôn', 'Cầu Vồng', 'Mây Trắng', 'Gió Biển', 'Gió Mùa',
+         'Nắng Mai', 'Mưa Xuân', 'Sương Sớm', 'Trăng Rằm', 'Ngân Hà', 'Sao Băng', 'Biển Xanh', 'Suối Mơ', 'Thác Bạc', 'Đỉnh Núi',
+         'Rừng Thông', 'Đồi Chè', 'Cánh Đồng', 'Hoa Sen', 'Hoa Mai', 'Hoa Đào', 'Hoa Sữa', 'Hướng Dương', 'Bằng Lăng', 'Phượng Vĩ',
+         'Tre Xanh', 'Lúa Vàng', 'Chim Én', 'Bồ Câu', 'Đại Bàng', 'Họa Mi', 'Cá Heo', 'Cá Voi', 'Hươu Sao', 'Sóc Nâu',
+         'Thuyền Buồm', 'La Bàn', 'Cánh Diều', 'Đèn Lồng', 'Đom Đóm', 'San Hô', 'Ngọc Trai', 'Hổ Phách', 'Pha Lê', 'Bầu Trời')
+PAUSED = 'CREATE TABLE IF NOT EXISTS paused_peers (public_key TEXT PRIMARY KEY, since INTEGER NOT NULL)'
+LABELS = 'CREATE TABLE IF NOT EXISTS admin_api_labels (wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL, label TEXT NOT NULL)'
+
+
+def rows(con):
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='issued_peers'").fetchone():
+        return []
+    return [{'wg_ip': r[0], 'public_key': r[1], 'kind': r[2], 'created': r[3]}
+            for r in con.execute('SELECT wg_ip,public_key,kind,created FROM issued_peers ORDER BY created DESC')]
+
+
+def paused(con):
+    return {r[0] for r in con.execute('SELECT public_key FROM paused_peers')} if 'paused_peers' in tables(con) else set()
+
+
+def live(interface):
+    """{public key: its IPv4 networks} on the interface now."""
+    result = {}
+    for line in host.output('wg', 'show', interface, 'allowed-ips').splitlines():
+        key, _, allowed = line.partition('\t')
+        nets = [ipaddress.ip_network(a, strict=False) for a in allowed.replace(',', ' ').split() if '/' in a]
+        result[key] = [n for n in nets if n.version == 4]
+    return result
+
+
+def holds(nets, ip, network):
+    """These routes name this address itself, not just a range that contains the whole network."""
+    return any(ip in n and n.prefixlen > network.prefixlen for n in nets)
+
+
+def used(con, data, current):
+    """A test for addresses that were ever given to a machine: their permissions stay in the database."""
+    network = ipaddress.ip_network(data['network'])
+    known = {r[0] for table in ('gateways', 'wg_peer_registry') for r in con.execute('SELECT wg_ip FROM ' + table)}
+    known |= {r['wg_ip'] for r in rows(con)} | {data['address']}
+    return lambda ip: str(ip) in known or any(holds(nets, ip, network) for nets in current.values())
+
+
+def free_address(con, data, current, wanted=''):
+    network, taken = ipaddress.ip_network(data['network']), used(con, data, current)
+    if wanted:
+        try:
+            ip = ipaddress.IPv4Address(wanted)
+        except ValueError:
+            raise Invalid('IP cấp cho máy này không hợp lệ.') from None
+        if ip not in network or ip in (network.network_address, network.broadcast_address):
+            raise Invalid('IP phải nằm trong dải %s.' % network)
+        if taken(ip):
+            raise Invalid('IP %s đã có máy dùng hoặc còn dữ liệu quyền cũ. Chọn IP khác.' % ip)
+        return str(ip)
+    for ip in network.hosts():
+        if not taken(ip):
+            return str(ip)
+    raise Invalid('Dải %s đã hết IP trống.' % network)
+
+
+def next_address(data):
+    with closing(db_readonly()) as con:
+        return free_address(con, data, live(data['interface']))
+
+
+def issue(data, key, kind, label='', wanted='', grants=None, secret=None):
+    """Reserve an address and add the peer to WireGuard. Returns the address.
+
+    `grants` is {gateway address: allowed}. The client is registered there at once, so the agents add it
+    at their next sync and start sending to it."""
+    with closing(db()) as con:
+        con.execute(TABLE)
+        con.execute(LABELS)
+        con.execute(SECRETS_TABLE)
+        con.commit()
+        con.execute('BEGIN IMMEDIATE')
+        try:
+            current = live(data['interface'])
+            if key in current:
+                raise Invalid('Public key này đã có trên %s.' % data['interface'])
+            ip = free_address(con, data, current, wanted)
+            con.execute('INSERT INTO issued_peers VALUES(?,?,?,?)', (ip, key, kind, int(time.time())))
+            if secret:
+                con.execute('INSERT INTO issued_secrets VALUES(?,?,?)', (key, *secret))
+            if label:
+                con.execute('INSERT OR REPLACE INTO admin_api_labels VALUES(?,?,?)', (ip, key, label))
+            grant(con, ip, key, grants or {}, int(time.time()))
+            host.output('wg', 'set', data['interface'], 'peer', key, 'allowed-ips', ip + '/32')
+            try:
+                con.commit()
+            except sqlite3.Error:
+                host.output('wg', 'set', data['interface'], 'peer', key, 'remove')
+                raise
+        except BaseException:
+            con.rollback()
+            raise
+    return ip
+
+
+def keep(interface, network):
+    """Put back given-out peers that the interface lost. Returns addresses that another peer took."""
+    with closing(db_readonly()) as con:
+        stopped = paused(con)
+        wanted = [r for r in rows(con) if r['public_key'] not in stopped]
+    if not wanted:
+        return []
+    current, blocked = live(interface), []
+    for row in wanted:
+        ip = ipaddress.ip_address(row['wg_ip'])
+        if row['public_key'] in current:
+            continue
+        if any(holds(nets, ip, network) for nets in current.values()):
+            blocked.append(row['wg_ip'])  # Setting it would take the address away from that peer.
+            continue
+        host.output('wg', 'set', interface, 'peer', row['public_key'], 'allowed-ips', row['wg_ip'] + '/32')
+        with closing(db_readonly()) as con:
+            if row not in rows(con) or row['public_key'] in paused(con):  # Changed on the web page in this moment.
+                host.output('wg', 'set', interface, 'peer', row['public_key'], 'remove')
+    return blocked
+
+
+def pause(data, ip, key, stop):
+    """Lock a device out, or let it in again. Address, permissions and configuration stay."""
+    with closing(db()) as con:
+        con.execute(PAUSED)
+        con.commit()
+        con.execute('BEGIN IMMEDIATE')
+        try:
+            row = con.execute('SELECT kind FROM issued_peers WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone()
+            if not row or row[0] != 'client':
+                raise Invalid('Chỉ tạm khóa được thiết bị do trang này cấp.')
+            if stop:
+                con.execute('INSERT OR IGNORE INTO paused_peers VALUES(?,?)', (key, int(time.time())))
+                # Agents drop it at their next sync, also when it was the only peer.
+                con.execute('UPDATE wg_peer_registry SET active=0,removed_at=? WHERE public_key=?', (int(time.time()), key))
+                host.output('wg', 'set', data['interface'], 'peer', key, 'remove')
+            else:
+                con.execute('DELETE FROM paused_peers WHERE public_key=?', (key,))
+                if any(holds(nets, ipaddress.ip_address(ip), ipaddress.ip_network(data['network'])) for k, nets in live(data['interface']).items() if k != key):
+                    raise Invalid('IP %s đang có máy khác dùng trên %s.' % (ip, data['interface']))
+                host.output('wg', 'set', data['interface'], 'peer', key, 'allowed-ips', ip + '/32')
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+
+
+def traffic(interface):
+    """{public key: counters} of every peer, as WireGuard on this VPS sees them."""
+    result = {}
+    for field in ('latest-handshakes', 'transfer', 'endpoints'):
+        for line in host.output('wg', 'show', interface, field).splitlines():
+            key, _, value = line.partition('\t')
+            row, value = result.setdefault(key, {'handshake': 0, 'received': 0, 'sent': 0, 'endpoint': ''}), value.strip()
+            if field == 'latest-handshakes':
+                row['handshake'] = int(value) if value.isdigit() else 0
+            elif field == 'transfer':
+                numbers = value.split()
+                if len(numbers) == 2 and all(n.isdigit() for n in numbers):
+                    row['received'], row['sent'] = map(int, numbers)
+            else:
+                row['endpoint'] = value if ':' in value else ''
+    return result
+
+
+def server(data):
+    """What a new machine needs to know about this VPS."""
+    row = next((r for r in host.interfaces() if r['interface'] == data['interface']), None)
+    if row is None or not row['udp_port'] or not row['public_key']:
+        raise Invalid('Không đọc được port và public key của %s. Interface có đang bật không?' % data['interface'])
+    return {'public_key': row['public_key'], 'endpoint': '%s:%d' % (data['public_host'], row['udp_port'])}
+
+
+def networks(text):
+    result = []
+    for part in re.split(r'[\s,;]+', text.strip()):
+        if part:
+            try:
+                result.append(str(ipaddress.ip_network(part, strict=False)))
+            except ValueError:
+                raise Invalid('“%s” không phải IP hoặc dải mạng.' % part[:60]) from None
+    if not 1 <= len(result) <= 20:
+        raise Invalid('Nhập từ 1 đến 20 dải mạng đi qua VPN.')
+    return result
+
+
+def machine(version):
+    """What an agent runs on, from the version that it reports."""
+    return '' if not version else 'Windows' if version.endswith('-win') else 'NAS'
+
+
+def versions():
+    try:
+        rows = json.loads((DATA / 'controller-sync-status.json').read_text(encoding='utf-8'))['gateways']
+        return {r['wg_ip']: r.get('agent_version') or '' for r in rows}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def name(ip, key, label):
+    """The name of any machine, shown wherever it appears."""
+    label = ' '.join(str(label or '').split())
+    if not 1 <= len(label) <= 60 or not label.isprintable():
+        raise Invalid('Tên phải từ 1 đến 60 ký tự.')
+    with closing(db()) as con, con:
+        con.execute(LABELS)
+        if not con.execute('SELECT 1 FROM gateways WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone():
+            raise Invalid('Máy này đã thay đổi hoặc không còn. Hãy tải lại trang.')
+        con.execute('INSERT OR REPLACE INTO admin_api_labels VALUES(?,?,?)', (ip, key, label))
+    return label
+
+
+def gateways(data):
+    """NAS machines a client can connect to directly, with the public endpoint this VPS sees for them.
+
+    WireGuard uses one socket for all peers, so the endpoint seen here is also where the NAS can be
+    reached while its agent keeps sending to the client: both sides open their own router.
+    """
+    seen, now = {}, int(time.time())
+    for field in ('endpoints', 'latest-handshakes'):
+        for line in host.output('wg', 'show', data['interface'], field).splitlines():
+            key, _, value = line.partition('\t')
+            seen.setdefault(key, {})[field] = value.strip()
+    with closing(db_readonly()) as con:
+        found = con.execute("SELECT g.wg_ip,g.public_key FROM gateways g JOIN wg_peer_registry r ON r.wg_ip=g.wg_ip "
+                            "AND r.public_key=g.public_key WHERE r.active=1 AND g.role IN ('gateway','dual') ORDER BY g.wg_ip").fetchall()
+        labels = {}
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
+            labels = {(r[0], r[1]): r[2] for r in con.execute('SELECT wg_ip,public_key,label FROM admin_api_labels')}
+    result, reported = [], versions()
+    for ip, key in found:
+        endpoint, stamp = seen.get(key, {}).get('endpoints', ''), seen.get(key, {}).get('latest-handshakes', '0')
+        known = ':' in endpoint and stamp.isdigit() and 0 < int(stamp) and now - int(stamp) <= 300
+        result.append({'wg_ip': ip, 'public_key': key, 'label': labels.get((ip, key), ''), 'endpoint': endpoint if known else '',
+                       'version': reported.get(ip, ''), 'machine': machine(reported.get(ip, ''))})
+    return sorted(result, key=lambda g: ipaddress.ip_address(g['wg_ip']))  # The lowest address is the one suggested for the Internet.
+
+
+def default_gateway(data, active):
+    """Where devices go to the Internet unless something else was chosen for them: set by the user, else the lowest address."""
+    wanted = data.get('default_gateway', '')
+    return next((g['wg_ip'] for g in active if g['wg_ip'] == wanted), active[0]['wg_ip'] if active else '')
+
+
+def members(ip, key, active):
+    """The gateways that this client belongs to: allowed there and not withdrawn."""
+    with closing(db_readonly()) as con:
+        own = {r[0] for r in con.execute('SELECT gateway_ip FROM gateway_peers WHERE client_ip=? AND enabled=1', (ip,))}
+        own -= {r[0] for r in con.execute('SELECT gateway_ip FROM gateway_peer_denials WHERE peer_public_key=?', (key,))}
+    return [g for g in active if g['wg_ip'] in own]
+
+
+def wanted_grants(form, internet, active):
+    """{gateway: allowed} from the list on the page. Without a list a new client belongs to every gateway."""
+    chosen = form.get('gateways')
+    chosen = {str(c) for c in chosen} if isinstance(chosen, list) else {g['wg_ip'] for g in active}
+    return {g['wg_ip']: g['wg_ip'] in chosen or g['wg_ip'] == internet for g in active}
+
+
+def grant(con, ip, key, grants, now):
+    for gateway, allowed in grants.items():
+        if allowed:
+            allow(con, ip, key, gateway, now)
+        else:  # Also keeps the automatic permission for new clients away.
+            con.execute('INSERT OR REPLACE INTO gateway_peer_denials(gateway_ip,peer_public_key,revoked_at,reason) VALUES(?,?,?,?)', (gateway, key, now, 'manual_unregister'))
+            con.execute('UPDATE gateway_peers SET enabled=0,updated=? WHERE gateway_ip=? AND client_ip=?', (now, gateway, ip))
+
+
+def section(public, endpoint, allowed, keepalive):
+    return '\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = %d\n' % (public, endpoint, ', '.join(allowed), keepalive)
+
+
+def free_name():
+    """A pleasant name that no device has, for one that was left without."""
+    with closing(db_readonly()) as con:
+        taken = {r[0].casefold() for r in con.execute('SELECT label FROM admin_api_labels')} if 'admin_api_labels' in tables(con) else set()
+    for number in range(1, 1000):
+        free = [n for n in (name if number == 1 else '%s %d' % (name, number) for name in NAMES) if n.casefold() not in taken]
+        if free:
+            return secrets.choice(free)
+    return ''
+
+
+def wanted_settings(data, form, active, before=None):
+    """(label, settings) from the form, for a new peer or for one that is changed. One gateway may carry the
+    Internet; the others only their own address, so the client can reach them and be moved there by hand."""
+    label = ' '.join(str(form.get('label') or '').split())
+    if len(label) > 60 or not label.isprintable():
+        raise Invalid('Tên thiết bị tối đa 60 ký tự.')
+    allowed, through = networks(str(form.get('allowed') or data['network'])), []
+    chosen = str(form.get('gateway') or '')
+    gateway = next((g for g in active if g['wg_ip'] == chosen), None) if chosen else None
+    if chosen:
+        if gateway is None:
+            raise Invalid('NAS %s không còn là gateway đang hoạt động. Hãy tải lại trang.' % chosen[:15])
+        endpoint = gateway['endpoint'] or (before['endpoint'] if before and before['gateway'] == chosen else '')
+        if not endpoint:
+            raise Invalid('NAS %s chưa bắt tay với VPS trong 5 phút qua nên chưa biết địa chỉ công khai của nó. Kiểm tra NAS rồi thử lại.' % chosen)
+        through = list(dict.fromkeys([chosen + '/32'] + networks(str(form.get('gateway_allowed') or '0.0.0.0/0'))))
+        both = set(allowed) & set(through)
+        if both:  # WireGuard gives a network to one peer only, the last one in the file.
+            raise Invalid('Dải %s đang khai báo cho cả VPS và NAS. Chỉ để ở một bên.' % sorted(both)[0])
+    dns = str(form.get('dns') or '').strip()
+    if dns:
+        try:
+            dns = str(ipaddress.ip_address(dns))
+        except ValueError:
+            raise Invalid('DNS phải là một địa chỉ IP.') from None
+        address, routes = ipaddress.ip_address(dns), [ipaddress.ip_network(n) for n in allowed + through]
+        if address.version == 4 and address.is_private and not any(n.version == 4 and address in n for n in routes):
+            if not gateway:
+                raise Invalid('DNS %s nằm trong mạng riêng mà thiết bị không tới được. Chọn NAS, hoặc dùng DNS khác như 1.1.1.1.' % dns)
+            through.append(dns + '/32')
+    elif '0.0.0.0/0' in allowed + through:
+        dns = '1.1.1.1'  # The DNS of the place where the phone is cannot be reached through the tunnel.
+    known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
+    follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
+    return label, {'follow': follow, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known}
+
+
+def create(data, form):
+    """A peer for a phone or computer."""
+    active = gateways(data)
+    (label, kept), private = wanted_settings(data, form, active), new_key()
+    label = label or free_name()
+    server(data)  # Refuses before anything is given out.
+    key = public_key(private)
+    ip = issue(data, key, 'client', label, str(form.get('wg_ip') or '').strip(), wanted_grants(form, kept['gateway'], active), (private, json.dumps(kept)))
+    return render(data, ip, label, private, kept, members(ip, key, active), active)
+
+
+def follow_default(data, kept, own, active):
+    """The settings with the present default gateway, for a device that follows it. A DNS server in the
+    network behind the earlier gateway is still reached through that one."""
+    now, before = default_gateway(data, active), kept['gateway']
+    if not before or now == before or not kept.get('follow', True) or now not in [g['wg_ip'] for g in own]:
+        return kept, {}
+    local = kept['dns'] + '/32'
+    routes = [n for n in kept['through'] if n not in (before + '/32', local)]
+    return dict(kept, gateway=now, through=[now + '/32'] + routes, endpoint=''), {before: [local]} if local in kept['through'] else {}
+
+
+def parts(data, kept, own, active):
+    """(settings, peers, addresses of gateways that cannot be reached yet) as they should be now."""
+    vps, missing = server(data), []
+    old = kept
+    kept, extra = follow_default(data, kept, own, active)
+    known = dict(kept.get('endpoints') or {}, **({old['gateway']: old['endpoint']} if old.get('endpoint') else {}))
+    peers = [{'wg_ip': data['address'], 'label': 'VPS', 'internet': False, 'live': True, 'public_key': vps['public_key'], 'endpoint': vps['endpoint'], 'allowed_ips': kept['allowed'], 'keepalive': 25}]
+    for gateway in sorted(own, key=lambda g: g['wg_ip'] != kept['gateway']):  # The one for the Internet first.
+        internet, endpoint = gateway['wg_ip'] == kept['gateway'], gateway['endpoint'] or known.get(gateway['wg_ip'], '')
+        if not endpoint:
+            missing.append(gateway['wg_ip'])
+            continue
+        # Short keepalive there, so the direct path stays open and comes back quickly.
+        peers.append({'wg_ip': gateway['wg_ip'], 'label': gateway['label'] or gateway.get('machine', ''), 'internet': internet, 'live': bool(gateway['endpoint']), 'public_key': gateway['public_key'], 'endpoint': endpoint,
+                      'allowed_ips': kept['through'] if internet else [gateway['wg_ip'] + '/32'] + extra.get(gateway['wg_ip'], []), 'keepalive': 2 if internet else 25})
+    return kept, peers, missing
+
+
+def for_machine(data, ip, key):
+    """For a computer that keeps its own configuration up to date. It adds its private key itself."""
+    kept, active = stored(ip, key)[1], gateways(data)
+    kept, peers, missing = parts(data, kept, members(ip, key, active), active)
+    label = next((r['label'] for r in listed() if r['public_key'] == key), '')
+    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing}
+
+
+def render(data, ip, label, private, kept, own, active):
+    """The configuration as it should be now: every gateway that the client belongs to, with current addresses."""
+    kept, peers, missing = parts(data, kept, own, active)
+    shown = [{k: p[k] for k in ('wg_ip', 'label', 'internet')} for p in peers[1:]]
+    text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s' % (private, ip, 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
+    text += ''.join(section(p['public_key'], p['endpoint'], p['allowed_ips'], p['keepalive']) for p in peers)
+    if not private:
+        text = ''  # The key never left that computer.
+    try:
+        side, drawn = qr.path(text) if text else (0, '')
+    except ValueError:
+        side, drawn = 0, ''
+    return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s.conf' % ip.rpartition('.')[2],
+            'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, 'settings': {
+                'gateways': [g['wg_ip'] for g in own],
+                'gateway': kept['gateway'], 'dns': kept['dns'], 'allowed': ', '.join(kept['allowed']),
+                'through': ', '.join(n for n in kept['through'] if n not in (kept['gateway'] + '/32', kept['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn}}
+
+
+def stored(ip, key):
+    """(private key, settings) of a peer made here."""
+    with closing(db_readonly()) as con:
+        row = SECRETS in tables(con) and con.execute(
+            'SELECT s.private_key,s.settings FROM issued_secrets s JOIN issued_peers p ON p.public_key=s.public_key '
+            'WHERE p.wg_ip=? AND p.public_key=?', (ip, key)).fetchone()
+    if not row:
+        raise Invalid('Peer này không có khóa riêng trên VPS nên không mở lại config được. Hãy xóa rồi tạo lại.')
+    return row[0], json.loads(row[1])
+
+
+def change(data, ip, key, form):
+    """Give a peer another address, DNS, NAS or networks. Its keys stay, its configuration has to be read again."""
+    private, before = stored(ip, key)
+    active = gateways(data)
+    label, kept = wanted_settings(data, form, active, before)
+    if not isinstance(form.get('gateways'), list):
+        form = dict(form, gateways=[g['wg_ip'] for g in members(ip, key, active)])
+    grants = wanted_grants(form, kept['gateway'], active)
+    label = label or next((r['label'] for r in listed() if r['public_key'] == key), '') or free_name()
+    wanted = str(form.get('new_ip') or '').strip() or ip
+    server(data)
+    with closing(db()) as con:
+        con.execute(LABELS)
+        con.commit()
+        con.execute('BEGIN IMMEDIATE')
+        try:
+            if not con.execute('SELECT 1 FROM issued_peers WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone():
+                raise Invalid('Peer đã thay đổi hoặc không còn. Hãy tải lại trang.')
+            role, on = con.execute('SELECT role FROM gateways WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone(), key not in paused(con)
+            now = int(time.time())
+            if wanted != ip:
+                if role and role[0] != 'client':
+                    raise Invalid('Máy này đang là gateway nên không đổi IP ở đây.')
+                wanted, have = free_address(con, data, live(data['interface']), wanted), tables(con)
+                for table in ('issued_peers', 'gateways', 'wg_peer_registry', 'admin_api_labels', 'admin_gateway_roles'):
+                    if table in have:
+                        con.execute('UPDATE %s SET wg_ip=? WHERE wg_ip=? AND public_key=?' % table, (wanted, ip, key))
+                for number, routes in con.execute('SELECT id,allowed_ips FROM gateway_peers WHERE client_ip=?', (ip,)).fetchall():
+                    routes = [wanted + '/32' if r.strip() == ip + '/32' else r.strip() for r in (routes or ip + '/32').split(',')]
+                    con.execute('UPDATE gateway_peers SET client_ip=?,allowed_ips=?,updated=? WHERE id=?', (wanted, ','.join(routes), now, number))
+            grant(con, wanted, key, grants, now)
+            con.execute('INSERT OR REPLACE INTO admin_api_labels VALUES(?,?,?)', (wanted, key, label))
+            con.execute('UPDATE issued_secrets SET settings=? WHERE public_key=?', (json.dumps(kept), key))
+            if wanted != ip and on:
+                host.output('wg', 'set', data['interface'], 'peer', key, 'allowed-ips', wanted + '/32')
+            try:
+                con.commit()
+            except sqlite3.Error:
+                if wanted != ip and on:
+                    host.output('wg', 'set', data['interface'], 'peer', key, 'allowed-ips', ip + '/32')
+                raise
+        except BaseException:
+            con.rollback()
+            raise
+    return render(data, wanted, label, private, kept, members(wanted, key, active), active)
+
+
+def allow(con, ip, key, gateway, now):
+    """Permission on another NAS. The client may not be registered yet if it never had one."""
+    con.execute("INSERT OR IGNORE INTO gateways(wg_ip,role,public_key,updated) VALUES(?,'client',?,?)", (ip, key, now))
+    con.execute('INSERT OR IGNORE INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES(?,?,1,?)', (key, ip, now))
+    con.execute('DELETE FROM gateway_peer_denials WHERE gateway_ip=? AND peer_public_key=?', (gateway, key))
+    con.execute('INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips) VALUES(?,?,1,?,?) '
+                'ON CONFLICT(gateway_ip,client_ip) DO UPDATE SET enabled=1,updated=excluded.updated', (gateway, ip, now, ip + '/32'))
+
+
+def show(data, ip, key):
+    """Open the configuration of a peer made here again."""
+    private, kept = stored(ip, key)
+    label = next((r['label'] for r in listed() if r['public_key'] == key), '')
+    active = gateways(data)
+    return render(data, ip, label, private, kept, members(ip, key, active), active)
+
+
+def for_agent(data, key, wanted=''):
+    """Peer for a gateway that has no interface yet. The agent made the key; only the public part came here."""
+    vps = server(data)
+    ip = issue(data, key, 'agent', '', wanted)
+    prefix = ipaddress.ip_network(data['network']).prefixlen
+    return ip, dict(vps, address='%s/%d' % (ip, prefix), vps_ip=data['address'], port=data['port'])
+
+
+def for_client(data, key, form):
+    """Peer for a computer that only uses the VPN and asks for its configuration again and again."""
+    active = gateways(data)
+    label, kept = wanted_settings(data, form, active)
+    vps, label = server(data), label or free_name()
+    ip = issue(data, key, 'client', label, str(form.get('wg_ip') or '').strip(), wanted_grants(form, kept['gateway'], active), ('', json.dumps(kept)))
+    return ip, dict(vps, vps_ip=data['address'], port=data['port'], config=for_machine(data, ip, key))
+
+
+def listed():
+    with closing(db_readonly()) as con:
+        result = rows(con)
+        opened = {r[0]: bool(r[1]) for r in con.execute("SELECT public_key,private_key<>'' FROM issued_secrets")} if SECRETS in tables(con) else {}
+        stopped = paused(con)
+        config = {r[0]: json.loads(r[1]) for r in con.execute('SELECT public_key,settings FROM issued_secrets')} if opened else {}
+        for row in result:
+            kept = config.get(row['public_key'], {})
+            row['gateway'], row['through'] = kept.get('gateway', ''), [n for n in kept.get('through', ()) if n != kept['gateway'] + '/32']
+            row['config'], row['managed'], row['paused'] = row['public_key'] in opened, opened.get(row['public_key']) is False, row['public_key'] in stopped
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
+            labels = {(r[0], r[1]): r[2] for r in con.execute('SELECT wg_ip,public_key,label FROM admin_api_labels')}
+            for row in result:
+                row['label'] = labels.get((row['wg_ip'], row['public_key']), '')
+    return result

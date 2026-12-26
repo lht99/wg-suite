@@ -1,0 +1,341 @@
+"""Registry sync, key changes, firewall advice, the TCP server and the web guard."""
+import base64
+from contextlib import closing
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ.update(WG_STATE_DIR=ROOT.name, WG_NETWORK='10.8.0.0/24', WG_INTERFACE='wg7', WG_AGENT_REGISTRATION_KEY='s' * 40)
+sys.path[:0] = [str(Path(__file__).resolve().parents[3] / p) for p in ('app/next/controller', 'app/common')]
+import controller_server
+import host
+import identities
+import main
+from modules import gateway_db
+from modules.agent_registration import session_key, sign_request
+import peer_registry_apply_v2 as registry
+import settings
+import wg_sync
+from wgenv import DATA, DB
+
+
+def key(n):
+    return base64.b64encode(bytes([n]) * 32).decode()
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        DATA.mkdir(parents=True, exist_ok=True)
+        DB.unlink(missing_ok=True)
+        gateway_db.init_db()
+        self.wg = {key(1): '10.8.0.1/32', key(2): '10.8.0.2/32'}
+        def run(command, **_):
+            self.assertEqual(command[:3], ['wg', 'show', 'wg7'])
+            value = {'allowed-ips': lambda v: v, 'endpoints': lambda v: '203.0.113.9:5', 'latest-handshakes': lambda v: str(int(time.time()) - 5)}[command[3]]
+            return SimpleNamespace(stdout=''.join('%s\t%s\n' % (k, value(v)) for k, v in self.wg.items()))
+        item = patch('peer_registry_v2.subprocess.run', run)
+        item.start()
+        self.addCleanup(item.stop)
+
+    def rows(self, query, *args):
+        with closing(sqlite3.connect(DB)) as con:
+            return con.execute(query, args).fetchall()
+
+    def execute(self, query, *args):
+        with closing(sqlite3.connect(DB)) as con, con:
+            con.execute(query, args)
+
+
+class RegistryTests(Case):
+    def test_other_allowed_ips_do_not_stop_the_sync(self):
+        self.wg.update({key(3): '10.8.0.3/32 192.168.5.0/24', key(4): '0.0.0.0/0', key(5): '(none)', key(6): '10.8.0.6/32 10.8.0.7/32'})
+        result = registry.apply()
+        self.assertEqual((result['live'], result['skipped']), (3, 3))
+        self.assertEqual(self.rows('SELECT wg_ip,role,endpoint FROM gateways ORDER BY wg_ip')[2], ('10.8.0.3', 'client', '203.0.113.9:5'))
+
+    def test_a_new_address_is_logged_with_name_and_ip(self):
+        self.wg[key(3)] = '10.8.0.3/32'
+        registry.apply()
+        self.execute('CREATE TABLE IF NOT EXISTS admin_api_labels (wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL, label TEXT NOT NULL)')
+        self.execute("INSERT INTO admin_api_labels VALUES('10.8.0.3',?,'Phone')", key(3))
+        self.execute("UPDATE gateways SET endpoint='198.51.100.1:7' WHERE wg_ip='10.8.0.3'")
+        with patch('builtins.print') as said:
+            registry.apply()
+        self.assertIn('Phone (10.8.0.3) đổi địa chỉ: 198.51.100.1:7 → 203.0.113.9:5', str(said.call_args_list))
+
+    def test_empty_interface_changes_nothing(self):
+        registry.apply()
+        self.wg.clear()
+        status = wg_sync.once()
+        self.assertFalse(status['ok'])
+        self.assertIn('Chưa có peer', status['message'])
+        self.assertEqual(self.rows('SELECT COUNT(*) FROM wg_peer_registry WHERE active=1'), [(2,)])
+
+    def test_automatic_grants_only_for_gateways_not_managed_on_the_web(self):
+        registry.apply()
+        self.execute("UPDATE gateways SET role='gateway'")
+        self.execute('CREATE TABLE admin_gateway_roles(wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL, role TEXT NOT NULL)')
+        self.execute("INSERT INTO admin_gateway_roles VALUES('10.8.0.2',?,'gateway')", key(2))
+        registry.apply()
+        self.assertEqual(self.rows('SELECT gateway_ip,client_ip FROM gateway_peers'), [('10.8.0.1', '10.8.0.2')])
+
+    def test_changed_key_waits_for_the_administrator_and_keeps_denials(self):
+        registry.apply()
+        self.execute("INSERT INTO gateway_peer_denials VALUES('10.8.0.1',?,1,'x')", key(2))
+        self.wg = {key(1): '10.8.0.1/32', key(9): '10.8.0.2/32'}
+        self.assertIn('10.8.0.2', wg_sync.once()['message'])
+        live = {'10.8.0.1': key(1), '10.8.0.2': key(9)}
+        self.assertEqual([c['wg_ip'] for c in identities.changed(live)], ['10.8.0.2'])
+        with self.assertRaises(settings.Invalid):  # The old key is still in use.
+            identities.replace('10.8.0.2', key(2), key(9), {'10.8.0.2': key(2)})
+        with self.assertRaises(settings.Invalid):  # The new key is another machine.
+            identities.replace('10.8.0.2', key(2), key(1), {})
+        identities.replace('10.8.0.2', key(2), key(9), live)
+        self.assertTrue(wg_sync.once()['ok'])
+        self.assertEqual(self.rows('SELECT peer_public_key FROM gateway_peer_denials'), [(key(9),)])
+        self.assertEqual(identities.changed(live), [])
+        self.assertEqual(identities.known('10.8.0.2', key(9))[0], 'same')
+        self.assertEqual(identities.known('10.8.0.2', key(2))[0], 'conflict')
+
+
+class FirewallTests(unittest.TestCase):
+    def kind(self, rules, tables=''):
+        def output(*command):
+            value = rules if command[0] == 'iptables' else tables
+            if value is None:
+                raise OSError
+            return value
+        with patch.object(host, 'output', output):
+            return host.firewall()
+
+    def test_detection(self):
+        self.assertEqual(self.kind('-P INPUT DROP\n-A INPUT -j ufw-before-input\n'), 'ufw')
+        self.assertEqual(self.kind('-P INPUT ACCEPT\n', 'table inet firewalld\n'), 'firewalld')
+        self.assertEqual(self.kind('-P INPUT ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A INPUT -j REJECT --reject-with x\n'), 'iptables')
+        self.assertEqual(self.kind('-P INPUT ACCEPT\n', 'table ip nat\ntable ip filter\ntable ip docker-bridges\n'), 'open')
+        self.assertEqual(self.kind('-P INPUT ACCEPT\n', 'table inet mine\n'), 'unknown')
+        self.assertEqual(self.kind(None, None), 'unknown')
+
+    def test_commands(self):
+        text = host.firewall_help('ufw', 9000, 51820, '203.0.113.7/32')['commands']
+        self.assertEqual(text, ['sudo ufw allow from 203.0.113.7/32 to any port 9000 proto tcp', 'sudo ufw allow 51820/udp'])
+        self.assertEqual(host.firewall_help('firewalld', 9000, 0)['commands'][-1], 'sudo firewall-cmd --reload')
+        self.assertIn('-I INPUT -p tcp --dport 9000', host.firewall_help('iptables', 9000, 0)['commands'][0])
+        self.assertEqual(host.firewall_help('unknown', 9000, 5)['commands'], [])
+
+
+class ServerTests(Case):
+    def setUp(self):
+        super().setUp()
+        registry.apply()
+        self.server = controller_server.Server(('127.0.0.1', 0))
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, **request):
+        return main.ask(self.port, request)
+
+    def signed(self, secret, **request):
+        request.update(timestamp=int(time.time()), nonce=os.urandom(16).hex())
+        request['signature'] = sign_request(request, secret)
+        return self.ask(**request)
+
+    def register(self, secret='s' * 40, ip='10.8.0.1', public=key(1)):
+        return self.signed(secret, cmd='agent_register_v2', wg_ip=ip, public_key=public, role='gateway', peers=[])
+
+    def test_unsigned_commands_are_gone(self):
+        for command in ('gateway_add', 'gateway_remove', 'gateway_register', 'gateway_export', 'gateway_list', 'dump', 'nodes', 'sync', 'register', 'debug'):
+            self.assertEqual(self.ask(cmd=command, gateway='10.8.0.1', client='10.8.0.2')['message'], 'unsupported command')
+        self.assertEqual(self.rows('SELECT COUNT(*) FROM gateway_peers'), [(0,)])
+
+    def test_register_and_export(self):
+        self.assertIn('signature', self.register('x' * 40)['message'])
+        self.assertIn('pre-provisioned', self.register(public=key(7))['message'])
+        self.assertIn('outside', self.register(ip='100.100.100.1')['message'])
+        answer = self.register()
+        self.assertEqual(answer['status'], 'ok')
+        registry.apply()
+        export = self.signed(session_key('s' * 40, answer['session_id']), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=answer['session_id'])
+        self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
+        self.assertTrue(main.speaks(self.port, 's' * 40, '10.8.0.0/24'))
+        self.assertFalse(main.speaks(self.port, 'x' * 40, '10.8.0.0/24'))
+
+    def test_silent_and_broken_clients_do_not_block_others(self):
+        idle = [socket.create_connection(('127.0.0.1', self.port)) for _ in range(5)]
+        broken = socket.create_connection(('127.0.0.1', self.port))
+        broken.sendall(b'[[[[\n')
+        started = time.monotonic()
+        self.assertEqual(self.register()['status'], 'ok')
+        self.assertLess(time.monotonic() - started, 3)
+        for s in idle + [broken]:
+            s.close()
+
+
+class WaitTests(Case):
+    def test_held_until_the_list_changes(self):
+        from modules import agent_wait as wait, agent_registration as registration
+        master, versions, slept = 's' * 40, ['A', 'A', 'B'], []
+
+        def ask(token='t' * 40, gateway='10.8.0.9', key=None, clock=lambda: 0, **extra):
+            req = dict({'cmd': 'agent_wait_v1', 'gateway_ip': gateway, 'session_id': token, 'timestamp': int(time.time()), 'nonce': os.urandom(16).hex(), 'version': 'A'}, **extra)
+            req['signature'] = sign_request(req, key or session_key(master, 't' * 40))
+            return wait.agent_wait(req, sleep=slept.append, clock=clock), req
+        with patch.dict(registration._SESSIONS, {'t' * 40: ('10.8.0.9', 'K', time.time() + 100)}), patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY=master), \
+                patch.object(wait, 'version', lambda gateway: versions.pop(0) if len(versions) > 1 else versions[0]):
+            answer, req = ask()
+            self.assertEqual((answer, len(slept)), ({'status': 'ok', 'version': 'B'}, 2))
+            self.assertEqual(wait.agent_wait(req), wait.ERROR)  # Replayed.
+            ticks = iter([0, 5, 30])
+            self.assertEqual(ask(version='B', clock=lambda: next(ticks))[0]['version'], 'B')  # Nothing new: still an answer.
+            for bad in ({'token': 'x'}, {'gateway': '10.8.0.8'}, {'key': 'wrong'}, {'timestamp': 1}, {'nonce': ''}):
+                self.assertEqual(ask(**bad)[0], wait.ERROR, bad)
+
+    def test_version_follows_the_export(self):
+        from modules import agent_wait as wait
+        export = {'peers': [{'wg_ip': '10.8.0.2', 'endpoint': 'a:1'}, {'wg_ip': '10.8.0.3', 'endpoint': None}], 'removed': []}
+        with patch.object(wait, 'export_gateway', lambda gateway: export):
+            first = wait.version('x')
+            export['peers'].reverse()
+            self.assertEqual(wait.version('x'), first)
+            export['peers'][0]['endpoint'] = 'a:2'
+            self.assertNotEqual(wait.version('x'), first)
+
+
+class WebTests(Case):
+    def setUp(self):
+        super().setUp()
+        for name in ('settings.json', 'web.json'):
+            (settings.STATE / name).unlink(missing_ok=True)
+        settings._FAILED.clear()
+        main.new_code()
+        self.start(False)
+
+    def start(self, public):
+        port = host.random_port()
+        with patch.object(main, 'web_settings', lambda: {'public': public, 'allow': [], 'hosts': ['vpn.example.com']}), patch.object(host, 'public_address', lambda: ('203.0.113.5', True)):
+            self.server = main.open_web(port)
+        self.port = port
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, method, path, body=None, headers=None, secure=False):
+        context = ssl._create_unverified_context()
+        con = (http.client.HTTPSConnection('127.0.0.1', self.port, timeout=5, context=context) if secure
+               else http.client.HTTPConnection('127.0.0.1', self.port, timeout=5))
+        try:
+            base = {'X-Setup': '1', 'X-Admin-Request': '1', 'Content-Type': 'application/json'}
+            con.request(method, path, None if body is None else json.dumps(body), dict(base, **(headers or {})))
+            response = con.getresponse()
+            data = response.read()
+            return response.status, json.loads(data) if data.startswith((b'{', b'[')) else data, response.getheader('Set-Cookie', '')
+        finally:
+            con.close()
+
+    def account(self, secure=False):
+        status, _, cookie = self.call('POST', '/api/account', {'code': main.CODE, 'username': 'admin', 'password': 'long enough 1'}, secure=secure)
+        self.assertEqual(status, 200)
+        return cookie
+
+    def test_nothing_is_open_before_sign_in(self):
+        for path in ('/api/scan', '/api/overview', '/api/requests'):
+            self.assertEqual(self.call('GET', path)[0], 401)
+        for path in ('/api/backup', '/api/share-peer', '/api/peer-config', '/api/pause-peer', '/api/install', '/api/check', '/api/key', '/api/approve', '/api/settings', '/api/logout'):
+            self.assertEqual(self.call('POST', path, {})[0], 401)
+        for path in ('/admin/v1/peers', '/ui.js', '/admin/v1/health'):
+            self.assertEqual(self.call('GET', path)[0], 401)
+        self.assertEqual(self.call('POST', '/api/account', {'code': '0', 'username': 'a', 'password': 'long enough 1'})[0], 400)
+        self.assertIsNone(settings.read('settings.json'))
+
+    def test_share_page_opens_from_another_site_but_only_on_known_names(self):
+        status, body, _ = self.call('GET', '/share', headers={'Sec-Fetch-Site': 'cross-site'})
+        self.assertEqual((status, b'/api/share' in body), (200, True))
+        self.assertEqual(self.call('GET', '/share', headers={'Host': 'evil.example'})[0], 403)
+        self.assertEqual(self.call('POST', '/api/share', {'token': 'x' * 43, 'open': True})[0], 401)  # Not installed.
+
+    def test_main_page_with_parameters(self):
+        cookie = {'Cookie': self.account().split(';')[0]}
+        with patch.object(main, 'config', return_value={'web': {}}):
+            for path in ('/', '/?nas=10.8.0.2', '/?utm_source=x'):
+                self.assertEqual(self.call('GET', path, headers=cookie)[0], 200, path)
+
+    def test_account_can_be_created_once(self):
+        cookie = self.account().split(';')[0]
+        self.assertEqual(self.call('GET', '/api/state', headers={'Cookie': cookie})[1], {'step': 'install', 'version': main.version.VERSION})
+        self.assertEqual(self.call('POST', '/api/account', {'code': main.CODE, 'username': 'b', 'password': 'long enough 1'})[0], 400)
+        self.assertEqual(self.call('GET', '/admin/v1/peers', headers={'Cookie': cookie})[0], 401)
+        self.assertEqual(self.call('POST', '/api/logout', {}, {'Cookie': cookie})[0], 200)
+        self.assertEqual(self.call('GET', '/api/state', headers={'Cookie': cookie})[1], {'step': 'login'})
+
+    def test_requests_from_other_sites(self):
+        self.account()
+        self.assertEqual(self.call('GET', '/api/state', headers={'Host': 'evil.example'})[0], 403)
+        self.assertEqual(self.call('GET', '/api/state', headers={'Host': 'vpn.example.com'})[0], 200)
+        self.assertEqual(self.call('GET', '/api/state', headers={'Origin': 'http://evil.example'})[0], 403)
+        self.assertEqual(self.call('POST', '/api/account', {}, {'X-Setup': ''})[0], 403)
+
+    def test_domain_from_the_stack_works_before_installation(self):
+        tunnel = {'Host': 'admin.example.net', 'Origin': 'https://admin.example.net', 'X-Forwarded-Proto': 'https', 'Cf-Connecting-Ip': '198.51.100.1'}
+        self.account()
+        self.assertEqual(self.call('GET', '/', headers=tunnel)[0], 403)
+        (settings.STATE / 'settings.json').unlink()
+        with patch.object(main, 'STACK_HOSTS', {'admin.example.net'}):
+            self.assertEqual(self.call('GET', '/', headers=tunnel)[0], 200)
+            form = {'code': main.CODE, 'username': 'admin', 'password': 'long enough 1'}
+            self.assertIn('Secure', self.call('POST', '/api/account', form, tunnel)[2])
+            for _ in range(5):
+                self.call('POST', '/api/login', {'username': 'admin', 'password': 'x'}, tunnel)
+            self.assertEqual(self.call('POST', '/api/login', form, tunnel)[0], 400)  # Only this visitor is locked.
+            self.assertEqual(self.call('POST', '/api/login', form, dict(tunnel, **{'Cf-Connecting-Ip': '198.51.100.2'}))[0], 200)
+            self.assertEqual(self.call('GET', '/', headers={'Host': 'evil.example'})[0], 403)
+
+    def test_domain_used_with_the_setup_code_is_remembered(self):
+        self.addCleanup(main.TRUSTED.clear)
+        mine, other = {'Host': 'mine.example'}, {'Host': 'other.example'}
+        form = {'code': '0', 'username': 'admin', 'password': 'long enough 1'}
+        self.assertEqual(self.call('POST', '/api/account', form, other)[0], 400)
+        self.assertEqual(self.call('POST', '/api/account', dict(form, code=main.CODE), mine)[0], 200)
+        self.assertEqual(self.call('GET', '/api/state', headers=mine)[0], 200)
+        self.assertEqual(self.call('GET', '/api/state', headers=other)[0], 403)
+        self.assertEqual(settings.read('settings.json')['trusted'], ['mine.example'])
+
+    def test_wrong_passwords_lock(self):
+        self.account()
+        for _ in range(5):
+            self.assertIn('không đúng', self.call('POST', '/api/login', {'username': 'admin', 'password': 'x'})[1]['error'])
+        self.assertIn('quá nhiều', self.call('POST', '/api/login', {'username': 'admin', 'password': 'long enough 1'})[1]['error'])
+
+    def test_public_page_uses_https(self):
+        self.start(True)
+        self.assertIn('Secure', self.account(secure=True))
+        self.assertNotIn('Secure', self.call('GET', '/api/state')[2])  # Plain HTTP stays possible from the VPS itself.
+        with patch.object(main.ipaddress, 'ip_address', lambda v, real=main.ipaddress.ip_address: SimpleNamespace(is_loopback=False) if v == '127.0.0.1' else real(v)):
+            con = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            con.request('GET', '/', headers={'Host': '203.0.113.5:%d' % self.port})
+            answer = con.getresponse()
+            self.assertEqual((answer.status, answer.getheader('Location')), (308, 'https://203.0.113.5:%d/' % self.port))
+            con.close()
+
+    def test_damaged_settings_never_reopen_the_installer(self):
+        (settings.STATE / 'settings.json').write_text('{')
+        self.assertEqual(self.call('POST', '/api/account', {'code': main.CODE, 'username': 'a', 'password': 'long enough 1'})[0], 500)
+        self.assertEqual((settings.STATE / 'settings.json').read_text(), '{')
+
+
+if __name__ == '__main__':
+    unittest.main()

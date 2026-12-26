@@ -1,0 +1,29 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Cấu hình VPN</title><link rel="icon" href="data:,"><style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;min-height:100vh;display:grid;align-items:center;background:radial-gradient(900px 500px at 50% -10%,#17385a55,transparent),#101827;color:#e2e8f0;font:16px/1.5 system-ui,sans-serif}
+main{width:100%;max-width:520px;margin:auto;padding:24px 16px}section{background:#192538;border:1px solid #314158;border-radius:18px;padding:26px;box-shadow:0 18px 50px #0007}
+h1{font-size:22px;margin:0 0 6px;overflow-wrap:anywhere}p{margin:0 0 14px;color:#aab9ce}ol{margin:0 0 16px;padding-left:22px;color:#c4d3e7}li{padding:2px 0}a{color:#91c5ff}
+button{font:inherit;min-height:46px;padding:9px 18px;border-radius:10px;border:1px solid #41536c;background:#22344d;color:#e2e8f0;cursor:pointer}button.main{background:#12664f;border-color:#24876c;font-weight:600}button:disabled{opacity:.5}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.actions button{flex:1}#open{width:100%}.bad{color:#ffc4c4}:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+summary{cursor:pointer;color:#91c5ff}pre{background:#101d2e;border:1px solid #314158;border-radius:8px;padding:10px 12px;font:13px/1.55 ui-monospace,Consolas,monospace}
+</style></head><body><main><section><h1 id="title">Cấu hình VPN</h1><p id="text">Đang kiểm tra link…</p>
+<button id="open" class="main" hidden>Xem QR và tải config</button><div id="result"></div></section></main>
+<script nonce="__NONCE__" src="/peerconfig.js"></script><script nonce="__NONCE__">
+"use strict";
+const $ = id => document.getElementById(id), token = location.hash.slice(1);
+async function call(open) {
+  const r = await fetch("/api/share", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({token, open})});
+  const data = await r.json().catch(() => ({})); if (!r.ok) throw new Error(data.error || "Không mở được link."); return data;
+}
+function fail(e) { $("text").textContent = e.message; $("text").className = "bad"; $("open").hidden = true; }
+const until = t => new Date(t * 1000).toLocaleString("vi-VN", {dateStyle: "short", timeStyle: "short"});
+call(false).then(d => { $("text").textContent = d.once ? "Link này chỉ mở được một lần. Chuẩn bị sẵn thiết bị rồi bấm nút bên dưới." : `Link dùng được đến ${until(d.expires)}.`; $("open").hidden = false; }).catch(fail);
+$("open").onclick = async () => {
+  $("open").disabled = true;
+  try {
+    const p = await call(true), how = document.createElement("ol"); $("open").hidden = true; $("title").textContent = p.label || "Cấu hình VPN";
+    for (const t of ["Cài ứng dụng WireGuard trên thiết bị.", "Điện thoại: bấm dấu +, chọn quét mã QR. Máy tính: tải file rồi chọn Import tunnel.", "Bật kết nối."]) { const li = document.createElement("li"); li.textContent = t; how.append(li); }
+    $("text").textContent = "Chỉ dùng cho một thiết bị. Đừng gửi tiếp cho người khác."; $("result").replaceChildren(how, ...peerConfigNodes(p, p.once ? "Link đã được dùng. Đừng đóng trang này trước khi quét hoặc tải xong." : "Quét mã hoặc tải file config."));
+  } catch (e) { fail(e); }
+};
+</script></body></html>

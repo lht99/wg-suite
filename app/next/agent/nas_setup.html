@@ -1,0 +1,222 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cài đặt NAS Agent</title><link rel="icon" href="data:,"><style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#0b1220;color:#e4eaf4;font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:32px 16px 48px}h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:19px;margin:0 0 6px}
+p{margin:0 0 14px;color:#aab9ce}#bar{height:5px;border-radius:5px;background:#22344d;margin:18px 0;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#24a07b;transition:width .2s}
+section{background:#131f32;border:1px solid #293950;border-radius:14px;padding:20px}
+label{display:block;font-size:14px;color:#c4d3e7;margin:0 0 14px}label small{display:block;color:#9baac0;margin-top:3px}
+input,select{display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4}
+.pair{display:grid;grid-template-columns:2fr 1fr;gap:12px}.half{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{font:inherit;min-height:44px;padding:9px 16px;border-radius:9px;border:1px solid #3a506c;background:#22344d;color:#e4eaf4;cursor:pointer}
+button.main{background:#12664f;border-color:#24876c}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.actions{display:flex;gap:10px;justify-content:space-between;margin-top:18px;flex-wrap:wrap}.stack{display:grid;gap:10px}
+.option{display:flex;gap:12px;align-items:flex-start;border:1px solid #3a506c;border-radius:10px;padding:12px;cursor:pointer}.option input{width:20px;height:20px;margin:2px 0 0;flex:none}
+.option b{display:block;color:#e4eaf4;font-size:15px}.option:has(input:checked){border-color:#24a07b;background:#12291f}
+#error{background:#3b1d24;border:1px solid #7f3542;color:#ffc4c4;border-radius:10px;padding:10px 14px;margin:0 0 14px;overflow-wrap:anywhere}
+ol{list-style:none;margin:0;padding:0}ol li{display:grid;grid-template-columns:26px 1fr;padding:9px 0;border-bottom:1px solid #26354a;overflow-wrap:anywhere}
+li b{font-size:15px}li small{display:block;color:#aab9ce;font-size:14px}.ok{color:#6ee7a0}.bad{color:#ff9c9c}
+details{margin:0 0 14px}summary{cursor:pointer;color:#91c5ff;font-size:14px;margin-bottom:12px}
+@media(max-width:480px){.pair,.half{grid-template-columns:1fr;gap:0}.actions button{flex:1}}
+
+.facts{display:grid;gap:8px;margin:0 0 18px;padding:0;list-style:none}.facts li{display:grid;grid-template-columns:22px 1fr;gap:10px;align-items:start;font-size:15px}
+.facts b{display:block;color:#e4eaf4}.facts small{color:#aab9ce;font-size:14px;overflow-wrap:anywhere}.facts span{text-align:center}.warn{color:#ffd18c}.wait{color:#91c5ff}
+.wide{width:100%}#pairCode{font-size:40px;letter-spacing:.1em;color:#e4eaf4;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0 14px}
+.todo{margin:0 0 16px;padding-left:22px;color:#c4d3e7}.todo li{margin:4px 0}hr{border:0;border-top:1px solid #293950;margin:18px 0}
+</style></head><body><main>
+<h1 id="title">Kết nối NAS với VPS</h1><p id="subtitle"></p><div id="bar"><i></i></div><div id="error" role="alert" hidden></div>
+
+<section data-step="start" hidden>
+<p id="editNote" hidden>Đồng bộ đang dừng cho tới khi bạn lưu hoặc hủy. Thiết bị hiện có vẫn hoạt động.</p>
+<ul class="facts" id="facts"></ul>
+<label id="selectionBox">Interface dùng để kết nối<select id="selection"></select></label>
+<div class="pair"><label>IP Controller (bắt buộc)<input id="controller" autocomplete="off" spellcheck="false" placeholder="Ví dụ 100.100.100.1"></label>
+<label>Port<input id="port" inputmode="numeric"></label></div>
+<p id="addressHint" role="status"></p>
+<div id="ask"><button id="pair" class="main wide">Gửi yêu cầu tới VPS</button>
+<p style="margin:10px 0 0">Bạn sẽ duyệt yêu cầu trên web VPS. Không cần nhập khóa.</p><hr>
+<details id="other"><summary>Cách kết nối khác</summary>
+<label>Mã kết nối từ web VPS<input id="connect" autocomplete="off" spellcheck="false" placeholder="WGS1.…"></label>
+<div class="stack"><button id="useCode">Kết nối bằng mã</button>
+<button id="useMounted">Dùng config.json đã gắn vào container</button>
+<button id="useFile">Chọn tệp config.json trên máy này</button><input id="file" type="file" accept=".json,application/json" hidden>
+<button id="useManual">Nhập khóa đăng ký</button></div></details></div>
+<div class="actions"><button id="manager">Chọn interface khác</button><button id="cancel" hidden>Hủy, giữ cài đặt cũ</button><button id="editTest" class="main" hidden>Kiểm tra và tiếp tục</button></div></section>
+
+<section data-step="key" hidden><h2>Khóa và tùy chọn</h2><p id="imported" hidden>Đã điền theo tệp cấu hình.</p>
+<label>Khóa đăng ký<input id="key" type="password" autocomplete="off"><small id="keyHint"></small></label>
+<details><summary>Tùy chọn nâng cao</summary><label>Vai trò<select id="role"><option value="gateway">Gateway</option><option value="dual">Dual (vừa gateway vừa client)</option></select></label>
+<div class="half"><label>Đồng bộ mỗi (giây)<input id="sync_interval" inputmode="numeric"></label><label>Keepalive (giây)<input id="persistent_keepalive" inputmode="numeric"></label></div></details>
+<div class="actions"><button data-back="start">Quay lại</button><button class="main" id="test">Kiểm tra kết nối</button></div></section>
+
+<section data-step="pair" hidden><h2>Chờ bạn duyệt trên VPS</h2><p id="pairText"></p>
+<p id="pairCode" aria-label="Mã so khớp"></p>
+<ol class="todo"><li>Mở web VPS, vào mục <b>NAS</b>.</li><li>Ở phần <b>Chờ duyệt</b>, so mã với mã trên.</li><li>Hai mã giống nhau thì bấm <b>Mã khớp, duyệt</b>. Khác nhau thì từ chối.</li></ol>
+<p>Trang này tự tiếp tục sau khi bạn duyệt. Tải lại trang cũng không mất yêu cầu.</p>
+<div class="actions"><button data-back="start">Quay lại</button></div></section>
+
+<section data-step="result" hidden><h2 id="resultTitle"></h2><p id="resultText"></p>
+<details id="checks"><summary id="checksTitle">Chi tiết kiểm tra</summary><ol id="steps"></ol></details>
+<div id="choose"><h2>Chế độ chạy</h2><div class="stack">
+<label class="option"><input type="radio" name="mode" value="active" checked><span><b>Điều khiển WireGuard</b>Thêm, sửa và thu hồi thiết bị theo Controller.</span></label>
+<label class="option"><input type="radio" name="mode" value="shadow"><span><b>Chỉ theo dõi</b>So sánh với Controller, không sửa WireGuard. Chạy song song với agent khác được.</span></label></div>
+<label class="option" id="stoppedBox" style="margin-top:10px"><input type="checkbox" id="stopped"><span>Không còn agent nào khác đang điều khiển <b id="stoppedName" style="display:inline"></b>.</span></label></div>
+<div class="actions"><button data-back="start">Sửa thông tin</button><button id="retry">Kiểm tra lại</button><button class="main" id="save">Lưu và khởi động</button></div></section>
+
+<section data-step="done" hidden><h2 id="doneTitle">Đang khởi động</h2><p id="doneText"></p>
+<div class="actions"><span></span><button class="main" id="open" hidden>Mở trang quản lý</button></div></section>
+</main><script nonce="__NONCE__">
+"use strict";
+const $ = id => document.getElementById(id);
+const order = ["start", "key", "pair", "result", "done"];
+let info = {}, edited = false, finding = 0;
+const make = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+function show(step) {
+  for (const s of document.querySelectorAll("[data-step]")) s.hidden = s.dataset.step !== step;
+  document.querySelector("#bar i").style.width = (order.indexOf(step) + 1) / order.length * 100 + "%";
+  fail(""); scrollTo(0, 0);
+}
+function fail(message) { $("error").textContent = message; $("error").hidden = !message; if (message) scrollTo(0, 0); }
+async function call(path, body) {
+  let response;
+  try {
+    response = await fetch("/install/" + path, body === undefined ? {} :
+      {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: typeof body === "string" ? body : JSON.stringify(body)});
+  } catch { throw new Error("Mất liên lạc với NAS. Kiểm tra container còn chạy."); }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Lỗi " + response.status);
+  return data;
+}
+async function busy(button, label, action) {
+  const text = button.textContent; button.disabled = true; button.textContent = label; fail("");
+  try { await action(); } catch (e) { fail(e.message); } finally { button.disabled = false; button.textContent = text; }
+}
+function facts(rows) {
+  const marks = {ok: ["✓", "ok"], warn: ["!", "warn"], wait: ["…", "wait"], bad: ["✕", "bad"]};
+  $("facts").replaceChildren(...rows.map(([state, title, text]) => {
+    const li = make("li"), box = make("div"); box.append(make("b", title), make("small", text)); li.append(make("span", ...marks[state]), box); return li;
+  }));
+}
+const selected = () => info.interfaces.find(i => `${i.interface}|${i.wg_ip}` === $("selection").value);
+function fill(draft) {
+  if (draft.controller) { $("controller").value = draft.controller; edited = true; }
+  $("port").value = draft.port ?? 9555; $("key").value = "";
+  $("sync_interval").value = Math.max(1, draft.sync_interval ?? 2); $("persistent_keepalive").value = draft.persistent_keepalive ?? 2;
+  $("role").value = draft.role === "dual" ? "dual" : "gateway";
+  $("keyHint").textContent = draft.has_key ? "Đã có khóa. Để trống để dùng tiếp." : "Khóa hiện ở web VPS, mục NAS.";
+  for (const o of $("selection").options) if (o.value === `${draft.interface}|${draft.wg_ip}`) o.selected = true;
+}
+// The address is a suggestion: anything the user typed is never replaced.
+async function look() {
+  const i = selected(), turn = ++finding; if (!i) return;
+  const mine = ["ok", `${i.interface} · ${i.wg_ip}`, "Interface có sẵn trên NAS. IP này phải là IP mà VPS đã cấp cho NAS."];
+  facts([mine, ["wait", "Tunnel tới VPS", "Đang kiểm tra…"]]);
+  let r;
+  try { r = await call("find", {selection: $("selection").value}); }
+  catch (e) { if (turn === finding) facts([mine, ["bad", "Tunnel tới VPS", e.message]]); return; }
+  if (turn !== finding) return;
+  facts([mine, [r.tunnel.state === "ok" ? "ok" : "warn", "Tunnel tới VPS", r.tunnel.text]]);
+  if (r.controller && !edited) { $("controller").value = r.controller; $("port").value = r.port; }
+  $("addressHint").textContent = r.controller && r.controller === $("controller").value.trim() ? "Có Controller đang trả lời ở địa chỉ này. Hãy kiểm tra đúng VPS của bạn rồi gửi."
+    : edited ? "" : "Không tự tìm thấy Controller. Hãy nhập IP và port, xem ở web VPS, mục NAS.";
+}
+async function load() {
+  info = await call("state");
+  $("subtitle").textContent = `Trang cài cho ${info.interface || "NAS"} · port ${info.port} · bản ${info.version}`;
+  $("useMounted").hidden = !info.mounted || info.editing;
+  for (const i of info.interfaces) $("selection").add(new Option(`${i.interface} · ${i.wg_ip}`, `${i.interface}|${i.wg_ip}`));
+  $("selectionBox").hidden = info.interfaces.length < 2;
+  fill(info.draft);
+  if (info.editing) {
+    $("title").textContent = "Sửa cài đặt"; $("editNote").hidden = $("cancel").hidden = $("editTest").hidden = false; $("pair").textContent = "Xin duyệt lại từ đầu"; $("pair").classList.remove("main");
+    document.querySelector(`[name=mode][value=${info.mode}]`).checked = true; modeChanged();
+  }
+  show("start");
+  if (!info.interfaces.length) {
+    facts([["bad", `Chưa thấy ${info.interface || "interface WireGuard"} trên NAS`, "Tạo hoặc bật interface trong WGDashboard bằng cấu hình peer mà VPS đã cấp cho NAS, rồi tải lại trang."]]);
+    $("pair").disabled = $("editTest").disabled = true; return;
+  }
+  if (info.approved) {
+    $("ask").hidden = true;  // The VPS made this peer a moment ago; the first handshake can take some seconds.
+    const i = selected(); facts([["ok", `${i.interface} · ${i.wg_ip}`, "VPS đã cấp IP này và interface đã được tạo."], ["wait", "Tunnel tới VPS", "Đang kết nối lần đầu…"]]);
+    for (let n = 0; n < 5; n++) { try { if ((await call("find", {selection: $("selection").value})).tunnel.state === "ok") break; } catch { break; } await new Promise(x => setTimeout(x, 1500)); }
+    try { return await test(); } finally { $("ask").hidden = false; }
+  }
+  const waiting = await call("pair");
+  if (["pending", "approved"].includes(waiting.state) && !info.editing) return wait(waiting);
+  look();
+}
+const mode = () => document.querySelector("[name=mode]:checked").value;
+function modeChanged() { $("stoppedBox").hidden = mode() !== "active"; }
+document.querySelectorAll("[name=mode]").forEach(r => r.onchange = modeChanged);
+document.querySelectorAll("[data-back]").forEach(b => b.onclick = () => { show(b.dataset.back); if (b.dataset.back === "start") look(); });
+for (const id of ["controller", "port"]) $(id).oninput = () => { edited = true; $("addressHint").textContent = ""; };
+$("selection").onchange = look;
+function address() {
+  // Also accepts "IP:port" pasted into the first box.
+  const m = $("controller").value.trim().match(/^([^:]+):(\d+)$/); if (m) { $("controller").value = m[1]; $("port").value = m[2]; }
+  if (!$("controller").value.trim()) { $("controller").focus(); throw new Error("Hãy nhập IP Controller."); }
+}
+async function test() {
+  address();
+  const form = {}; for (const id of ["controller", "port", "key", "selection", "role", "sync_interval", "persistent_keepalive"]) form[id] = $(id).value;
+  const r = await call("test", form);
+  $("steps").replaceChildren(...r.steps.map(s => {
+    const li = make("li"), box = make("div"); box.append(make("b", s.name), make("small", s.detail)); li.append(make("span", s.ok ? "✓" : "✕", s.ok ? "ok" : "bad"), box); return li;
+  }));
+  const p = r.plan;
+  $("resultTitle").textContent = r.ok ? "Đã kết nối với VPS" : "Chưa kết nối được";
+  $("resultText").textContent = !r.ok ? "Sửa mục có dấu ✕ rồi kiểm tra lại. Chưa có gì được lưu."
+    : (p.peers ? `VPS cấp ${p.peers} thiết bị cho NAS này. Khi điều khiển, agent sẽ thêm ${p.add} và cập nhật ${p.update} thiết bị.` : "VPS chưa cấp thiết bị nào cho NAS này. Cấp quyền trên web VPS lúc nào cũng được.")
+      + (p.extra ? ` ${p.extra} thiết bị khác trên interface được giữ nguyên.` : "") + " Chưa có gì được lưu.";
+  $("checks").open = !r.ok; $("checksTitle").textContent = r.ok ? `Đã kiểm tra ${r.steps.length} mục, đều đạt` : "Chi tiết kiểm tra";
+  $("choose").hidden = $("save").hidden = !r.ok; $("retry").hidden = r.ok; $("stoppedName").textContent = selected()?.interface || "interface này"; modeChanged(); show("result");
+}
+async function wait(r) {
+  $("controller").value = r.controller; $("port").value = r.port; edited = true;
+  $("pairText").textContent = `Đã gửi yêu cầu tới ${r.controller}:${r.port}. Yêu cầu có hiệu lực trong 1 giờ.`; $("pairCode").textContent = r.code; show("pair");
+  const waiting = () => !document.querySelector("[data-step=pair]").hidden;
+  while (waiting() && r.state === "pending") { await new Promise(x => setTimeout(x, 2000)); try { r = await call("pair"); } catch { /* try again */ } }
+  if (!waiting()) return;
+  if (r.state !== "approved") { show("start"); look(); return fail(r.message || "Yêu cầu không được duyệt."); }
+  if (r.role) $("role").value = r.role;
+  $("key").value = ""; $("keyHint").textContent = "Đã nhận khóa sau khi được duyệt. Để trống để dùng."; $("pairText").textContent = "Đã được duyệt. Đang kiểm tra kết nối…";
+  try { await test(); } catch (e) { show("start"); look(); fail(e.message); }
+}
+$("pair").onclick = () => busy($("pair"), "Đang gửi…", async () => {
+  address(); const form = {}; for (const id of ["controller", "port", "selection"]) form[id] = $(id).value;
+  wait(await call("pair", form));
+});
+$("useMounted").onclick = () => busy($("useMounted"), "Đang đọc…", async () => { fill(await call("import", "")); $("imported").hidden = false; show("key"); });
+$("useCode").onclick = () => busy($("useCode"), "Đang kiểm tra…", async () => {
+  if (!$("connect").value.trim().startsWith("WGS1.")) throw new Error("Mã kết nối bắt đầu bằng WGS1. Hãy sao chép cả dòng từ web VPS.");
+  fill(await call("import", $("connect").value.trim())); $("connect").value = ""; await test();
+});
+$("connect").onkeydown = e => { if (e.key === "Enter") $("useCode").click(); };
+$("useFile").onclick = () => $("file").click();
+$("file").onchange = () => busy($("useFile"), "Đang đọc…", async () => {
+  const file = $("file").files[0]; if (!file) return;
+  const text = await file.text(); $("file").value = "";
+  if (!text.trim() || text.length > 60000) throw new Error("Tệp trống hoặc quá lớn.");
+  fill(await call("import", text)); $("imported").hidden = false; show("key");
+});
+$("useManual").onclick = () => { try { address(); $("imported").hidden = true; show("key"); $("key").focus(); } catch (e) { fail(e.message); } };
+$("cancel").onclick = () => busy($("cancel"), "Đang hủy…", async () => { await call("cancel", {}); finish("Đang chạy lại với cài đặt cũ…"); });
+for (const id of ["test", "retry", "editTest"]) $(id).onclick = () => busy($(id), "Đang kiểm tra…", test);
+$("save").onclick = () => busy($("save"), "Đang lưu…", async () => {
+  if (mode() === "active" && !$("stopped").checked) { $("stopped").focus(); throw new Error("Hãy xác nhận không còn agent khác đang điều khiển interface này."); }
+  await call("save", {mode: mode(), stopped: $("stopped").checked});
+  finish("Đã lưu cài đặt. Trang quản lý sẽ tự mở sau vài giây.");
+});
+async function finish(message) {
+  show("done"); $("doneText").textContent = message;
+  for (let i = 0; i < 45; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    try { if ((await (await fetch("/ready", {cache: "no-store"})).json()).phase === "agent") {
+      $("doneTitle").textContent = "Agent đã chạy"; $("doneText").textContent = "Đang mở trang quản lý…"; $("open").hidden = false; setTimeout(() => location.href = "/", 1200); return; } } catch { /* restarting */ }
+  }
+  $("doneTitle").textContent = "Agent chưa khởi động xong"; $("doneText").textContent = "Xem log của container để biết lý do.";
+}
+$("manager").onclick = () => { const u = new URL(location.origin); u.port = info.manager; location.href = u.href; };
+$("open").onclick = () => { location.href = "/"; };
+load().catch(e => fail(e.message));
+</script></body></html>

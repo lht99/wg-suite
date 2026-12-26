@@ -1,0 +1,23 @@
+# Agent thử, chạy song song với bản đang dùng. Thư mục dữ liệu phải trống.
+version: "3.8"
+services:
+  wg-suite-test75:
+    image: lht99/wg-suite:100
+    container_name: wg-suite-test75
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    tmpfs:
+      - /tmp
+      - /run
+    environment:
+      WG_MODE: "agent"
+      WEB_PORT: "44450"
+      # WEB_BIND: "192.168.1.10"   # Bỏ dấu # nếu log báo không tìm được IP LAN
+    volumes:
+      - /volume1/docker/wg-suite-test75/state:/state

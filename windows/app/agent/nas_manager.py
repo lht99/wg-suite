@@ -1,0 +1,656 @@
+"""Web page that starts first: account, interface scan, and one agent per interface."""
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import healthcheck
+import keep
+import nas_client
+import nas_install
+import nas_join
+import nas_pair
+try:
+    import program
+except ImportError:  # Windows exchanges its program in another way.
+    program = None
+from nas_interfaces import READER
+import store
+import suite
+import version
+import wg_forward
+import wg_tunnel
+import win
+import win_legacy
+import win_routes
+nas_client.BESIDE = win_routes.beside
+
+HERE = Path(__file__).resolve().parent
+BIND = os.environ.get('NAS_WEB_BIND', '127.0.0.1')
+PORT = int(os.environ.get('NAS_WEB_PORT', '44344'))
+SESSION = secrets.token_urlsafe(32)  # New on every container start; shared with the agents.
+LOCK = threading.RLock()
+STOPPING = threading.Event()
+CHILDREN = {}
+CODE, FAILURES = '', 0
+JOIN = None  # Open request of a máy Windows without an interface.
+
+
+class Invalid(ValueError):
+    pass
+
+
+def new_code():
+    global CODE, FAILURES
+    CODE, FAILURES = '%08d' % secrets.randbelow(10 ** 8), 0
+    show_code()
+
+
+def show_code():
+    print('MÃ CÀI ĐẶT: %s  (nhập tại http://%s:%d)' % (CODE, BIND, PORT), flush=True)
+    print('Hoặc mở thẳng: http://%s:%d/#ma=%s' % (BIND, PORT, CODE), flush=True)
+
+
+def write(data):
+    nas_install.write_record(store.manager_path(), dict(data, version=1))
+
+
+def child_environment(name, port):
+    return dict(os.environ, NAS_CHILD='1', NAS_INTERFACE=name, NAS_WEB_PORT=str(port),
+                NAS_MANAGER_PORT=str(PORT), NAS_SESSION=SESSION, NAS_ROOT=str(store.ROOT),
+                NAS_STATE_DIR=str(store.ROOT / name))
+
+
+class Child(threading.Thread):
+    """Keep one interface running. A failure here never touches the others."""
+    def __init__(self, name, port):
+        super().__init__(daemon=True)
+        self.label, self.port, self.process = name, port, None
+        self.stopping, self.lock = threading.Event(), threading.Lock()
+        self.environment = child_environment(name, port)
+
+    def run(self):
+        delay = 2
+        while not self.stopping.is_set():
+            started = time.monotonic()
+            with self.lock:
+                if self.stopping.is_set():
+                    return
+                self.process = subprocess.Popen([sys.executable, '-B', '-u', str(HERE / 'main.py')],
+                                                env=self.environment, stdout=subprocess.PIPE, encoding='utf-8',
+                                                stderr=subprocess.STDOUT, errors='replace')
+            for line in self.process.stdout:
+                print('[%s] %s' % (self.label, line.rstrip()), flush=True)
+            code = self.process.wait()
+            if self.stopping.is_set():
+                return
+            # A planned restart ends with 0; only failures wait longer each time.
+            delay = 1 if code == 0 else 2 if time.monotonic() - started > 60 else min(60, delay * 2)
+            print('[%s] Tiến trình dừng (mã %s), chạy lại sau %d giây' % (self.label, code, delay), flush=True)
+            self.stopping.wait(delay)
+
+    def stop(self):
+        with self.lock:
+            self.stopping.set()
+            if self.process is not None and self.process.poll() is None:
+                self.process.terminate()
+        self.join(8)
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+
+
+def start(name, port):
+    (store.ROOT / name).mkdir(mode=0o700, exist_ok=True)
+    CHILDREN[name] = Child(name, port)
+    CHILDREN[name].start()
+    print('[%s] Trang quản lý ở port %d' % (name, port), flush=True)
+
+
+def port_free(port):
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name == 'posix':
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        probe.bind((BIND, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def suggest_port(taken):
+    for port in range(PORT + 1, min(PORT + 200, 65536)):
+        if port not in taken and port_free(port):
+            return port
+    raise Invalid('Không tìm được port trống. Hãy nhập port.')
+
+
+def udp_closed(path):
+    """Whether the firewall of a Linux machine drops the WireGuard port. Windows has its own view."""
+    look = getattr(wg_forward, 'port_open', None)
+    return bool(look) and look('udp', wg_tunnel.listen_port(path)) is False
+
+
+def firewall_view(name, path):
+    try:
+        return win.firewall_view(name, str(path and wg_tunnel.network(path) or store.managed_network(store.saved_config(store.ROOT / name / 'agent.db') or {})))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def scan():
+    """Interfaces on the máy Windows, plus managed ones that are missing right now."""
+    managed = {i['interface']: i['port'] for i in store.manager()['instances']}
+    own = wg_tunnel.saved(store.ROOT)
+    found = {}
+    for name in READER.interfaces():
+        try:
+            found[name] = nas_install.inspect_interface(name)[1]
+        except (ValueError, OSError, subprocess.SubprocessError):
+            found[name] = []
+    clients = nas_client.names()
+    rows, blocked = [], {name: wg_tunnel.refused(store.ROOT, name) for name in own}
+    for name in sorted(found.keys() | managed.keys() | set(clients)):
+        if name in clients:
+            running = nas_client.RUNNING.get(name)
+            rows.append({'interface': name, 'addresses': found.get(name), 'port': None, 'own': True, 'rules': None, 'firewall': None, 'client': running.view() if running else None})
+            continue
+        saved = store.saved_config(store.ROOT / name / 'agent.db') if name in managed else None
+        row = {'interface': name, 'controller': '%s:%s' % (saved['controller'], saved['port']) if saved else '', 'addresses': found.get(name), 'port': managed.get(name), 'state': 'new',
+               'own': name in own, 'rules': wg_tunnel.rules_complete(store.ROOT, name) if name in own else None, 'why': wg_forward.reason(name), 'windows_firewall': firewall_view(name, own.get(name)) if name in managed else None,
+               'firewall': dict(blocked[name], text=firewall_text(blocked[name]), mask=str(ipaddress.ip_network(blocked[name]['network']).netmask)) if blocked.get(name) else None,
+               **({'udp_closed': udp_closed(own[name]), 'network': str(wg_tunnel.network(own[name]) or ''), 'listen_port': wg_tunnel.listen_port(own[name]), 'vps': wg_tunnel.endpoint(own[name]), 'keepalive': store.keepalive(store.ROOT / name / 'agent.db')} if name in own else {})}
+        if name in managed:
+            try:
+                status = json.loads((store.ROOT / name / 'health.json').read_text()).get('status')
+            except (OSError, ValueError):
+                status = None
+            row['state'] = ('setup' if status == 'setup' else 'ok' if healthcheck.healthy(store.ROOT / name)
+                            else status if status in ('paused', 'empty_export') else 'error')
+        rows.append(row)
+    return rows
+
+
+def suggested():
+    """Address of the Controller that made the installation package, or None. Only fills in the form."""
+    try:
+        found = json.loads((store.ROOT / 'controller.json').read_text(encoding='utf-8-sig'))
+        host, port = nas_pair.address(found)
+        return {'controller': host, 'port': port, 'mode': 'client' if nas_client.AVAILABLE and found.get('mode') == 'client' else ''}
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+
+
+def guide(signed):
+    """Real addresses and ports for the instructions, and the state of each part for the quick check."""
+    found = {'role': 'windows' if version.VERSION.endswith('-win') else 'nas', 'signed': signed, 'web': {'host': BIND, 'port': PORT}}
+    if signed:
+        try:
+            found.update(version=version.VERSION.replace('-win', ''), forwarding=wg_forward.enabled(), interfaces=scan())
+        except (ValueError, OSError, subprocess.SubprocessError):
+            found.update(version=version.VERSION.replace('-win', ''), forwarding=None, interfaces=[], problem=True)
+    return found
+
+
+def add(form):
+    with LOCK:
+        data = store.manager()
+        name = str(form.get('interface', ''))
+        if name not in READER.interfaces():
+            raise Invalid('Interface không còn trên máy Windows. Hãy quét lại.')
+        if any(i['interface'] == name for i in data['instances']):
+            raise Invalid('Interface này đã được quản lý.')
+        taken = {i['port'] for i in data['instances']} | {PORT}
+        text = str(form.get('port') or '').strip()
+        if not text:
+            port = suggest_port(taken)
+        elif not text.isascii() or not text.isdigit() or not 1024 <= int(text) <= 65535:
+            raise Invalid('Port phải là số từ 1024 đến 65535.')
+        else:
+            port = int(text)
+            if port in taken or not port_free(port):
+                raise Invalid('Port %d đang được dùng. Chọn port khác.' % port)
+        data['instances'].append({'interface': name, 'port': port})
+        write(data)
+        start(name, port)
+    for _ in range(100):  # Looking for the earlier agent takes some seconds. Answer once the new page can be opened.
+        try:
+            socket.create_connection(('127.0.0.1' if BIND == '0.0.0.0' else BIND, port), 1).close()
+            return {'port': port}
+        except OSError:
+            time.sleep(0.25)
+    raise Invalid('Đã thêm %s nhưng trang chưa mở được. Xem log của container.' % name)
+
+
+def remove(form):
+    """Stop managing an interface. Its peers and its saved data stay."""
+    with LOCK:
+        data = store.manager()
+        name = form.get('interface')
+        if not any(i['interface'] == name for i in data['instances']):
+            raise Invalid('Interface này chưa được quản lý.')
+        data['instances'] = [i for i in data['instances'] if i['interface'] != name]
+        write(data)
+        child = CHILDREN.pop(name, None)
+        if child:
+            child.stop()
+    print('[%s] Đã ngừng quản lý' % name, flush=True)
+    return {'ok': True}
+
+
+def make_room(name):
+    """What a new tunnel calls right before it is made: the one it replaces goes away. Until then that one keeps working."""
+    def free():
+        if not name:
+            return lambda: None
+        with LOCK:
+            data, path = store.manager(), wg_tunnel.saved(store.ROOT).get(name)
+            if path is None:
+                raise Invalid('Interface %s không do chương trình tạo nên không thay ở đây.' % name)
+            content = keep.read_tunnel(path)
+            child = CHILDREN.pop(name, None)
+            if child:
+                child.stop()
+            nas_client.stop(name)
+            write(dict(data, instances=[i for i in data['instances'] if i['interface'] != name], clients=[c for c in data.get('clients', []) if c != name]))
+            READER.discovered_at = None
+
+        def undo():
+            with LOCK:
+                if name not in wg_tunnel.saved(store.ROOT):
+                    keep.write_tunnel(path, content)
+                write(dict(store.manager(), instances=data['instances'], clients=data.get('clients', [])))
+                wg_tunnel.restore(store.ROOT)
+                READER.discovered_at = None
+                if child:
+                    start(name, child.port)
+                elif name in data.get('clients', []):
+                    nas_client.start(name)
+            print('Chưa đổi được, %s chạy lại như cũ' % name, flush=True)
+        try:
+            wg_tunnel.delete(store.ROOT, name)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            undo()
+            raise
+        print('Đã gỡ %s để tạo tunnel mới' % name, flush=True)
+        return undo
+    return free
+
+
+def remember_client(name):
+    with LOCK:
+        data = store.manager()
+        write(dict(data, clients=[c for c in data.get('clients', []) if c != name] + [name]))
+        nas_client.start(name)
+
+
+def client(form):
+    """Switch the VPN of this computer on or off, or take it away."""
+    name, action = str(form.get('interface') or ''), form.get('action')
+    running = nas_client.RUNNING.get(name)
+    if running is None or action not in ('on', 'off', 'remove'):
+        raise Invalid('Không thấy kết nối này. Hãy tải lại trang.')
+    try:
+        if action != 'remove':
+            running.switch(action == 'on')
+            return {'ok': True}
+        with LOCK:
+            nas_client.stop(name)
+            wg_tunnel.delete(store.ROOT, name)
+            data = store.manager()
+            write(dict(data, clients=[c for c in data.get('clients', []) if c != name]))
+            nas_client.path_of(name).unlink(missing_ok=True)
+            READER.discovered_at = None
+    except wg_tunnel.Failed as exc:
+        if name not in nas_client.RUNNING:
+            nas_client.start(name)
+        raise Invalid(str(exc)) from None
+    print('Đã xóa kết nối client ' + name, flush=True)
+    return {'ok': True}
+
+
+def join(form):
+    """Ask the VPS for a peer. The interface is made only after the approval there."""
+    global JOIN
+    try:
+        host, port = nas_pair.address(form)
+        old = str(form.get('replace') or '')
+        if old and old not in wg_tunnel.saved(store.ROOT):
+            raise Invalid('Interface %s không do chương trình tạo nên không thay ở đây.' % old)
+        if form.get('mode') == 'client':
+            if not nas_client.AVAILABLE:
+                raise Invalid('Chế độ client chỉ có trên Windows.')
+            with LOCK:
+                wg_tunnel.check_kernel()
+                if JOIN:
+                    JOIN.cancelled.set()
+                JOIN = nas_client.Join(host, port, remember_client, make_room(old))
+                JOIN.start()
+                return JOIN.view()
+        listen, keepalive = wg_tunnel.checked(form.get('listen_port') or wg_tunnel.free_udp(), form.get('keepalive') or 2)
+        if not wg_tunnel.udp_free(listen):
+            raise Invalid('Port UDP %d đang có chương trình khác dùng trên máy Windows.' % listen)
+        with LOCK:
+            wg_tunnel.check_kernel()
+            if JOIN:
+                JOIN.cancelled.set()
+            JOIN = nas_join.Join(host, port, lambda name: add({'interface': name})['port'], form.get('forward') is not False,
+                                 listen, keepalive, free=make_room(old))
+            JOIN.start()
+            return JOIN.view()
+    except ValueError as exc:
+        raise Invalid(str(exc)) from None
+
+
+def tune(form):
+    """Listen port of an interface made here, and how often its agent sends to clients. The tunnel to the VPS keeps 25 s."""
+    with LOCK:
+        name = str(form.get('interface') or '')
+        try:
+            port, keepalive = wg_tunnel.checked(form.get('listen_port'), form.get('keepalive'))
+            wg_tunnel.change_port(store.ROOT, name, port)
+            if form.get('vps'):
+                wg_tunnel.change_endpoint(store.ROOT, name, form['vps'])
+        except wg_tunnel.Failed as exc:
+            raise Invalid(str(exc)) from None
+        if store.set_keepalive(store.ROOT / name / 'agent.db', keepalive) and name in CHILDREN:
+            child = CHILDREN.pop(name)
+            child.stop()
+            start(name, child.port)
+    print('[%s] Port UDP %d, keepalive tới client %d giây%s' % (name, port, keepalive, ', địa chỉ VPS ' + str(form['vps']) if form.get('vps') else ''), flush=True)
+    return {'ok': True}
+
+
+def retire(form):
+    """The old tunnel after a move to another Controller: off, with its old agent, until it is switched on again."""
+    name = str(form.get('interface') or '')
+    with LOCK:
+        data, own = store.manager(), wg_tunnel.saved(store.ROOT)
+        if name in own or any(i['interface'] == name for i in data['instances']) or name not in READER.interfaces():
+            raise Invalid('Chỉ tắt được tunnel cũ mà trang này không quản lý.')
+        if not any(i['interface'] in own and healthcheck.healthy(store.ROOT / i['interface']) for i in data['instances']):
+            raise Invalid('Chưa có interface mới nào đang đồng bộ tốt. Hoàn tất kết nối với Controller mới trước.')
+        old = win_legacy.for_interface(name) or {}
+        if old.get('active') and not old.get('task'):
+            raise Invalid('Agent cũ đang chạy bằng tay. Hãy đóng nó trước.')
+        if old.get('active') and not win_legacy.stop(old):
+            raise Invalid('Agent cũ chưa dừng hẳn. Đợi một phút rồi thử lại.')
+        # Remembered first, so that it can be undone whatever happens next.
+        write(dict(data, retired=[r for r in data.get('retired', []) if r['interface'] != name] + [{'interface': name, 'task': old.get('task', '') if old.get('active') else ''}]))
+        if not win.switch_off(name):
+            raise Invalid('Tunnel %s chưa tắt được. Hãy tắt nó trong ứng dụng WireGuard.' % name)
+        READER.discovered_at = None
+    print('Đã tắt tunnel cũ %s' % name, flush=True)
+    return {'ok': True}
+
+
+def bring_back(form):
+    name = str(form.get('interface') or '')
+    with LOCK:
+        data = store.manager()
+        item = next((r for r in data.get('retired', []) if r['interface'] == name), None)
+        if item is None:
+            raise Invalid('Tunnel này không do trang này tắt.')
+        if not win.switch_on(name):
+            raise Invalid('Tunnel %s chưa bật lại được. Hãy bật nó trong ứng dụng WireGuard.' % name)
+        if item['task']:
+            win_legacy.start(item['task'])
+        write(dict(data, retired=[r for r in data['retired'] if r['interface'] != name]))
+        READER.discovered_at = None
+    print('Đã bật lại tunnel cũ %s' % name, flush=True)
+    return {'ok': True}
+
+
+def delete_interface(form):
+    """Only interfaces this program made, and only when no agent uses them."""
+    with LOCK:
+        name = str(form.get('interface') or '')
+        if any(i['interface'] == name for i in store.manager()['instances']) or name in nas_client.names():
+            raise Invalid('Hãy bấm Ngừng quản lý trước khi xóa interface.')
+        try:
+            wg_tunnel.delete(store.ROOT, name)
+        except wg_tunnel.Failed as exc:
+            raise Invalid(str(exc)) from None
+        READER.discovered_at = None
+    print('Đã xóa interface ' + name, flush=True)
+    return {'ok': True}
+
+
+def firewall_text(found):
+    effect = [text for key, text in (('forward', 'không vào được mạng LAN và Internet qua máy Windows'),
+                                     ('input', 'không dùng được DNS và dịch vụ trên chính máy Windows')) if found[key]]
+    return 'Tường lửa của máy Windows đang chặn dải %s: thiết bị %s.' % (found['network'], ', '.join(effect))
+
+
+def watch_firewall(before={}):
+    """One line in the log when it starts and one when it ends."""
+    for name in wg_tunnel.saved(store.ROOT):
+        found = wg_tunnel.refused(store.ROOT, name)
+        if found != before.get(name):
+            print('[%s] %s' % (name, firewall_text(found) + ' Hãy cho phép dải này trong Windows.' if found else
+                               'Tường lửa của máy Windows không còn chặn thiết bị.'), flush=True)
+            before[name] = found
+    for name, path in wg_tunnel.saved(store.ROOT).items():
+        shut = udp_closed(path)
+        if shut != before.get(name + ' udp', False):
+            port = wg_tunnel.listen_port(path)
+            print('[%s] %s' % (name, 'CẢNH BÁO: tường lửa của máy Windows đang chặn UDP %d. Thiết bị vẫn có thể vào nhờ punch, nhưng nên mở: trong Windows thêm quy tắc Cho phép cho UDP %d, hoặc chạy: sudo iptables -I INPUT -p udp --dport %d -j ACCEPT' % (port, port, port)
+                               if shut else 'Tường lửa của máy Windows đã mở port UDP %d.' % port), flush=True)
+            before[name + ' udp'] = shut
+
+
+def restore(said=set()):
+    """Interfaces made here are gone after a reboot of the máy Windows."""
+    try:
+        for name in wg_tunnel.restore(store.ROOT, nas_client.off()):
+            print('Đã tạo lại interface ' + name, flush=True)
+            READER.discovered_at = None
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        text = str(exc) if isinstance(exc, wg_tunnel.Failed) else type(exc).__name__
+        if text not in said:
+            said.add(text)
+            print('Không tạo lại được interface: ' + text, flush=True)
+    try:
+        watch_firewall()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+
+ACTIONS = {'/api/add': add, '/api/remove': remove, '/api/join': join, '/api/delete-interface': delete_interface, '/api/tune': tune, '/api/client': client, '/api/retire': retire, '/api/bring-back': bring_back}
+
+
+DONE = {'/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client',
+        '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/suite/mode': 'đổi chế độ', '/api/suite/switch': 'chuyển bản', '/api/suite/back': 'quay về bản cũ',
+        '/api/suite/clean': 'dọn dữ liệu cũ', '/api/suite/prepare': 'sao chép dữ liệu', '/api/suite/test': 'chạy thử bản mới'}
+FIELDS = (('interface', ''), ('action', ''), ('controller', 'VPS'), ('port', 'port'), ('mode', 'chế độ'), ('replace', 'thay cho'), ('listen_port', 'UDP'), ('keepalive', 'keepalive'), ('vps', 'VPS'))
+
+
+def detail(form):
+    return ' · '.join((word + ' ' + str(form[k])[:80]).strip() for k, word in FIELDS if form.get(k) not in (None, ''))
+
+
+def create_account(form):
+    global FAILURES
+    with LOCK:
+        if store.manager() is not None:
+            raise Invalid('Tài khoản đã được tạo. Hãy đăng nhập.')
+        if not hmac.compare_digest(str(form.get('code', '')).strip().encode(), CODE.encode()):
+            FAILURES += 1
+            if FAILURES >= 10:
+                new_code()
+                raise Invalid('Sai mã quá nhiều lần. Mã mới đã được in ra log.')
+            raise Invalid('Mã không đúng. Lấy mã mới nhất trong log của container.')
+        username, password = str(form.get('username', '')).strip(), str(form.get('password') or '')
+        if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,40}', username):
+            raise Invalid('Tên đăng nhập chỉ gồm chữ, số và các dấu _ . @ -')
+        if not 8 <= len(password) <= 128 or not password.isascii() or not password.isprintable():
+            raise Invalid('Mật khẩu phải từ 8 đến 128 ký tự, không dấu.')
+        write({'auth': store.hash_login(username, password), 'instances': []})
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, body, kind='application/json', headers=()):
+        body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        for name, value in (('Content-Type', kind + '; charset=utf-8'), ('Content-Length', str(len(body))),
+                            ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
+                            ('X-Frame-Options', 'DENY'), ('Referrer-Policy', 'no-referrer'), *headers):
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def html(self, content):
+        nonce = secrets.token_urlsafe(16)
+        policy = ("default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; "
+                  "script-src 'nonce-%s'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % nonce)
+        self.reply(200, content.replace(b'__NONCE__', nonce.encode()), 'text/html',
+                   [('Content-Security-Policy', policy)])
+
+    def signed_in(self):
+        return store.manager() is not None and store.session_ok(self.headers.get('Cookie', ''), SESSION)
+
+    def do_GET(self):
+        path = self.path.partition('?')[0]
+        if path in ('/', '/install'):
+            return self.html((HERE / 'nas_manager.html').read_bytes())
+        if path == '/guide':
+            return self.html(suite.shared('guide.html'))
+        if path == '/guide.js':
+            return self.reply(200, suite.shared('guide.js'), 'application/javascript')
+        if path == '/api/guide':
+            return self.reply(200, guide(self.signed_in()))
+        if path == '/suite.js':
+            return self.reply(200, suite.script(), 'application/javascript')
+        if path == '/api/suite':
+            return self.reply(200, suite.status()) if self.signed_in() else self.reply(401, {'error': 'Hãy đăng nhập lại.'})
+        if path == '/ready':
+            return self.reply(200, {'phase': 'manager'})
+        if path == '/api/join':
+            if not self.signed_in():
+                return self.reply(401, {'error': 'Hãy đăng nhập lại.'})
+            return self.reply(200, JOIN.view() if JOIN else {'state': 'idle'})
+        if path == '/api/interfaces':
+            if not self.signed_in():
+                return self.reply(200, {'step': 'account' if store.manager() is None else 'login', 'web_port': PORT})
+            try:
+                with LOCK:
+                    taken = {i['port'] for i in store.manager()['instances']} | {PORT}
+                    return self.reply(200, {'step': 'interfaces', 'retired': [r['interface'] for r in store.manager().get('retired', [])], 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
+            except (Invalid, ValueError, OSError, subprocess.SubprocessError):
+                return self.reply(500, {'error': 'Không quét được WireGuard. Kiểm tra container có quyền NET_ADMIN và mạng host.'})
+        self.reply(404, {'error': 'Không tìm thấy'})
+
+    def do_POST(self):
+        # A custom header cannot be sent by a form or another site without a CORS preflight.
+        if self.headers.get('X-Setup') != '1':
+            return self.reply(403, {'error': 'Yêu cầu không hợp lệ'})
+        size = self.headers.get('Content-Length', '0')
+        if not size.isdigit() or int(size) > 4096:
+            return self.reply(413, {'error': 'Dữ liệu quá lớn'})
+        cookie = [('Set-Cookie', '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (store.COOKIE, SESSION))]
+        form = {}
+        try:
+            form = json.loads(self.rfile.read(int(size)) or b'{}')
+            if not isinstance(form, dict):
+                raise Invalid('Dữ liệu không hợp lệ')
+            if self.path == '/api/account':
+                create_account(form)
+                suite.tell(DONE[self.path])
+                return self.reply(200, {'ok': True}, headers=cookie)
+            if self.path == '/api/login':
+                data = store.manager()
+                if data is None or not store.Login(data['auth']).check(str(form.get('username', '')), str(form.get('password', ''))):
+                    raise Invalid('Tên đăng nhập hoặc mật khẩu không đúng.')
+                return self.reply(200, {'ok': True}, headers=cookie)
+            if not self.signed_in():
+                return self.reply(401, {'error': 'Hãy đăng nhập lại.'})
+            if self.path in suite.ACTIONS:
+                result = suite.ACTIONS[self.path](form)
+                suite.tell(DONE.get(self.path, self.path), detail(form))
+                self.reply(200, result)
+                if result.get('restart'):
+                    print('Khởi động lại để đổi bản', flush=True)
+                    STOPPING.set()
+                return None
+            if self.path in ACTIONS:
+                result = ACTIONS[self.path](form)
+                suite.tell(DONE.get(self.path, self.path), detail(form))
+                return self.reply(200, result)
+            self.reply(404, {'error': 'Không tìm thấy'})
+        except (Invalid, suite.Refused) as exc:
+            suite.tell(DONE.get(self.path, self.path), detail(form) if isinstance(form, dict) else '', exc)
+            self.reply(400, {'error': str(exc)})
+        except ValueError:
+            self.reply(400, {'error': 'Dữ liệu không hợp lệ'})
+        except Exception as exc:
+            print('Lỗi trang quản lý:', type(exc).__name__, flush=True)
+            self.reply(500, {'error': 'Không lưu được (%s). Kiểm tra quyền ghi thư mục state.' % type(exc).__name__})
+
+
+def serve():
+    try:
+        probe = store.ROOT / '.write-test'
+        probe.touch()
+        probe.unlink()
+    except OSError as exc:
+        raise SystemExit('Không ghi được thư mục /state: ' + type(exc).__name__)
+    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    data = store.manager()
+    if data is None:
+        new_code()
+    for name in nas_client.names():
+        try:
+            nas_client.start(name)
+        except (OSError, ValueError, KeyError) as exc:
+            print('[%s] Không đọc được cài đặt client: %s' % (name, exc), flush=True)
+    restore()
+    for item in (data or {}).get('instances', ()):
+        start(item['interface'], item['port'])
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    running = lambda: all(c.process is not None and c.process.poll() is None for c in list(CHILDREN.values()))
+    suite.watch(running, STOPPING)
+    if program:
+        program.watch(running, STOPPING)
+    print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
+    return server
+
+
+if __name__ == '__main__':
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: STOPPING.set())
+    page = serve()
+    waited = 0
+    while not STOPPING.wait(1):
+        waited += 1
+        if program and program.asked():
+            print('Khởi động lại để đổi bản', flush=True)
+            suite.RESTART.set()
+            break
+        if waited % 10 == 0:
+            restore()
+        if waited % 300 == 0 and store.manager() is None:
+            show_code()  # Log viewers that open late or drop the first lines still show it.
+    for name in list(nas_client.RUNNING):
+        nas_client.RUNNING[name].stop()
+    stoppers = [threading.Thread(target=child.stop) for child in list(CHILDREN.values())]
+    for thread in stoppers:
+        thread.start()
+    for thread in stoppers:
+        thread.join(9)
+    page.shutdown()
+    page.server_close()
+    suite.relaunch()

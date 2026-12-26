@@ -1,0 +1,157 @@
+"""Saved settings, accounts and browser sessions."""
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import tempfile
+import threading
+import time
+
+from wgenv import STATE
+
+COOKIE = 'vps_admin_session'
+SESSION_SECONDS = 12 * 3600
+_SESSIONS, _FAILED, _LOCK = {}, {}, threading.Lock()
+
+
+class Invalid(ValueError):
+    """A message for the person at the web page."""
+
+
+def write(name, data):
+    """Replace a private file completely or not at all."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=STATE, prefix='.' + name)  # Created with mode 0600.
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, STATE / name)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
+def read(name):
+    """The saved object, or None if it was never saved. A damaged file stops the program:
+    treating it as missing would let anyone create a new administrator."""
+    try:
+        text = (STATE / name).read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return None
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError('invalid ' + name)
+    return data
+
+
+def _derive(password, salt):
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1).hex()
+
+
+def new_login(username, password):
+    if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,40}', username):
+        raise Invalid('Tên đăng nhập chỉ gồm chữ, số và các dấu _ . @ -')
+    if not 10 <= len(password) <= 128:
+        raise Invalid('Mật khẩu phải từ 10 đến 128 ký tự.')
+    salt = secrets.token_hex(16)
+    return {'username': username, 'salt': salt, 'hash': _derive(password, salt)}
+
+
+def sign_in(auth, username, password, source):
+    """Five wrong tries lock that address for a minute."""
+    now = time.monotonic()
+    with _LOCK:  # One at a time: each try costs memory and processor time.
+        for key, (_, until) in list(_FAILED.items()):
+            if until < now:
+                del _FAILED[key]
+        count, _ = _FAILED.get(source, (0, 0))
+        if count >= 5:
+            raise Invalid('Sai quá nhiều lần. Hãy thử lại sau một phút.')
+        good = len(password) <= 128 and hmac.compare_digest(_derive(password, auth['salt']), auth['hash'])
+        if not (hmac.compare_digest(username.encode(), auth['username'].encode()) and good):
+            _FAILED[source] = (count + 1, now + 60)
+            raise Invalid('Tên đăng nhập hoặc mật khẩu không đúng.')
+        _FAILED.pop(source, None)
+
+
+def open_session():
+    token = secrets.token_urlsafe(32)
+    with _LOCK:
+        _SESSIONS[token] = time.monotonic() + SESSION_SECONDS
+    return token
+
+
+def _token(cookie):
+    for part in cookie.split(';'):
+        name, _, value = part.strip().partition('=')
+        if name == COOKIE:
+            return value
+    return ''
+
+
+def signed_in(cookie):
+    now = time.monotonic()
+    with _LOCK:
+        for token, end in list(_SESSIONS.items()):
+            if end < now:
+                del _SESSIONS[token]
+        return _token(cookie) in _SESSIONS
+
+
+def close_session(cookie):
+    with _LOCK:
+        _SESSIONS.pop(_token(cookie), None)
+
+
+# --- Values typed by the user ---------------------------------------------
+
+def port(value, label, low=1024):
+    text = str(value or '').strip()
+    if not text.isascii() or not text.isdigit() or not low <= int(text) <= 65535:
+        raise Invalid('%s phải là số từ %d đến 65535.' % (label, low))
+    return int(text)
+
+
+def host(value):
+    text = str(value or '').strip().lower()
+    if not is_domain(text):
+        raise Invalid('Địa chỉ công khai phải là IP hoặc tên miền, không kèm http:// hay port.')
+    return text
+
+
+def sources(value):
+    """IPv4 addresses or networks, separated by commas or spaces."""
+    result = []
+    for part in re.split(r'[\s,;]+', str(value or '').strip()):
+        if part:
+            try:
+                result.append(str(ipaddress.IPv4Network(part, strict=False)))
+            except ValueError:
+                raise Invalid('“%s” không phải IP hoặc dải IPv4.' % part[:60]) from None
+    if len(result) > 20:
+        raise Invalid('Tối đa 20 địa chỉ.')
+    return result
+
+
+def addresses(value):
+    """Single IPv4 addresses, separated by commas or spaces."""
+    result = sources(value)
+    if any(not item.endswith('/32') for item in result):
+        raise Invalid('Hãy nhập từng IP gateway, không nhập dải.')
+    return [item[:-3] for item in result]
+
+
+def is_domain(name):
+    return bool(re.fullmatch(r'[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?', name))
+
+
+def web(form):
+    names = [n for n in re.split(r'[\s,;]+', str(form.get('web_hosts') or '').strip().lower()) if n]
+    if len(names) > 10 or not all(map(is_domain, names)):
+        raise Invalid('Tên miền mở web không hợp lệ.')
+    return {'public': form.get('web_public') is True, 'allow': sources(form.get('web_allow')), 'hosts': names}
