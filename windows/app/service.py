@@ -2,11 +2,11 @@
 import os
 from pathlib import Path
 import runpy
-import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 LIMIT, KEPT = 5 * 1024 * 1024, 3
@@ -63,10 +63,10 @@ def main():
 
 
 def run(state):
-    """The agent itself, under the process that writes the log."""
+    """The agent itself, under the process that can exchange it."""
     import keep
     import win
-    win.JOB = win.end_children_with_me()  # Its own children end with it.
+    win.JOB = win.end_children_with_me()  # Its own children end with it when it is exchanged.
     win.install()
     try:
         keep.protect(state, win.repoint)
@@ -91,13 +91,51 @@ def start():
     return process
 
 
+def stop(process):
+    process.kill()
+    process.wait(20)
+    time.sleep(1)  # Its children end with it.
+
+
+def answers(process, seconds=90, steady=10):
+    """The new version opens its page and is still there a little later."""
+    url, end, since = 'http://%s:%s/ready' % (os.environ['NAS_WEB_BIND'], os.environ['NAS_WEB_PORT']), time.monotonic() + seconds, None
+    while time.monotonic() < end and process.poll() is None:
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=3) as page:
+                since = since or time.monotonic() if page.status == 200 else None
+        except OSError:
+            since = None
+        if since and time.monotonic() - since >= steady:
+            return True
+        time.sleep(1)
+    return False
+
+
 def supervise(state):
-    for old in (state / 'update', HERE.parent / 'app.old', HERE.parent / 'app.bad'):  # From versions that exchanged themselves.
-        shutil.rmtree(old, ignore_errors=True)
     process = start()
-    raise SystemExit(process.wait() or 1)  # The task starts it again.
+    while True:
+        while process.poll() is None and not win_update.ready(state):
+            time.sleep(2)
+        if not win_update.ready(state):
+            raise SystemExit(process.returncode or 1)  # The task starts it again.
+        print('Đang cài bản mới', flush=True)
+        stop(process)
+        version = win_update.exchange(state, HERE.parent)
+        process = start()
+        if not version:
+            print('Không thay được chương trình, bản cũ chạy tiếp', flush=True)
+        elif answers(process):
+            win_update.finish(state, HERE.parent, version)
+            print('Đã cập nhật lên bản ' + version, flush=True)
+        else:
+            stop(process)
+            win_update.undo(state, HERE.parent, version)
+            process = start()
+            print('Bản %s không chạy được, đã quay về bản cũ' % version, flush=True)
 
 
 if __name__ == '__main__':
     sys.path.insert(0, str(HERE))
+    import win_update
     main()

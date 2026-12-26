@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 105
+
+- **Nút Cập nhật của Windows có trở lại.** Khi VPS đã lên bản mới, Tổng quan của agent Windows hiện nút **Cập nhật**: tải gói từ Controller, kiểm tra chữ ký rồi tự cài.
+  Bản mới không chạy được thì bản cũ tự chạy lại. Máy đang chạy bản 87 đến 103 bấm được ngay. Máy đang chạy bản 104 phải chạy `Install.cmd` một lần.
+  VPS và NAS vẫn cập nhật bằng cách đổi dòng `image`.
+
 ## 104
 
 - **Bỏ chức năng tự cập nhật.** Trang của VPS, NAS và Windows chỉ hỏi GitHub và Docker Hub xem có bản mới không, rồi hiện dòng `image` cần sửa. Không còn đưa file zip lên,

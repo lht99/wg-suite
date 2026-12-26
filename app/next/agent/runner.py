@@ -12,7 +12,6 @@ import socket
 import threading
 import time
 from health_writer import HealthWriter
-import latest
 import nas_interfaces
 import nas_install
 import nas_gateway_check
@@ -27,6 +26,7 @@ import nas_database
 import nas_move
 import nas_routes
 import nas_switch
+import nas_update
 import store
 import wg_tunnel
 import main as launcher
@@ -105,6 +105,8 @@ def set_pause(paused):
 def agent_control(action):
     if MODE != "active":
         raise ValueError("Chỉ điều khiển ở chế độ active")
+    if action == "update":
+        return nas_update.start(agent, agent.request_controller, record_event)
     with CONTROL_LOCK:
         if action == "restart":
             if PAUSE_FILE.exists():
@@ -177,7 +179,7 @@ def console_snapshot():
             p["online"] = key in online_keys
             p["activity"] = activity.get(key, 0)
     status["moving"] = nas_move.view() if INSTALLED_BY_WIZARD else ""
-    status["update"] = latest.offer(agent.CONTROLLER["version"])
+    status["update"] = nas_update.view(agent.CONTROLLER["version"])
     events = JOURNAL.snapshot()
     return status, peers, events
 

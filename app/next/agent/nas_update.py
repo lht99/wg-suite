@@ -1,0 +1,99 @@
+"""What the overview says about a newer version, and the button that installs it on Windows.
+
+Windows takes the package from its Controller, in signed parts, when the administrator asks for it; win_update
+then installs it. A NAS only shows the image to use.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+import zipfile
+
+import latest
+import store
+from version import newer
+
+try:
+    import win_update as windows
+except ImportError:
+    windows = None
+
+LIMIT = 32 * 1024 * 1024
+STATUS, LOCK = {'state': '', 'text': ''}, threading.Lock()
+
+
+class Failed(ValueError):
+    pass
+
+
+def view(controller):
+    """The newer version, or None. 'button': this machine can install it from its Controller now."""
+    if windows is None or not newer(controller):
+        offered = latest.offer(controller)
+        return offered and dict(offered, button=False)
+    with LOCK:
+        shown = dict(STATUS, version=str(controller), windows=True, vps_first=False, button=True)
+    if not shown['state'] and not shown['text']:
+        shown['text'] = windows.failure(store.ROOT, shown['version'])
+    return shown
+
+
+def part(agent, offset, request):
+    session, key = agent.SESSION['id'], agent.SESSION['key']
+    if not session or agent.SESSION['expires'] <= time.time() + 30:
+        raise Failed('Chưa kết nối với Controller.')
+    question = agent.signed_request({'cmd': 'agent_update_v1', 'gateway_ip': agent.cfg['wg_ip'], 'session_id': session, 'timestamp': int(time.time()),
+                                     'nonce': secrets.token_hex(16), 'package': 'windows', 'offset': offset}, key)
+    got = request(question, agent.cfg['controller'], agent.cfg['port'], 30)
+    if got.get('status') != 'ok':
+        raise Failed('Controller không gửi được gói cập nhật.')
+    answer = {k: got.get(k) for k in ('version', 'size', 'sha256', 'offset', 'data')}
+    text = json.dumps({'protocol': 'agent-update-v1', 'request_nonce': question['nonce'], 'response': answer}, sort_keys=True, separators=(',', ':'))
+    if not hmac.compare_digest(str(got.get('mac')).encode(), hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest().encode()):
+        raise Failed('Gói cập nhật không đúng chữ ký của Controller.')
+    if type(answer['size']) is not int or not 0 < answer['size'] <= LIMIT or answer['offset'] != offset or not newer(answer['version']):
+        raise Failed('Controller không có bản mới hơn.')
+    return answer
+
+
+def fetch(agent, request):
+    """(version, content), verified as a whole."""
+    content, first = b'', None
+    while first is None or len(content) < first['size']:
+        got = part(agent, len(content), request)
+        first = first or got
+        data = base64.b64decode(got['data'])
+        if not data or any(got[k] != first[k] for k in ('version', 'size', 'sha256')):
+            raise Failed('Gói cập nhật thay đổi trong lúc tải. Hãy thử lại.')
+        content += data
+    if len(content) != first['size'] or hashlib.sha256(content).hexdigest() != first['sha256']:
+        raise Failed('Gói cập nhật tải về bị lỗi. Hãy thử lại.')
+    return first['version'], content
+
+
+def work(agent, request, log):
+    try:
+        version, content = fetch(agent, request)
+        windows.stage(store.ROOT, version, content)
+        result = 'installing', 'Đang cài bản %s. Trang sẽ mở lại sau khoảng một phút.' % version
+        log('Đã tải bản %s từ Controller, đang cài' % version)
+    except (OSError, ValueError, KeyError, TypeError, SyntaxError, zipfile.BadZipFile) as exc:
+        result = '', str(exc) if isinstance(exc, ValueError) else 'Không lưu được gói cập nhật (%s).' % type(exc).__name__
+        log('Cập nhật chưa thành công: ' + result[1])
+    with LOCK:
+        STATUS.update(state=result[0], text=result[1])
+
+
+def start(agent, request, log):
+    if windows is None:
+        raise ValueError('Máy này cập nhật bằng cách đổi image.')
+    if not newer(agent.CONTROLLER['version']):
+        raise ValueError('Controller không có bản mới hơn.')
+    with LOCK:
+        if STATUS['state']:
+            raise ValueError('Đang cập nhật.')
+        STATUS.update(state='loading', text='Đang tải từ Controller…')
+    threading.Thread(target=work, args=(agent, request, log), daemon=True).start()

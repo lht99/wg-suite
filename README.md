@@ -10,7 +10,7 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 - NAS và máy Windows làm gateway: thiết bị vào mạng LAN và ra Internet qua chúng, kết nối thẳng (UDP hole punching) khi có thể.
 - Máy Windows chỉ làm client: tự thêm peer và tự cập nhật theo Controller.
 - AllowedIPs, quyền theo từng gateway, và trạng thái agent đang dùng giá trị nào.
-- Sao lưu, chuyển Controller sang VPS khác, cập nhật NAS và Windows từ Controller.
+- Sao lưu, chuyển Controller sang VPS khác, cập nhật Windows bằng một nút.
 
 ## Cài trên VPS
 
@@ -19,7 +19,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:104
+    image: lht99/wg-suite:105
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped
@@ -54,10 +54,10 @@ Trên web của VPS: **NAS → Tạo gói Windows**. Máy cần có [WireGuard](
 
 ## Cập nhật
 
-Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ báo cho bạn; nó không tự tải hay cài. Nâng VPS trước.
+Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ báo cho bạn; không có gì được cài khi bạn chưa bấm. Nâng VPS trước.
 
 - **VPS, NAS**: đổi số bản ở dòng `image:`, kéo lại image, giữ nguyên thư mục `state`.
-- **Windows**: trên web của VPS bấm **NAS → Tạo gói Windows**, giải nén rồi chạy `Install.cmd`. Khóa và cài đặt được giữ.
+- **Windows**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan của agent. Riêng bản 104 không có nút này: trên web của VPS bấm **NAS → Tạo gói Windows**, giải nén rồi chạy `Install.cmd`. Khóa và cài đặt được giữ.
 
 Thư mục `state` chứa khóa riêng và tài khoản. Hãy giữ kín và sao lưu.
 

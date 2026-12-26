@@ -24,6 +24,7 @@ import win
 import win_adapters
 import win_legacy
 import win_routes
+import win_update
 
 
 class CommandTests(unittest.TestCase):
@@ -325,6 +326,44 @@ class SecretTests(unittest.TestCase):
                 patch.object(win_adapters, 'addresses', lambda: {'wgs0': [('10.9.9.3', 24)]}):
             self.assertEqual(win.quick('up', self.path), '')
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ['wgs0.conf', 'wgs0.plain'])
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state, self.program = Path(folder.name) / 'state', Path(folder.name) / 'program'
+        (self.program / 'app').mkdir(parents=True)
+        (self.program / 'app' / 'which').write_text('old')
+
+    def package(self, version='99-win', **extra):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as z:
+            for name, text in {'app/version.py': "VERSION = '%s'\n" % version, 'app/service.py': '', 'app/which': 'new', 'Uninstall.ps1': 'u', **extra}.items():
+                z.writestr('WG-Agent-Windows/' + name, text)
+        return out.getvalue()
+
+    def which(self):
+        return (self.program / 'app' / 'which').read_text()
+
+    def test_install_and_undo(self):
+        win_update.stage(self.state, '99', self.package())
+        self.assertTrue(win_update.ready(self.state))
+        self.assertEqual((win_update.exchange(self.state, self.program), self.which(), win_update.ready(self.state)), ('99', 'new', False))
+        win_update.undo(self.state, self.program, '99')
+        self.assertEqual(self.which(), 'old')
+        self.assertIn('bản cũ', win_update.failure(self.state, '99'))
+        self.assertEqual(win_update.failure(self.state, '100'), '')
+        win_update.stage(self.state, '99', self.package())
+        win_update.exchange(self.state, self.program)
+        win_update.finish(self.state, self.program, '99')
+        self.assertEqual((self.which(), win_update.failure(self.state, '99'), sorted(p.name for p in self.program.iterdir())), ('new', '', ['Uninstall.ps1', 'app']))
+
+    def test_bad_packages_are_never_ready(self):
+        for content in (self.package('98-win'), self.package(**{'app/../../x': ''}), self.package(**{'app/C:x': ''}), self.package(**{'app/bad.py': 'def'}), b'no zip'):
+            with self.assertRaises((ValueError, SyntaxError, zipfile.BadZipFile)):
+                win_update.stage(self.state, '99', content)
+            self.assertFalse(win_update.ready(self.state))
 
 
 if __name__ == '__main__':

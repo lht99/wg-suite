@@ -1,6 +1,6 @@
 """Is there a newer version? Asks GitHub and Docker Hub for the version numbers and nothing else.
 
-Nothing is downloaded or installed: the administrator changes the image, or runs the new Windows package.
+Nothing is downloaded or installed here: the administrator changes the image; Windows has its own button (nas_update).
 The requests carry nothing about this installation.
 """
 import json
