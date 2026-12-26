@@ -281,6 +281,50 @@ class LeaveTests(Case):
                 main.candidate(form)
             self.assertEqual(main.candidate(dict(form, interface='wg1', network='10.9.0.0/24'))['interface'], 'wg1')
 
+    def in_use(self):
+        main.mover.cancel()
+        main.BACKED.clear()
+        self.addCleanup(main.BACKED.clear)
+        for item in (patch.object(main, 'start_children'), patch.object(main.wg_tunnel, 'restore'), patch.object(main.peer_issue, 'keep')):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_stop_managing_needs_a_word_and_a_fresh_backup(self):
+        self.in_use()
+        for form, backed in (({}, 0), ({'confirm': 'XOA'}, None), ({'confirm': 'XOA'}, main.BACKUP_VALID + 9)):
+            main.BACKED.clear()
+            if backed is not None:
+                main.BACKED['at'] = main.time.monotonic() - backed
+            with self.assertRaises(settings.Invalid):
+                main.stop_managing(form)
+        main.BACKED['at'] = main.time.monotonic()
+        main.mover.write(main.mover.MINE, {'role': 'new', 'stage': 'running'})
+        with self.assertRaisesRegex(settings.Invalid, 'VPS cũ'):
+            main.stop_managing({'confirm': 'XOA'})
+        self.assertEqual((settings.read('settings.json'), DB.exists(), self.deleted), (self.data, True, []))
+
+    def test_stop_managing(self):
+        for saved, deleted in (({'wgs0': 'file'}, ['wgs0']), ({}, [])):
+            with self.subTest(saved=saved):
+                self.deleted.clear()
+                settings.write('settings.json', self.data)
+                gateway_db.init_db()
+                self.in_use()
+                self.saved, main.BACKED['at'] = saved, main.time.monotonic()
+                main.mover.write(main.mover.MINE, {'role': 'old', 'id': 'i', 'stage': 'offered', 'expires': 0})  # A backup leaves this.
+                main.stop_managing({'confirm': 'XOA'})
+                self.assertEqual(self.deleted, deleted)
+                self.assertEqual(settings.read('settings.json'), {k: self.data[k] for k in ('version', 'auth', 'web', 'public_host')})  # It may be managed again.
+                self.assertFalse(DB.exists() or main.mover.MINE.exists() or main.BACKED)
+
+    def test_stop_managing_keeps_everything_when_the_interface_stays(self):
+        self.in_use()
+        main.BACKED['at'] = main.time.monotonic()
+        with patch.object(main.wg_tunnel, 'delete', side_effect=main.wg_tunnel.Failed('busy')), self.assertRaisesRegex(settings.Invalid, 'Chưa xóa gì'):
+            main.stop_managing({'confirm': 'XOA'})
+        main.start_children.assert_called_once()
+        self.assertEqual((settings.read('settings.json'), DB.exists()), (self.data, True))
+
     def test_stopped_in_the_middle(self):
         settings.write('settings.json', {'version': 1, 'auth': {}})
         main.finish_leaving()

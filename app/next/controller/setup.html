@@ -103,7 +103,11 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div data-view="system" class="jump"><button data-jump="sysStatus">Trạng thái</button><button data-jump="sysWg">Interface</button><button data-jump="connection">Kết nối và khóa</button><button data-jump="sysPorts">Mở port</button><button data-jump="sysWeb">Truy cập web</button><button data-jump="sysBackup">Sao lưu, chuyển VPS</button><button data-jump="sysRelease">Nâng cấp</button><button data-jump="suite">Đổi chế độ</button></div>
 <section data-view="system" id="sysStatus"><h2>Trạng thái</h2><dl id="status"></dl></section>
 <section data-view="system" id="sysWg"><h2>Interface WireGuard</h2><dl id="wgInfo"></dl><div id="wgOwn" hidden><label>Port WireGuard (UDP)<input id="wgPort" inputmode="numeric"><small>Đổi port thì mọi thiết bị phải quét lại QR, NAS phải sửa địa chỉ VPS, và phải mở port mới trên tường lửa.</small></label>
-<div class="actions"><button id="wgRestart">Khởi động lại interface</button><button class="main" id="wgSave">Đổi port</button></div></div><p id="wgOther" hidden>Interface này được tạo ở nơi khác, ví dụ WGDashboard. Đổi port và khởi động lại ở đó.</p></section>
+<div class="actions"><button id="wgRestart">Khởi động lại interface</button><button class="main" id="wgSave">Đổi port</button></div></div><p id="wgOther" hidden>Interface này được tạo ở nơi khác, ví dụ WGDashboard. Đổi port và khởi động lại ở đó.</p>
+<details id="stopBox" style="margin-top:14px"><summary>Ngừng quản lý interface này</summary><p>Dùng khi muốn VPS này quản lý interface khác hoặc tạo mới. Trang sẽ quay về bước chọn interface. Tài khoản và cách mở web được giữ.</p><p id="stopWhat" class="warn"></p><p id="stopWho" class="warn" hidden></p>
+<p>Muốn đưa sang VPS khác mà không mất kết nối thì dùng <b>Sao lưu và chuyển VPS</b>, không dùng mục này.</p>
+<h3>1. Tải bản sao lưu</h3><div class="half"><label>Đặt mật khẩu cho file<input id="stopPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự. File này khôi phục lại được toàn bộ.</small></label><label>Nhập lại<input id="stopAgain" type="password" autocomplete="new-password"></label></div><div class="actions"><button id="stopBackup">Tải bản sao lưu</button></div>
+<h3>2. Ngừng quản lý và xóa dữ liệu</h3><label>Gõ XOA để xác nhận<input id="stopWord" autocomplete="off" spellcheck="false"></label><div class="actions"><button id="stopGo" disabled>Ngừng quản lý</button></div></details></section>
 <section data-view="system" id="sysPorts"><h2>Mở port</h2><p id="firewallNote"></p><div id="firewall"></div>
 <p>Mở thêm các port này trong bảng điều khiển của nhà cung cấp VPS (Security List, Security Group hoặc Firewall):</p><dl id="ports"></dl>
 <p class="hint">Bước “Kiểm tra kết nối” trên NAS cho biết port đã mở từ bên ngoài hay chưa.</p></section>
@@ -401,18 +405,26 @@ function replaceKey(button, wg_ip, old_key, public_key) {
 async function wgInfo() {
   const w = await call("wireguard"); $("wgOwn").hidden = !w.own; $("wgOther").hidden = w.own; if (document.activeElement !== $("wgPort")) $("wgPort").value = w.udp_port || "";
   list($("wgInfo"), [["Trạng thái", w.running ? `${w.interface} đang chạy` : `${w.interface} đang tắt, sẽ tự bật lại nếu do trang này tạo`, w.running ? "ok" : "bad"], ["IP của VPS", `${w.address} · dải ${w.network}`], ["Địa chỉ VPS cho thiết bị", el("code", `${w.host}:${w.udp_port || "?"}`)], ["Public key", el("code", w.public_key || "—")]]);
+  $("stopWhat").textContent = w.own ? `Sẽ xóa hẳn: interface ${w.interface} cùng khóa của nó, mọi thiết bị, quyền, khóa đăng ký và nhật ký. Điện thoại, NAS và máy Windows đang dùng nó đều mất kết nối VPN.` : `Sẽ xóa hẳn: thiết bị, quyền, khóa đăng ký và nhật ký trên trang này. Interface ${w.interface} do nơi khác tạo nên vẫn chạy với các peer hiện có, nhưng NAS và máy Windows không còn đồng bộ.`;
+  const who = nas.map(g => g.label || g.wg_ip); $("stopWho").hidden = !who.length; $("stopWho").textContent = `Đang tham gia: ${who.join(", ")}. Các máy này phải xin vào lại nếu bạn cài Controller mới.`;
 }
+let stopReady = false;
+const stopChanged = () => { $("stopGo").disabled = !stopReady || $("stopWord").value.trim().toUpperCase() !== "XOA"; };
+$("stopWord").oninput = stopChanged;
+$("stopBackup").onclick = () => busy($("stopBackup"), "Đang sao lưu…", async () => { await backup("stopPassword", "stopAgain"); stopReady = true; }).then(stopChanged);
+$("stopGo").onclick = () => confirm("Ngừng quản lý và xóa dữ liệu trên VPS này?\n\nHãy chắc chắn file sao lưu đã nằm trong máy bạn.") && busy($("stopGo"), "Đang xóa…", async () => { await call("stop-managing", {confirm: $("stopWord").value.trim().toUpperCase()}); location.assign("/"); });
 $("wgSave").onclick = () => confirm("Đổi port WireGuard?\n\nMọi thiết bị và NAS đang kết nối sẽ mất kết nối cho tới khi dùng port mới.") && busy($("wgSave"), "Đang đổi…", async () => { const r = await call("interface-port", {port: $("wgPort").value}); await wgInfo(); await overview(false); done(`Đã đổi sang UDP ${r.udp_port}. Mở port này trên tường lửa, rồi quét lại QR trên từng thiết bị.`); });
 $("wgRestart").onclick = () => confirm("Khởi động lại interface? Mọi kết nối bị ngắt vài giây rồi tự nối lại.") && busy($("wgRestart"), "Đang khởi động lại…", async () => { await call("interface-restart", {}); await wgInfo(); done("Đã khởi động lại interface."); });
 const base64 = text => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
-$("backupGo").onclick = () => busy($("backupGo"), "Đang sao lưu…", async () => {
-  const password = $("backupPassword").value; if (password.length < 10) { $("backupPassword").focus(); throw new Error("Mật khẩu của file sao lưu phải có ít nhất 10 ký tự."); }
-  if (password !== $("backupAgain").value) { $("backupAgain").focus(); throw new Error("Hai lần nhập mật khẩu không giống nhau."); }
+$("backupGo").onclick = () => busy($("backupGo"), "Đang sao lưu…", () => backup("backupPassword", "backupAgain"));
+async function backup(first, second) {
+  const password = $(first).value; if (password.length < 10) { $(first).focus(); throw new Error("Mật khẩu của file sao lưu phải có ít nhất 10 ký tự."); }
+  if (password !== $(second).value) { $(second).focus(); throw new Error("Hai lần nhập mật khẩu không giống nhau."); }
   const r = await fetch("/api/backup", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({password})}); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
   const movable = r.headers.get("X-Movable") === "yes", shared = Number(r.headers.get("X-Preshared")), a = el("a"), now = new Date(), two = n => String(n).padStart(2, "0"); a.href = URL.createObjectURL(await r.blob()); a.download = `wg-controller-${movable ? "chuyen-vps-" : "sao-luu-"}${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}.wgbackup`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  $("backupPassword").value = $("backupAgain").value = ""; $("backupNote").hidden = r.headers.get("X-Interface-Key") === "yes"; moveLast = ""; moveShow().catch(() => {}); $("backupNote").textContent = "Khóa của interface không có trong file vì không đọc được interface đang chạy. Hãy sao lưu riêng interface đó, nếu không thiết bị phải nhận config mới sau khi khôi phục.";
+  $(first).value = $(second).value = ""; $("backupNote").hidden = r.headers.get("X-Interface-Key") === "yes"; moveLast = ""; moveShow().catch(() => {}); $("backupNote").textContent = "Khóa của interface không có trong file vì không đọc được interface đang chạy. Hãy sao lưu riêng interface đó, nếu không thiết bị phải nhận config mới sau khi khôi phục.";
   done(`Đã tải ${a.download}. ` + (movable ? "File đã đánh dấu dùng để chuyển VPS trong 7 ngày, và luôn dùng được để khôi phục." : "File này chỉ dùng để khôi phục, chưa đánh dấu chuyển VPS vì đang có lần chuyển đã đồng ý hoặc không đọc được interface.") + (shared ? ` Lưu ý: ${shared} thiết bị dùng khóa chia sẻ trước (PresharedKey) phải tạo lại sau khi chuyển.` : "") + " Giữ file và mật khẩu ở nơi an toàn, đừng để chung.");
-});
+}
 let moveSeen = "", moveChecked = null, moveChecking = false;
 let moveSkip = false;  // Use the data in the file without asking the old VPS.
 function field(label, value, hint) { const l = el("label", label), i = el("input"); i.value = value || ""; i.spellcheck = false; l.append(i); if (hint) l.append(el("small", hint)); l.input = i; return l; }
@@ -546,7 +558,7 @@ async function load() {
     timer = setInterval(async () => { if (!$("movePanel").hidden && !(await moveWatch().catch(() => true))) location.assign("/settings#system"); else if (!$("movePanel").hidden) { const s = await call("state").catch(() => null); if (s?.step === "done") location.assign("/settings#system"); } }, 3000);
     if (await moveWatch()) return; return scan();
   }
-  await overview(true); await wgInfo(); await requests(); await issued(); await startEdit(); moveShow().catch(() => {}); call("release").then(releaseShow).catch(() => {}); joined().catch(() => {});
+  await overview(true); await issued(); await wgInfo(); await requests(); await startEdit(); moveShow().catch(() => {}); call("release").then(releaseShow).catch(() => {}); joined().catch(() => {});
   timer = setInterval(live, 5000);
 }
 async function openAgents() {  // The next step after the installation.

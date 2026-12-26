@@ -54,6 +54,7 @@ IMPORT = STATE / 'import' / 'gateway.db'
 LOCK = threading.RLock()
 STOPPING = threading.Event()
 CHILDREN = {}
+BACKED = {}  # When a backup was made last, until the restart: asked for before everything is deleted.
 PEER_DNS = '1.1.1.1'  # Suggested for clients that connect to the NAS, until another one is used.
 CODE, FAILURES = '', 0
 WEB = {}  # port, public, allow, hosts, tls, fingerprint of the running web page
@@ -961,9 +962,50 @@ def move_leave(form):
     return {'ok': True}
 
 
+BACKUP_VALID = 1800
+
+
+def stop_managing(form):
+    """A Controller in use: give up its interface and go back to the page where another one is chosen or made. An
+    interface made here is deleted with its key; one made elsewhere goes on running as it is."""
+    data = config()
+    if form.get('confirm') != 'XOA':
+        raise Invalid('Gõ XOA để xác nhận.')
+    if mover.role('new').get('stage') == 'running':
+        raise Invalid('Đang nhận máy từ VPS cũ. Đợi xong, hoặc bấm Đóng thông báo ở mục Sao lưu và chuyển VPS, rồi thử lại.')
+    if 'at' not in BACKED or time.monotonic() - BACKED['at'] > BACKUP_VALID:
+        raise Invalid('Hãy tải bản sao lưu trước. Bản tải trong 30 phút gần đây mới được tính.')
+    with LOCK:
+        if config() != data or mover.frozen():
+            raise Invalid('Cài đặt vừa thay đổi. Hãy tải lại trang.')
+        name, own = data['interface'], data['interface'] in wg_tunnel.saved(STATE)
+        stop_children()
+        try:
+            if own:
+                wg_tunnel.delete(STATE, name)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            try:
+                wg_tunnel.restore(STATE)
+                peer_issue.keep(name, ipaddress.ip_network(data['network']))
+            except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+                pass  # The programs started below try it again.
+            start_children(data)
+            raise Invalid('Chưa xóa gì, vì không tắt được interface %s: %s' % (name, exc)) from None
+        if mover.Mover.current:
+            mover.Mover.current.stop()
+        settings.write('settings.json', {k: v for k, v in settings.read('settings.json').items() if k in LEFT})
+        clear_data()
+        mover.cancel()
+        BACKED.clear()
+        os.environ['ADMIN_HOST_ONLY_GATEWAYS'] = ''
+        host.forget()
+    print('Đã ngừng quản lý %s và xóa dữ liệu của nó. %s' % (name, 'Interface đã bị xóa.' if own else 'Interface vẫn chạy như cũ.'), flush=True)
+    return {'ok': True}
+
+
 def finish_leaving():
     """Also at the start, when the container stopped in the middle of it."""
-    if settings.read('settings.json') is not None and not config() and mover.role('old'):
+    if settings.read('settings.json') is not None and not config() and (mover.role('old') or mover.role('new').get('stage') in ('running', 'done')):
         clear_data()
         mover.cancel()  # Last: it says that something is left to do.
 
@@ -1118,7 +1160,7 @@ POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': i
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-repo': 'nơi lấy bản mới', '/api/release-fetch': 'tải bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
              '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface',
-             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/release': 'file bản mới', '/api/account': 'tài khoản'}
+             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/release': 'file bản mới', '/api/account': 'tài khoản', '/api/stop-managing': 'việc ngừng quản lý interface'}
 
 
 def told_settings(before, after):
@@ -1140,7 +1182,7 @@ def web_action(text):
         print(version.now(), text, flush=True)
 
 
-INSTALLED_POSTS = {'/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
+INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/clean-peers': clean_peers}
@@ -1355,6 +1397,7 @@ class Handler(admin_api.Handler):
             return None
         if path == '/api/backup' and step == 'done':
             content, shared, whole, movable = mover.export(config(), str(form.get('password') or ''))
+            BACKED['at'] = time.monotonic()
             audit('backup_made', config()['address'], {'interface_key': whole, 'for_move': movable, 'source': self.visitor()})
             return self.send(200, content, 'application/octet-stream', [('X-Interface-Key', 'yes' if whole else 'no'), ('X-Preshared', str(shared)), ('X-Movable', 'yes' if movable else 'no')])
         if path == '/api/share-peer' and step == 'done':

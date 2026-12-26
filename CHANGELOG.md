@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 102
+
+- **Ngừng quản lý interface hiện tại**, ở Cài đặt → Interface, không cần chuyển VPS. Trang bắt tải bản sao lưu trước, gõ XOA, rồi quay về bước chọn interface có sẵn hoặc tạo mới.
+  Interface do trang này tạo bị xóa cùng khóa. Interface do nơi khác tạo vẫn chạy như cũ, chỉ dữ liệu trên trang bị xóa và quản lý lại được sau này.
+
 ## 101
 
 - **VPS cũ quản lý interface khác.** Sau khi chuyển Controller sang VPS khác và bấm Kết thúc, trang của VPS cũ có nút **Xóa dữ liệu và quản lý interface khác**.
