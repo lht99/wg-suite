@@ -5,10 +5,26 @@ on:
 permissions:
   contents: read
 jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Every test of the program
+        run: |
+          pip install --quiet 'cryptography>=42,<47'
+          python -X utf8 -B tests/run.py
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - working-directory: windows
+        run: |
+          pip install --quiet "cryptography>=42,<47"
+          python -X utf8 -B -m unittest discover tests
   relay:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Two devices reach each other through a gateway, with real WireGuard and firewall rules
         run: |
           set -o pipefail

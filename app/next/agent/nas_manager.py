@@ -1,6 +1,6 @@
 """Web page that starts first: account, interface scan, and one agent per interface."""
 import hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -30,7 +30,7 @@ import wg_tunnel
 HERE = Path(__file__).resolve().parent
 BIND = os.environ.get('NAS_WEB_BIND', '127.0.0.1')
 PORT = int(os.environ.get('NAS_WEB_PORT', '44344'))
-SESSION = secrets.token_urlsafe(32)  # New on every container start; shared with the agents.
+SESSION = secrets.token_urlsafe(32)  # Signs the cookies. New on every container start; shared with the agents.
 LOCK = threading.RLock()
 STOPPING = threading.Event()
 CHILDREN = {}
@@ -433,13 +433,35 @@ ACTIONS = {'/api/add': add, '/api/remove': remove, '/api/join': join, '/api/dele
 
 
 DONE = {'/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client', '/api/relay': 'đổi việc nối các máy',
-        '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/suite/mode': 'đổi chế độ', '/api/suite/switch': 'chuyển bản', '/api/suite/back': 'quay về bản cũ',
+        '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/password': 'đổi mật khẩu', '/api/suite/mode': 'đổi chế độ', '/api/suite/switch': 'chuyển bản', '/api/suite/back': 'quay về bản cũ',
         '/api/suite/clean': 'dọn dữ liệu cũ', '/api/suite/prepare': 'sao chép dữ liệu', '/api/suite/test': 'chạy thử bản mới'}
 FIELDS = (('interface', ''), ('action', ''), ('controller', 'VPS'), ('port', 'port'), ('mode', 'chế độ'), ('replace', 'thay cho'), ('listen_port', 'UDP'), ('keepalive', 'keepalive'), ('vps', 'VPS'))
 
 
 def detail(form):
     return ' · '.join((word + ' ' + str(form[k])[:80]).strip() for k, word in FIELDS if form.get(k) not in (None, ''))
+
+
+def good_password(password):
+    if not 10 <= len(password) <= 128 or not password.isascii() or not password.isprintable():
+        raise Invalid('Mật khẩu phải từ 10 đến 128 ký tự, không dấu.')
+
+
+def check_password(username, password, source):
+    try:
+        if not store.Login(store.manager()['auth']).check(username, password, source):
+            raise Invalid('Tên đăng nhập hoặc mật khẩu không đúng.')
+    except store.TooMany as exc:
+        raise Invalid(str(exc)) from None
+
+
+def change_password(form, source):
+    """Needs the present password, also from someone who is signed in. Every browser has to sign in again."""
+    with LOCK:
+        data, password = store.manager(), str(form.get('password') or '')
+        check_password(data['auth']['username'], str(form.get('old') or ''), source)
+        good_password(password)
+        write(dict(data, auth=store.hash_login(data['auth']['username'], password)))
 
 
 def create_account(form):
@@ -456,12 +478,13 @@ def create_account(form):
         username, password = str(form.get('username', '')).strip(), str(form.get('password') or '')
         if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,40}', username):
             raise Invalid('Tên đăng nhập chỉ gồm chữ, số và các dấu _ . @ -')
-        if not 8 <= len(password) <= 128 or not password.isascii() or not password.isprintable():
-            raise Invalid('Mật khẩu phải từ 8 đến 128 ký tự, không dấu.')
+        good_password(password)
         write({'auth': store.hash_login(username, password), 'instances': []})
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 20
+
     def log_message(self, *args):
         pass
 
@@ -481,6 +504,10 @@ class Handler(BaseHTTPRequestHandler):
                   "script-src 'nonce-%s'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % nonce)
         self.reply(200, content.replace(b'__NONCE__', nonce.encode()), 'text/html',
                    [('Content-Security-Policy', policy)])
+
+    @staticmethod
+    def cookie():
+        return [('Set-Cookie', '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (store.COOKIE, store.new_session(SESSION)))]
 
     def signed_in(self):
         return store.manager() is not None and store.session_ok(self.headers.get('Cookie', ''), SESSION)
@@ -523,7 +550,6 @@ class Handler(BaseHTTPRequestHandler):
         size = self.headers.get('Content-Length', '0')
         if not size.isdigit() or int(size) > 4096:
             return self.reply(413, {'error': 'Dữ liệu quá lớn'})
-        cookie = [('Set-Cookie', '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (store.COOKIE, SESSION))]
         form = {}
         try:
             form = json.loads(self.rfile.read(int(size)) or b'{}')
@@ -532,14 +558,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/account':
                 create_account(form)
                 suite.tell(DONE[self.path])
-                return self.reply(200, {'ok': True}, headers=cookie)
+                return self.reply(200, {'ok': True}, headers=self.cookie())
             if self.path == '/api/login':
-                data = store.manager()
-                if data is None or not store.Login(data['auth']).check(str(form.get('username', '')), str(form.get('password', ''))):
-                    raise Invalid('Tên đăng nhập hoặc mật khẩu không đúng.')
-                return self.reply(200, {'ok': True}, headers=cookie)
+                if store.manager() is None:
+                    raise Invalid('Chưa có tài khoản. Hãy tải lại trang.')
+                check_password(str(form.get('username', '')), str(form.get('password', '')), self.client_address[0])
+                return self.reply(200, {'ok': True}, headers=self.cookie())
             if not self.signed_in():
                 return self.reply(401, {'error': 'Hãy đăng nhập lại.'})
+            if self.path == '/api/password':
+                change_password(form, self.client_address[0])
+                suite.tell(DONE[self.path])
+                return self.reply(200, {'ok': True}, headers=self.cookie())
+            if self.path == '/api/logout':
+                return self.reply(200, {'ok': True}, headers=[('Set-Cookie', store.COOKIE + '=; Path=/; Max-Age=0')])
             if self.path in suite.ACTIONS:
                 result = suite.ACTIONS[self.path](form)
                 suite.tell(DONE.get(self.path, self.path), detail(form))
@@ -570,7 +602,7 @@ def serve():
         probe.unlink()
     except OSError as exc:
         raise SystemExit('Không ghi được thư mục /state: ' + type(exc).__name__)
-    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    server = suite.WebServer((BIND, PORT), Handler)
     data = store.manager()
     if data is None:
         new_code()

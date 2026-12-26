@@ -98,6 +98,11 @@ def handle_ack(req):
             if not isinstance(problems, dict) or len(problems) > 256 or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in problems.values()):
                 return error
             problems = {str(ipaddress.IPv4Address(k)): v for k, v in problems.items()}
+        udp = req.get("udp")
+        if udp is not None:  # From version 106: the UDP port of that machine.
+            if (not isinstance(udp, dict) or set(udp) != {"port", "order", "problem"} or type(udp["port"]) is not int or not 0 <= udp["port"] <= 65535
+                    or not all(isinstance(udp[k], str) and len(udp[k]) <= 300 and udp[k].isprintable() for k in ("order", "problem"))):
+                return error
         _claim_nonce("ack:" + token + ":" + nonce, now)
         path = Path(target)
         with _REPORT_LOCK:
@@ -133,7 +138,7 @@ def handle_ack(req):
                     else:
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
-                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True)
+                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp)
                 # Agents that do not report AllowedIPs leave the remembered values alone.
                 if observed_routes or (not peers and old.get("routes")):
                     record["routes"] = remember_routes(old.get("routes"), observed_routes, now)

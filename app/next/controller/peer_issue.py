@@ -16,6 +16,7 @@ import host
 from modules.gateway_db import db, db_readonly
 from peer_removal import tables
 import qr
+import settings
 from settings import Invalid
 from wg_tunnel import new_key, public_key
 from wgenv import DATA
@@ -353,9 +354,10 @@ def wanted_settings(data, form, active, before=None):
             through.append(dns + '/32')
     elif '0.0.0.0/0' in allowed + through:
         dns = '1.1.1.1'  # The DNS of the place where the phone is cannot be reached through the tunnel.
+    listen = settings.port(form['listen'], 'Port UDP của thiết bị') if str(form.get('listen') or '').strip() else 0
     known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
     follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
-    return label, {'follow': follow, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known}
+    return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known}
 
 
 def create(data, form):
@@ -445,7 +447,7 @@ def render(data, ip, label, private, kept, own, active):
     given = follow_default(data, kept, own, active)[0]  # As the user chose it; a relay changes it for the configuration only.
     kept, peers, missing = parts(data, kept, own, active)
     shown = [{k: p[k] for k in ('wg_ip', 'label', 'internet')} for p in peers[1:]]
-    text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s' % (private, ip, 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
+    text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s%s' % (private, ip, 'ListenPort = %d\n' % kept['listen'] if kept.get('listen') else '', 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
     text += ''.join(section(p['public_key'], p['endpoint'], p['allowed_ips'], p['keepalive']) for p in peers)
     if not private:
         text = ''  # The key never left that computer.
@@ -456,7 +458,7 @@ def render(data, ip, label, private, kept, own, active):
     return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s.conf' % ip.rpartition('.')[2],
             'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, 'settings': {
                 'gateways': [g['wg_ip'] for g in own],
-                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'allowed': ', '.join(given['allowed']),
+                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
                 'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn}}
 
 

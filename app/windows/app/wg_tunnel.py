@@ -239,6 +239,15 @@ def listen_port(path):
     return int(found[1]) if found else 0
 
 
+def port_changed(name, port):
+    """The rule of the earlier port is replaced."""
+    import win
+    try:
+        win.open_port(name, port)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("LỖI: không mở được Windows Firewall: " + type(exc).__name__, flush=True)
+
+
 def change_port(folder, name, port):
     """New listen port, without taking the interface down."""
     path = saved(folder).get(name)
@@ -261,6 +270,7 @@ def change_port(folder, name, port):
         except (OSError, subprocess.SubprocessError):
             pass
         raise Failed('Không đổi được port của %s. Đã giữ port cũ.' % name) from None
+    port_changed(name, port)
 
 
 def stop_all(folder):

@@ -2,7 +2,7 @@
 import base64
 import msvcrt
 import hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -23,10 +23,12 @@ import nas_tabs
 import nas_chain
 import nas_database
 import nas_move
+import nas_port
 import nas_routes
 import nas_switch
 import nas_update
 import store
+import suite
 import wg_forward
 import wg_tunnel
 import win
@@ -263,6 +265,7 @@ def managed_revocation_allowed():
         return False
 
 agent.managed_revocation_allowed = managed_revocation_allowed
+agent.udp_report = lambda: nas_port.report(agent) if INSTALLED_BY_WIZARD else None
 agent.other_problems = lambda: nas_routes.problems(agent.cfg["interface"], agent._LAST_DESIRED)
 
 options = agent.registration_options()
@@ -306,6 +309,7 @@ def tracked_export():
 def tracked_register():
     try:
         if MODE == "active" and INSTALLED_BY_WIZARD:
+            nas_port.tick(agent, record_event)  # First: the way back to the VPS.
             nas_move.tick(agent, record_event)  # Also while the new VPS does not answer.
         result = _register()
     except Exception:
@@ -336,9 +340,9 @@ def console_export():
                 DIAG["updated"] = int(time.time())
             if INSTALLED_BY_WIZARD:
                 remember(lambda: store.record_desired(desired))
-                arrived = nas_move.heard(result)
-                if arrived:
-                    record_event(arrived)
+                for line in (nas_move.heard(result), nas_port.heard(result)):
+                    if line:
+                        record_event(line)
         except Exception:
             record_event("Export diagnostics unavailable")
     return result
@@ -448,12 +452,14 @@ def wizard_login():
             del headers["Authorization"]
             headers["Authorization"] = trusted  # The pages compare this header.
             return trusted
+        login.use(store.manager()["auth"])
         return login.expected(headers.get("Authorization", ""))
     return accept
 
 def serve():
     accept = wizard_login() if INSTALLED_BY_WIZARD else legacy_login()
     class Handler(BaseHTTPRequestHandler):
+        timeout = 20
         def do_POST(self):
             expected = accept(self.headers)
             if self.path == "/settings/controller" and INSTALLED_BY_WIZARD:
@@ -503,7 +509,7 @@ def serve():
             if path == "/dashboard":  # Merged into the overview; keep old bookmarks working.
                 return console_send(self, 303, location="/")
             self.send_error(404)
-    server = ThreadingHTTPServer((os.environ.get("NAS_WEB_BIND", "127.0.0.1"),
+    server = suite.WebServer((os.environ.get("NAS_WEB_BIND", "127.0.0.1"),
                                   int(os.environ.get("NAS_WEB_PORT", "44344"))), Handler)
     server.serve_forever()
 
@@ -576,6 +582,8 @@ def active():
                 RESTART_REQUESTED.clear()
                 agent.SESSION.update(id=None, key=None, expires=0)
                 return {"status": "restarting", "reason": "controller"}
+            if INSTALLED_BY_WIZARD:
+                nas_port.tick(agent, record_event)
             if INSTALLED_BY_WIZARD and nas_move.tick(agent, record_event):
                 return {"status": "restarting", "reason": "controller"}
             result = run_sync()

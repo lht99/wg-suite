@@ -87,6 +87,34 @@ class IssueTests(unittest.TestCase):
             self.assertEqual([p['wg_ip'] for p in gateway_manager.export_gateway('10.8.0.3')['peers']], [answer['wg_ip']])
             self.assertEqual(gateway_manager.export_gateway('10.8.0.4')['peers'], [])
 
+    def test_a_device_may_have_its_own_port(self):
+        answer = issue.create(DATA, {'label': 'a'})
+        self.assertNotIn('ListenPort', answer['config'])
+        key = issue.listed()[0]['public_key']
+        answer = issue.change(DATA, answer['wg_ip'], key, {'label': 'a', 'listen': '52001'})
+        self.assertIn('/32\nListenPort = 52001\n', answer['config'])
+        self.assertEqual(issue.show(DATA, answer['wg_ip'], key)['settings']['listen'], 52001)
+        for bad in ('80', '70000', 'x'):
+            with self.assertRaises(Invalid):
+                issue.create(DATA, {'label': 'b', 'listen': bad})
+
+    def test_port_of_a_gateway_is_ordered_here(self):
+        import gateway_port
+        from modules import gateway_manager
+        self.nas()
+        with patch.object(gateway_port, 'reports', lambda: {'10.8.0.3': {'port': 51820, 'order': '', 'problem': ''}}):
+            data, port = gateway_port.choose(DATA, '10.8.0.3', '52000')
+            self.assertEqual((port, gateway_port.view(data)), (52000, {'ports': {'10.8.0.3': {'port': 51820, 'waiting': 52000, 'problem': ''}}}))
+            for ip, wanted in (('10.8.0.4', 52000), ('10.8.0.9', 52000), ('10.8.0.3', 80), ('10.8.0.3', '')):  # 10.8.0.4 has an older agent.
+                with self.assertRaises(Invalid):
+                    gateway_port.choose(DATA, ip, wanted)
+        order = data['udp_orders']['NASKEY']
+        with patch.object(gateway_port, 'reports', lambda: {'10.8.0.3': {'port': 51820, 'order': order['id'], 'problem': 'bận'}}):
+            self.assertEqual(gateway_port.view(data)['ports']['10.8.0.3'], {'port': 51820, 'waiting': 0, 'problem': 'bận'})
+        with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)), patch.object(gateway_port.settings, 'read', lambda name: data):
+            self.assertEqual(gateway_manager.export_gateway('10.8.0.3')['udp'], order)
+            self.assertNotIn('udp', gateway_manager.export_gateway('10.8.0.4'))
+
     def test_private_dns_is_routed_through_the_nas(self):
         self.nas()
         answer = issue.create(DATA, {'label': 'b', 'gateway': '10.8.0.3', 'gateway_allowed': '192.168.5.0/24', 'dns': '192.168.7.7'})
@@ -140,14 +168,14 @@ class IssueTests(unittest.TestCase):
         self.nas()
         first = issue.create(DATA, {'label': 'a', 'gateways': []})
         key = issue.listed()[0]['public_key']
-        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'allowed': '10.8.0.0/29', 'through': ''})
+        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': ''})
         form = {'label': 'b', 'new_ip': '10.8.0.6', 'dns': '192.168.7.7', 'gateway': '10.8.0.3', 'gateway_allowed': '192.168.5.0/24'}
         answer = issue.change(DATA, first['wg_ip'], key, form)
         private = lambda a: a['config'].split('PrivateKey = ')[1].split('\n')[0]
         self.assertEqual((answer['wg_ip'], answer['label'], private(answer)), ('10.8.0.6', 'b', private(first)))
         self.assertEqual(self.wg[key], '10.8.0.6/32')
         self.assertIn('AllowedIPs = 10.8.0.3/32, 192.168.5.0/24, 192.168.7.7/32\n', answer['config'])
-        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
+        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
         self.assertEqual(issue.show(DATA, '10.8.0.6', key), answer)
         from modules import gateway_manager
         with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)):

@@ -2,6 +2,7 @@
 from contextlib import closing
 import json
 
+import gateway_port
 from modules.gateway_db import db_readonly
 import mover
 import peer_removal
@@ -41,8 +42,9 @@ def export_gateway(gateway_ip, *, read_only=True):
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
             names = dict(con.execute('SELECT public_key,label FROM admin_api_labels'))
         gone = list(peer_removal.removed(con))
+        own = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (gateway_ip,)).fetchone()
         through = sent_through(con, gateway_ip)
-    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **(mover.instruction(gateway_ip) or {}), 'peers': [
+    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **(mover.instruction(gateway_ip) or {}), **(gateway_port.order(gateway_ip, own[0]) if own else {}), 'peers': [
         {'wg_ip': ip, 'public_key': key, 'endpoint': endpoint, 'allowed_ips': allowed or ip + '/32',
          'label': names.get(key, ''), 'through': ','.join(through.get(key, ()))}
         for ip, key, endpoint, allowed in rows]}

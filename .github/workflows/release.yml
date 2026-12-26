@@ -8,25 +8,29 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Read the version from the tag
         run: echo "N=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - name: The tag and the program must say the same version
         run: |
           grep -q "^VERSION = '$N'" app/common/version.py
           grep -q "^VERSION = '$N-win'" app/windows/app/version.py
+      - name: Every test of the program
+        run: |
+          pip install --quiet 'cryptography>=42,<47'
+          python -X utf8 -B tests/run.py
       - name: Two devices reach each other through a gateway, with real WireGuard and firewall rules
         run: |
           set -o pipefail
           sudo apt-get update -q && sudo apt-get install -yq wireguard-tools iptables
           sudo bash tests/relay_netns.sh 2>&1 | tee relay.txt || { echo "::error::$(tail -5 relay.txt | tr '\n' ' ')"; exit 1; }
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64

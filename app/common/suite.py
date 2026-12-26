@@ -4,6 +4,7 @@
 stays untouched until the user deletes it. /state/suite.json remembers where we are.
 """
 from contextlib import closing
+from http.server import ThreadingHTTPServer
 import importlib.util
 import json
 import os
@@ -27,6 +28,34 @@ NOT_COPIED = {'program', 'suite.json', FOLDER, FOLDER + '.new', 'import'}
 DATABASE_PARTS = ('-wal', '-shm', '-journal')
 TEST_VALID = 1800  # A test older than this has to be repeated.
 STARTS = 3  # Starts of the next edition that may fail before the current one returns.
+
+
+class WebServer(ThreadingHTTPServer):
+    """No visitor can take every thread. Programs on this machine, for example a proxy, count only for the whole."""
+    MAX_OPEN, MAX_PER_SOURCE = 128, 32
+
+    def __init__(self, *args, **more):
+        self.open, self.open_lock = {}, threading.Lock()
+        super().__init__(*args, **more)
+
+    def process_request(self, request, address):
+        source = address[0]
+        with self.open_lock:
+            busy = sum(self.open.values()) >= self.MAX_OPEN or not source.startswith('127.') and self.open.get(source, 0) >= self.MAX_PER_SOURCE
+            if not busy:
+                self.open[source] = self.open.get(source, 0) + 1
+        if busy:
+            return self.shutdown_request(request)
+        super().process_request(request, address)
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            with self.open_lock:
+                self.open[address[0]] -= 1
+                if not self.open[address[0]]:
+                    del self.open[address[0]]
 
 
 def tell(what, detail='', error=None):

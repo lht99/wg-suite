@@ -4,7 +4,7 @@ Nothing is written before a test succeeds. The registration key is never sent ba
 to the browser and never logged.
 """
 import hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -379,6 +379,8 @@ def restart_soon():
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 20
+
     def log_message(self, *args):
         pass
 
@@ -396,6 +398,7 @@ class Handler(BaseHTTPRequestHandler):
         if store.session_ok(self.headers.get('Cookie', ''), os.environ.get('NAS_SESSION', '')):
             return True
         header = self.headers.get('Authorization', '')
+        LOGIN.use(store.manager()['auth'])
         return bool(header) and hmac.compare_digest(header.encode(), LOGIN.expected(header).encode())
 
     def do_GET(self):
@@ -502,7 +505,7 @@ def serve():
             time.sleep(15)
             writer.write({'status': 'setup', 'max_age': 120})
     threading.Thread(target=beat, daemon=True).start()
-    ThreadingHTTPServer((os.environ.get('NAS_WEB_BIND', '127.0.0.1'), PORT), Handler).serve_forever()
+    suite.WebServer((os.environ.get('NAS_WEB_BIND', '127.0.0.1'), PORT), Handler).serve_forever()
 
 
 if __name__ == '__main__':

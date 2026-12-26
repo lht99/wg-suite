@@ -57,6 +57,13 @@ class AckTests(unittest.TestCase):
             self.path.replace(self.path.with_name("controller-agent-acks.json"))
             self.assertEqual(peer_issue.relays(), {IP})
 
+    def test_udp_port_is_remembered(self):
+        good = {"port": 51820, "order": "a" * 16, "problem": ""}
+        self.assertEqual(self.send([self.peer(P5)], udp=good), "ok")
+        self.assertEqual(json.loads(self.path.read_text())["reports"][IP]["udp"], good)
+        for bad in (5, {}, dict(good, port="1"), dict(good, port=70000), dict(good, problem="x" * 301), dict(good, order="a\nb"), dict(good, more=1)):
+            self.assertNotEqual(self.send([self.peer(P5)], udp=bad), "ok", bad)
+
     def test_errors_and_results_reach_the_journal(self):
         import sqlite3
         from modules import applied, gateway_db

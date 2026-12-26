@@ -1,6 +1,8 @@
 """Registry sync, key changes, firewall advice, the TCP server and the web guard."""
 import base64
 from contextlib import closing
+import gzip
+import re
 import http.client
 import json
 import os
@@ -367,12 +369,58 @@ class WebTests(Case):
         self.assertEqual(status, 200)
         return cookie
 
+    def test_one_connection_for_many_questions(self):
+        con = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        self.addCleanup(con.close)
+        def ask(method, path, body=None, **headers):
+            con.request(method, path, body, dict({'X-Setup': '1'}, **headers))
+            r = con.getresponse()
+            return r, r.read()
+        r, page = ask('GET', '/settings', **{'Accept-Encoding': 'gzip, br'})
+        first = con.sock
+        page = gzip.decompress(page).decode()
+        self.assertEqual((r.getheader('Cache-Control'), r.getheader('Content-Encoding')), ('no-store', 'gzip'))
+        address = re.search(r'src="(/peerconfig\.js\?v=[0-9a-f]{16})"', page)[1]
+        r, plain = ask('GET', address)
+        self.assertIn('immutable', r.getheader('Cache-Control'))
+        self.assertEqual(plain, (Path(main.HERE) / 'peerconfig.js').read_bytes())
+        self.assertNotIn('immutable', ask('GET', '/peerconfig.js?v=0')[0].getheader('Cache-Control'))
+        self.assertEqual(ask('GET', '/api/state')[0].getheader('Content-Encoding'), None)
+        self.assertIs(con.sock, first)
+        r, _ = ask('POST', '/api/login', b'GET /api/state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n', **{'X-Setup': '0'})  # A body that is not read.
+        self.assertEqual((r.status, r.getheader('Connection')), (403, 'close'))
+        ask('GET', '/api/state')
+        self.server.leaving = True
+        self.assertEqual(ask('GET', '/api/state')[0].getheader('Connection'), 'close')
+
+    def test_change_password_ends_other_sessions(self):
+        first = self.account()
+        other = self.call('POST', '/api/login', {'username': 'admin', 'password': 'long enough 1'})[2]
+        change = lambda cookie, old, new: self.call('POST', '/api/password', {'old': old, 'password': new}, {'Cookie': cookie.split(';')[0]})
+        self.assertEqual(change('', 'long enough 1', 'long enough 2')[0], 401)
+        self.assertEqual(change(first, 'wrong', 'long enough 2')[0], 400)
+        self.assertEqual(change(first, 'long enough 1', 'short')[0], 400)
+        status, _, now = change(first, 'long enough 1', 'long enough 2')
+        self.assertEqual(status, 200)
+        for cookie, answer in ((first, 401), (other, 401), (now, 200)):
+            self.assertEqual(self.call('GET', '/api/suite', headers={'Cookie': cookie.split(';')[0]})[0], answer)
+        self.assertEqual(self.call('POST', '/api/login', {'username': 'admin', 'password': 'long enough 1'})[0], 400)
+        self.assertEqual(self.call('POST', '/api/login', {'username': 'admin', 'password': 'long enough 2'})[0], 200)
+
+    def test_invented_addresses_do_not_give_more_tries(self):
+        self.account()
+        guess = lambda n, password='wrong': self.call('POST', '/api/login', {'username': 'admin', 'password': password}, {'Cf-Connecting-Ip': '198.51.100.%d' % n})
+        for n in range(30):
+            guess(n)
+        self.assertIn('quá nhiều', guess(99, 'long enough 1')[1]['error'])
+        self.assertEqual(self.call('POST', '/api/login', {'username': 'admin', 'password': 'long enough 1'})[0], 200)  # Through SSH.
+
     def test_nothing_is_open_before_sign_in(self):
         for path in ('/api/scan', '/api/overview', '/api/requests'):
             self.assertEqual(self.call('GET', path)[0], 401)
         for path in ('/api/backup', '/api/share-peer', '/api/peer-config', '/api/pause-peer', '/api/install', '/api/check', '/api/key', '/api/approve', '/api/settings', '/api/logout'):
             self.assertEqual(self.call('POST', path, {})[0], 401)
-        for path in ('/admin/v1/peers', '/ui.js', '/admin/v1/health'):
+        for path in ('/admin/v1/peers', '/admin/v1/health'):
             self.assertEqual(self.call('GET', path)[0], 401)
         self.assertEqual(self.call('POST', '/api/account', {'code': '0', 'username': 'a', 'password': 'long enough 1'})[0], 400)
         self.assertIsNone(settings.read('settings.json'))

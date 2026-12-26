@@ -62,19 +62,21 @@ def new_login(username, password):
     return {'username': username, 'salt': salt, 'hash': _derive(password, salt)}
 
 
-def sign_in(auth, username, password, source):
-    """Five wrong tries lock that address for a minute."""
+def sign_in(auth, username, password, source, named=False):
+    """Five wrong tries lock that address for a minute. An address that only a header names could be invented,
+    so all of those together have a limit as well; a visitor through an SSH tunnel does not share it."""
     now = time.monotonic()
     with _LOCK:  # One at a time: each try costs memory and processor time.
         for key, (_, until) in list(_FAILED.items()):
             if until < now:
                 del _FAILED[key]
-        count, _ = _FAILED.get(source, (0, 0))
-        if count >= 5:
+        limits = {source: 5, **({'(named)': 30} if named else {})}
+        if any(_FAILED.get(key, (0, 0))[0] >= limit for key, limit in limits.items()):
             raise Invalid('Sai quá nhiều lần. Hãy thử lại sau một phút.')
         good = len(password) <= 128 and hmac.compare_digest(_derive(password, auth['salt']), auth['hash'])
         if not (hmac.compare_digest(username.encode(), auth['username'].encode()) and good):
-            _FAILED[source] = (count + 1, now + 60)
+            for key in limits:
+                _FAILED[key] = (_FAILED.get(key, (0, 0))[0] + 1, now + 60)
             raise Invalid('Tên đăng nhập hoặc mật khẩu không đúng.')
         _FAILED.pop(source, None)
 
@@ -101,6 +103,11 @@ def signed_in(cookie):
             if end < now:
                 del _SESSIONS[token]
         return _token(cookie) in _SESSIONS
+
+
+def close_all_sessions():
+    with _LOCK:
+        _SESSIONS.clear()
 
 
 def close_session(cookie):

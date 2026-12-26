@@ -592,16 +592,12 @@ async function refreshAgentConnections() {
       ? "Snapshot export đã cũ hoặc chưa có." : data.agents.length ? "" : "Chưa có agent được ghi nhận.";
   } catch (e) { $("agentConnectionsNote").textContent = "Không tải được agent: " + e.message; }
 }
-async function refreshSyncStatus() {
+async function refreshSyncStatus(health = true) {
   if (syncRefreshPending) return;
   syncRefreshPending = true;
   try {
-    await loadCustomRoutes();
-    await refreshActivity();
-    await refreshHealth();
-    await refreshOverview();
-    await refreshAgentConnections();
-    const sync = (await api("/sync-status")).data;
+    const [answer] = await Promise.all([api("/sync-status"), loadCustomRoutes(), refreshActivity(), health && refreshHealth(), refreshOverview(), refreshAgentConnections()]);
+    const sync = answer.data;
     $("serverState").textContent = !sync.available ? "Chưa có trạng thái" : sync.stale ? "Dữ liệu đã cũ" : "Đang cập nhật";
     $("serverState").style.color = sync.available && !sync.stale ? "#8dd9b5" : "#ffd18c";
     const status = $("syncStatus"); status.replaceChildren();
@@ -685,13 +681,15 @@ $("cleanPeers").onclick = () => run(async () => {
   const {deleted} = await vps("clean-peers", {wg_ips: gone}); await refresh(); notice(`Đã dọn ${deleted.length} thiết bị.`);
 });
 async function refresh() {
-  peers = (await api("/peers")).data.peers;
+  // Every question costs a trip to the VPS: together, and the table first.
+  const [list, issued] = await Promise.allSettled([api("/peers"), vps("issued")]);
+  if (list.status === "rejected") throw list.reason;
+  peers = list.value.data.peers;
   try {
-    const own = await vps("issued"); opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
+    if (issued.status === "rejected") throw issued.reason;
+    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
   } catch { opened = new Set(); gone = []; locked = new Map(); }
   $("cleanPeers").hidden = !gone.length; $("cleanPeers").textContent = `Dọn ${gone.length} thiết bị đã xóa`;
-  await refreshSyncStatus();
-  await refreshOverview();
   await refreshHealth();
   const filterGateway = $("filterGateway"), previousFilter = filterGateway.value;
   filterGateway.replaceChildren(); option(filterGateway, "", "Mọi NAS");
@@ -765,9 +763,7 @@ async function refresh() {
     $("peers").appendChild(row);
   }
   applyPeerFilters();
-  await refreshTraffic();
-  await refreshGatewayAdmin();
-  await loadAudit();
+  await Promise.all([refreshTraffic(), refreshSyncStatus(false), refreshGatewayAdmin(), loadAudit()]);
 }
 let auditCursor = null;
 let auditRequest = 0;

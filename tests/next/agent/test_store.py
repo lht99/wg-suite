@@ -80,6 +80,40 @@ class StoreTests(unittest.TestCase):
         for bad in ('', 'Basic !!', basic('admin:sai'), basic('root:matkhau-123'), basic('admin')):
             self.assertNotEqual(login.expected(bad), bad)
 
+    def test_guessing_is_stopped_but_not_who_is_already_in(self):
+        login = store.Login(store.hash_login('admin', 'matkhau-123'))
+        good = basic('admin:matkhau-123')
+        self.assertEqual(login.expected(good), good)
+        for n in range(12):
+            login.expected(basic('admin:sai%d' % n))
+        self.assertEqual(login.expected(good), good)
+        login.accepted = None
+        self.assertNotEqual(login.expected(good), good)  # Not even the right one while the minute lasts.
+        login.use(store.hash_login('admin', 'another-456'))
+        self.assertNotEqual(login.expected(good), good)
+        with patch.object(store, 'GUESSES', store.Guesses(5)):
+            fresh = store.Login(store.hash_login('admin', 'matkhau-123'))
+            for _ in range(5):
+                self.assertFalse(fresh.check('admin', 'sai', '10.0.0.5'))
+            with self.assertRaises(store.TooMany):
+                fresh.check('admin', 'matkhau-123', '10.0.0.5')
+            self.assertTrue(fresh.check('admin', 'matkhau-123', '10.0.0.6'))
+
+    def test_sessions_end_with_time_and_with_the_password(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(store, 'ROOT', Path(tmp)):
+            save = lambda password: store.manager_path().write_text(json.dumps({'version': 1, 'auth': store.hash_login('admin', password), 'instances': []}))
+            save('matkhau-123')
+            cookie = store.COOKIE + '=' + store.new_session('secret')
+            self.assertTrue(store.session_ok('a=b; ' + cookie, 'secret'))
+            for bad in ('', store.COOKIE + '=secret', cookie + '0', cookie.replace('=', '=9', 1), store.COOKIE + '=.', store.COOKIE + '=\u0661.x'):
+                self.assertFalse(store.session_ok(bad, 'secret'), bad)
+            self.assertFalse(store.session_ok(cookie, 'other'))
+            self.assertFalse(store.session_ok(cookie, ''))
+            with patch.object(store.time, 'time', lambda end=store.time.time() + store.SESSION_SECONDS + 5: end):
+                self.assertFalse(store.session_ok(cookie, 'secret'))
+            save('another-456')
+            self.assertFalse(store.session_ok(cookie, 'secret'))
+
 
 class StartTests(unittest.TestCase):
     def test_target(self):

@@ -1,8 +1,10 @@
 """Starts first: the web page. It scans, installs, then runs the Controller and the sync process."""
 import base64
 from contextlib import closing
+import functools
+import gzip
+import hashlib
 import hmac
-from http.server import ThreadingHTTPServer
 import ipaddress
 import json
 import os
@@ -23,6 +25,7 @@ import time
 import admin_api
 import agent_enroll
 import connection_code
+import gateway_port
 import host
 import identities
 import latest
@@ -1035,6 +1038,14 @@ def name_machine(form):
     return {'label': label}
 
 
+def set_gateway_port(form):
+    with LOCK:
+        data, port = gateway_port.choose(config(), str(form.get('wg_ip') or ''), form.get('port'))
+        settings.write('settings.json', data)
+    audit('gateway_port', str(form['wg_ip']), {'port': port})
+    return {'port': port}
+
+
 def set_default_gateway(form):
     address = str(form.get('wg_ip') or '')
     active = peer_issue.gateways(config())
@@ -1115,6 +1126,15 @@ def create_account(form, domain=''):
             TRUSTED.add(domain)
 
 
+def change_password(form, source, named):
+    """Needs the present password, also from someone who is signed in. Every browser has to sign in again."""
+    with LOCK:
+        data = settings.read('settings.json')
+        settings.sign_in(data['auth'], data['auth']['username'], str(form.get('old') or ''), source, named)
+        settings.write('settings.json', dict(data, auth=settings.new_login(data['auth']['username'], str(form.get('password') or ''))))
+        settings.close_all_sessions()
+
+
 # --- Web ------------------------------------------------------------------
 
 def host_name(header):
@@ -1134,13 +1154,13 @@ def host_allowed(header):
 
 FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
 MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/move-cancel', '/api/move-finish', '/api/move-resume', '/api/move-leave'}
-GETS = {'/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
+GETS = {'/api/gateway-ports': lambda: gateway_port.view(config()), '/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
 POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
-             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
-             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/stop-managing': 'việc ngừng quản lý interface'}
+             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
+             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface'}
 
 
 def told_settings(before, after):
@@ -1164,13 +1184,60 @@ def web_action(text):
 
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
-                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine,
+                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers}
 
 
+@functools.lru_cache(None)  # The files of an image do not change while it runs.
+def script(path):
+    """(content, compressed, name of this content) of one of SCRIPTS."""
+    content = suite.shared('guide.js') if path == '/guide.js' else suite.script() if path == '/suite.js' else (HERE / path[1:]).read_bytes()
+    content = content if isinstance(content, bytes) else content.encode()
+    return content, gzip.compress(content, 9, mtime=0), hashlib.sha256(content).hexdigest()[:16]
+
+
+SCRIPTS = ('/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js')
+
+
+def named_scripts(page):
+    """The address of a script changes with its content, so a browser may keep it for good."""
+    for path in SCRIPTS:
+        page = page.replace(b'src="%s"' % path.encode(), b'src="%s?v=%s"' % (path.encode(), script(path)[2].encode()))
+    return page
+
+
 class Handler(admin_api.Handler):
+    """Connections stay open between questions: over the Internet a new one with HTTPS costs more than most answers."""
+    protocol_version = 'HTTP/1.1'
+    disable_nagle_algorithm = True
+    wbufsize = 65536  # The head and the body of an answer leave together.
     basic_auth = False
     timeout = 20
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(30)  # The pages ask again every few seconds.
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if self.server.leaving or self.command != 'GET' or self.headers.get('Content-Length') or self.headers.get('Transfer-Encoding'):
+            self.close_connection = True  # What is left of a body that nobody read must not become the next question.
+        return True
+
+    def end_headers(self):
+        if self.close_connection:
+            self.send_header('Connection', 'close')
+        super().end_headers()
+
+    def zipped(self):
+        return bool(re.search(r'(^|[\s,])gzip\s*(,|$)', self.headers.get('Accept-Encoding', '')))
+
+    def send_script(self, path):
+        content, small, name = script(path)
+        kept = 'private, max-age=31536000, immutable' if self.path.partition('?')[2] == 'v=' + name else 'no-cache'
+        self.send(200, small if self.zipped() else content, 'application/javascript',
+                  [('Vary', 'Accept-Encoding')] + ([('Content-Encoding', 'gzip')] if self.zipped() else []), kept)
 
     def cookies(self):
         return self.headers.get('Cookie', '')
@@ -1208,21 +1275,28 @@ class Handler(admin_api.Handler):
         if self.command != 'GET' and mover.frozen():
             raise admin_api.Problem(409, FROZEN)
 
-    def send(self, status, body, kind='application/json', headers=()):
+    def send(self, status, body, kind='application/json', headers=(), kept='no-store'):
         body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
-        for name, value in (('Content-Type', kind + '; charset=utf-8'), ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'),
+        for name, value in (('Content-Type', kind + '; charset=utf-8'), ('Content-Length', str(len(body))), ('Cache-Control', kept),
                             ('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY'), ('Referrer-Policy', 'no-referrer'), *headers):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+        self.wfile.flush()  # Some answers are followed by a restart.
 
     def page(self, name='setup.html', headers=(), content=None):
         nonce = secrets.token_urlsafe(16)
         policy = ("default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-%s'; "
                   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % nonce)
-        self.send(200, (content or (HERE / name).read_bytes()).replace(b'__NONCE__', nonce.encode()), 'text/html',
-                  [('Content-Security-Policy', policy), *headers])
+        self.send_page((content or (HERE / name).read_bytes()).replace(b'__NONCE__', nonce.encode()), [('Content-Security-Policy', policy), *headers])
+
+    def send_page(self, content, headers):
+        """Pages hold no data, so nothing can be learned from their compressed size. Answers of the API are not compressed."""
+        content = named_scripts(content)
+        if self.zipped():
+            content, headers = gzip.compress(content, 6), [('Content-Encoding', 'gzip'), ('Vary', 'Accept-Encoding'), *headers]
+        self.send(200, content, 'text/html', headers)
 
     def backup_password(self):
         """Sent beside the file, in a header that can carry any text."""
@@ -1230,6 +1304,10 @@ class Handler(admin_api.Handler):
             return base64.b64decode(self.headers.get('X-Backup-Password', ''), validate=True).decode('utf-8')
         except ValueError:
             return ''
+
+    def new_cookie(self):
+        cookie = '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
+        return 'Set-Cookie', cookie + ('; Secure' if isinstance(self.connection, ssl.SSLSocket) or self.headers.get('X-Forwarded-Proto') == 'https' else '')
 
     def step(self):
         if settings.read('settings.json') is None:
@@ -1255,12 +1333,11 @@ class Handler(admin_api.Handler):
             if path == '/guide' and self.command == 'GET':
                 self.guard()
                 return self.page(content=suite.shared('guide.html'))
-            if path == '/guide.js':
-                return self.send(200, suite.shared('guide.js'), 'application/javascript')
-            if path == '/suite.js':
-                return self.send(200, suite.script(), 'application/javascript')
-            if path in ('/enroll.js', '/peerconfig.js'):
-                return self.send(200, (HERE / path[1:]).read_bytes(), 'application/javascript')
+            if path in SCRIPTS and self.command == 'GET':
+                return self.send_script(path)
+            if path == '/' and self.command == 'GET':
+                self.authorize()
+                return self.send_page((HERE / 'ui.html').read_bytes(), [('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")])
             if path.startswith('/api/'):
                 self.guard()
                 return self.api(path)
@@ -1341,13 +1418,14 @@ class Handler(admin_api.Handler):
                 saved = settings.read('settings.json')
                 if saved is None:
                     raise Invalid('Chưa có tài khoản. Hãy tải lại trang.')
-                settings.sign_in(saved['auth'], str(form.get('username', '')), str(form.get('password', '')), self.visitor())
-            cookie = '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
-            if isinstance(self.connection, ssl.SSLSocket) or self.headers.get('X-Forwarded-Proto') == 'https':
-                cookie += '; Secure'
-            return self.send(200, {'ok': True}, headers=[('Set-Cookie', cookie)])
+                settings.sign_in(saved['auth'], str(form.get('username', '')), str(form.get('password', '')), self.visitor(), self.visitor() != self.client_address[0])
+            return self.send(200, {'ok': True}, headers=[self.new_cookie()])
         if step in ('account', 'login'):
             return self.send(401, {'error': 'Hãy đăng nhập lại.'})
+        if path == '/api/password':
+            change_password(form, self.visitor(), self.visitor() != self.client_address[0])
+            web_action('Đã đổi mật khẩu trang quản trị')
+            return self.send(200, {'ok': True}, headers=[self.new_cookie()])
         if path == '/api/logout':
             settings.close_session(self.cookies())
             return self.send(200, {'ok': True})
@@ -1381,8 +1459,13 @@ class Handler(admin_api.Handler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
 
 
-class Server(ThreadingHTTPServer):
+class Server(suite.WebServer):
     allow_reuse_address = os.name == 'posix'
+    leaving = False
+
+    def shutdown(self):
+        self.leaving = True  # A connection that is still open must not go on with the settings of before.
+        super().shutdown()
 
     def verify_request(self, request, address):
         source = ipaddress.ip_address(address[0])

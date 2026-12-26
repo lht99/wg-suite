@@ -50,7 +50,7 @@ details{margin:0 0 14px}summary{cursor:pointer;color:#91c5ff;font-size:14px;marg
 
 <section data-step="pair" hidden><h2>Chờ bạn duyệt trên VPS</h2><p id="pairText"></p>
 <p id="pairCode" aria-label="Mã so khớp"></p>
-<ol class="todo"><li>Mở web VPS, vào mục <b>NAS</b>.</li><li>Ở phần <b>Chờ duyệt</b>, so mã với mã trên.</li><li>Hai mã giống nhau thì bấm <b>Mã khớp, duyệt</b>. Khác nhau thì từ chối.</li></ol>
+<ol class="todo"><li>Mở web VPS, vào mục <b>Gateway</b>.</li><li>Ở phần <b>Chờ duyệt</b>, so mã với mã trên.</li><li>Hai mã giống nhau thì bấm <b>Mã khớp, duyệt</b>. Khác nhau thì từ chối.</li></ol>
 <p>Trang này tự tiếp tục sau khi bạn duyệt. Tải lại trang cũng không mất yêu cầu.</p>
 <div class="actions"><button data-back="start">Quay lại</button></div></section>
 
@@ -102,7 +102,7 @@ function fill(draft) {
   $("port").value = draft.port ?? 9555; $("key").value = "";
   $("sync_interval").value = Math.max(1, draft.sync_interval ?? 2); $("persistent_keepalive").value = draft.persistent_keepalive ?? 2;
   $("role").value = draft.role === "dual" ? "dual" : "gateway";
-  $("keyHint").textContent = draft.has_key ? "Đã có khóa. Để trống để dùng tiếp." : "Khóa hiện ở web VPS, mục NAS.";
+  $("keyHint").textContent = draft.has_key ? "Đã có khóa. Để trống để dùng tiếp." : "Khóa hiện ở web VPS, mục Gateway.";
   for (const o of $("selection").options) if (o.value === `${draft.interface}|${draft.wg_ip}`) o.selected = true;
 }
 // The address is a suggestion: anything the user typed is never replaced.
@@ -117,7 +117,7 @@ async function look() {
   facts([mine, [r.tunnel.state === "ok" ? "ok" : "warn", "Tunnel tới VPS", r.tunnel.text]]);
   if (r.controller && !edited) { $("controller").value = r.controller; $("port").value = r.port; }
   $("addressHint").textContent = r.controller && r.controller === $("controller").value.trim() ? "Có Controller đang trả lời ở địa chỉ này. Hãy kiểm tra đúng VPS của bạn rồi gửi."
-    : edited ? "" : "Không tự tìm thấy Controller. Hãy nhập IP và port, xem ở web VPS, mục NAS.";
+    : edited ? "" : "Không tự tìm thấy Controller. Hãy nhập IP và port, xem ở web VPS, mục Gateway.";
 }
 async function load() {
   info = await call("state");

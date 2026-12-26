@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import threading
@@ -23,6 +24,7 @@ SECRET = ('config', 'previous')  # They hold the registration key.
 STATE = Path(os.environ.get('NAS_STATE_DIR', '/state'))  # One interface.
 ROOT = Path(os.environ.get('NAS_ROOT', STATE))  # The whole container.
 COOKIE = 'nas_agent_session'  # Browsers send it to every port of this host.
+SESSION_SECONDS = 12 * 3600
 LOG_ROWS = 500
 CANDIDATE = None  # Set only by the installer, before the agent is configured.
 SCHEMA = '''
@@ -58,9 +60,22 @@ def manager():
     return data
 
 
+def _session_mark(session, end):
+    """Tied to the present password: a new one ends every session."""
+    return hmac.new(session.encode(), ('%s:%s' % (end, manager()['auth']['hash'])).encode(), hashlib.sha256).hexdigest()
+
+
+def new_session(session):
+    end = int(time.time()) + SESSION_SECONDS
+    return '%d.%s' % (end, _session_mark(session, end))
+
+
 def session_ok(cookies, session):
-    values = dict(p.strip().partition('=')[::2] for p in cookies.split(';'))
-    return bool(session) and hmac.compare_digest(values.get(COOKIE, '').encode(), session.encode())
+    """Every page of this program can check it: they share the secret, not a list."""
+    end, _, mark = dict(p.strip().partition('=')[::2] for p in cookies.split(';')).get(COOKIE, '').partition('.')
+    if not session or not re.fullmatch('[0-9]{1,12}', end) or int(end) < time.time() or not manager():
+        return False
+    return hmac.compare_digest(mark.encode(), _session_mark(session, end).encode())
 
 
 def connect():
@@ -267,32 +282,69 @@ def _derive(password, salt):
 GUESS_LOCK = threading.Lock()  # One slow hash at a time, also under a password attack.
 
 
+class TooMany(ValueError):
+    pass
+
+
+class Guesses:
+    """Wrong passwords of the last minute. Asked and told under GUESS_LOCK."""
+    def __init__(self, limit):
+        self.limit, self.wrong = limit, {}
+
+    def full(self, source=''):
+        now = time.monotonic()
+        self.wrong = {k: v for k, v in self.wrong.items() if v[1] > now}
+        return self.wrong.get(source, (0, 0))[0] >= self.limit
+
+    def add(self, source=''):
+        self.wrong[source] = (self.wrong.get(source, (0, 0))[0] + 1, time.monotonic() + 60)
+
+
+GUESSES = Guesses(5)  # For each address, on the sign-in page.
+
+
 class Login:
     """Check a Basic header. `expected` returns the only header value to accept, so
     the existing pages keep comparing the header themselves."""
     def __init__(self, auth):
         self.auth = auth
         self.accepted = None
+        self.guesses = Guesses(10)
+
+    def use(self, auth):
+        """The account as it is now: the password may have changed."""
+        with GUESS_LOCK:
+            if auth != self.auth:
+                self.auth, self.accepted = auth, None
 
     def _matches(self, username, password):
         good = hmac.compare_digest(_derive(password, self.auth['salt']), self.auth['hash'])
         return hmac.compare_digest(username.encode(), self.auth['username'].encode()) and good
 
-    def check(self, username, password):
+    def check(self, username, password, source=''):
+        """Five wrong tries lock that address for a minute."""
         with GUESS_LOCK:
-            return self._matches(username, password)
+            if GUESSES.full(source):
+                raise TooMany('Sai quá nhiều lần. Hãy thử lại sau một phút.')
+            if len(password) <= 128 and self._matches(username, password):
+                GUESSES.wrong.pop(source, None)
+                return True
+            GUESSES.add(source)
+            return False
 
     def expected(self, header):
+        """The header that was right before stays right while others guess."""
         with GUESS_LOCK:
             if self.accepted is not None and hmac.compare_digest(header.encode(), self.accepted.encode()):
                 return self.accepted
             try:
-                if not header.startswith('Basic ') or len(header) > 1024:
+                if not header.startswith('Basic ') or len(header) > 1024 or self.guesses.full():
                     raise ValueError
                 username, _, password = base64.b64decode(header[6:], validate=True).decode().partition(':')
                 if self._matches(username, password):
                     self.accepted = header
                     return header
+                self.guesses.add()
             except ValueError:
                 pass
             return 'Basic ' + secrets.token_hex(32)

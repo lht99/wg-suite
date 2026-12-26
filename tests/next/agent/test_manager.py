@@ -40,6 +40,17 @@ class ManagerTests(unittest.TestCase):
         with self.assertRaises(manager.Invalid):
             self.account(code=first)
 
+    def test_change_password(self):
+        self.account()
+        with patch.object(store, 'GUESSES', store.Guesses(5)):
+            for form in ({'old': 'sai', 'password': 'matkhau-456'}, {'old': 'matkhau-123', 'password': 'ngan'}, {}):
+                with self.assertRaises(manager.Invalid, msg=form):
+                    manager.change_password(form, '10.0.0.5')
+            manager.change_password({'old': 'matkhau-123', 'password': 'matkhau-456'}, '10.0.0.5')
+            manager.check_password('admin', 'matkhau-456', '10.0.0.5')
+            with self.assertRaises(manager.Invalid):
+                manager.check_password('admin', 'matkhau-123', '10.0.0.5')
+
     def test_code_changes_after_ten_failures(self):
         first = manager.CODE
         for _ in range(10):

@@ -36,7 +36,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 .gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
 </style></head><body><main>
 <header><h1>WG Controller <small id="appVersion" style="font-size:14px;font-weight:400;color:#aab9ce"></small></h1><button class="quiet" id="logout" hidden>Đăng xuất</button></header>
-<nav id="nav" class="tabs" aria-label="Mục chính" hidden><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/settings#agents" data-tab="agents">NAS <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
+<nav id="nav" class="tabs" aria-label="Mục chính" hidden><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
 <div id="blockedBox" class="enrollBanner" role="alert" hidden></div>
 <a id="enrollBanner" class="enrollBanner" href="#agents" hidden></a>
 <div id="error" role="alert" hidden></div><div id="saved" role="status" hidden></div>
@@ -84,7 +84,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 </div>
 
 <div data-step="done" hidden>
-<section id="issue" data-view="add"><p><a href="/#peers">← Danh sách thiết bị</a></p><h2 id="addTitle">Thêm thiết bị</h2><p id="addText">Cho điện thoại, máy tính. Muốn kết nối NAS thì vào mục <a href="#agents">NAS</a>.</p>
+<section id="issue" data-view="add"><p><a href="/#peers">← Danh sách thiết bị</a></p><h2 id="addTitle">Thêm thiết bị</h2><p id="addText">Cho điện thoại, máy tính. Muốn kết nối NAS thì vào mục <a href="#agents">Gateway</a>.</p>
 <div class="half"><label>Tên thiết bị<input id="peer_label" maxlength="60" placeholder="Ví dụ Điện thoại của Lan"><small>Để trống thì tự đặt một tên, sửa lại được sau.</small></label>
 <label>IP cấp cho máy này<input id="peer_ip"><small id="ipHint">Để nguyên để dùng IP trống tiếp theo.</small></label></div>
 <label id="nasBox">Đi Internet qua gateway nào?<select id="peer_gateway" style="display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4"></select><small id="gatewayHint"></small></label>
@@ -93,7 +93,8 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div id="othersBox"><label style="margin-bottom:6px">Các gateway khác thiết bị được kết nối</label><div id="others" class="stack" style="gap:6px"></div><p class="hint" style="margin-bottom:14px">Config có đủ các gateway này, chỉ với IP nội bộ của chúng. Muốn đổi đường ra Internet trên điện thoại thì chuyển 0.0.0.0/0 sang peer khác.</p></div>
 <div id="throughBox"><label>Dải mạng đi qua gateway này<input id="peer_through" value="0.0.0.0/0" spellcheck="false"><small>0.0.0.0/0 là mọi truy cập Internet. Chỉ cần vào mạng nhà thì nhập dải LAN, ví dụ 192.168.1.0/24. Đây là AllowedIPs ghi trong config của thiết bị; gateway được báo để hiển thị.</small></label></div>
 <label>DNS<input id="peer_dns" spellcheck="false"><small id="dnsHint"></small></label>
-<details id="allowedBox"><summary>Tùy chọn: dải mạng đi qua VPS</summary><label>Dải mạng đi qua VPS<input id="peer_allowed"><small>Mặc định chỉ dải VPN.</small></label>
+<details id="allowedBox"><summary>Tùy chọn: dải mạng đi qua VPS, port của thiết bị</summary><label>Dải mạng đi qua VPS<input id="peer_allowed"><small>Mặc định chỉ dải VPN.</small></label>
+<label id="listenBox">Port UDP của thiết bị<input id="peer_listen" inputmode="numeric" placeholder="Tự chọn"><small>Để trống thì ứng dụng WireGuard tự chọn, hợp với điện thoại và laptop. Chỉ đặt khi router ở nơi đó chuyển tiếp một port cố định tới máy này.</small></label>
 </details>
 <div class="actions stay"><button id="peer_save">Chỉ lưu</button><button class="main" id="peer_create">Lưu và tạo QR</button></div>
 <dialog id="peer_result" aria-labelledby="peer_result_title"><div class="frame"><div class="top"><h3 id="peer_result_title"></h3><button id="peer_close" type="button">Đóng</button></div><div id="peer_result_body"></div></div></dialog>
@@ -123,6 +124,9 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div class="half"><label>Đặt mật khẩu cho file<input id="backupPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự. Quên mật khẩu này thì không mở được file.</small></label><label>Nhập lại<input id="backupAgain" type="password" autocomplete="new-password"></label></div>
 <p id="backupNote" class="warn" hidden></p><div class="actions"><button id="backupGo">Tải bản sao lưu</button></div>
 </section>
+<section data-view="system" data-step="done" id="sysAccount" hidden><h2>Tài khoản</h2><details id="passwordBox"><summary>Đổi mật khẩu</summary><label>Mật khẩu hiện tại<input id="oldPassword" type="password" autocomplete="current-password"></label>
+<div class="half"><label>Mật khẩu mới<input id="newPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự. Các trình duyệt khác phải đăng nhập lại.</small></label><label>Nhập lại mật khẩu mới<input id="newAgain" type="password" autocomplete="new-password"></label></div>
+<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details></section>
 <section data-view="system" data-step="done" id="sysRelease" hidden><h2>Phiên bản</h2><p id="releaseText"></p><p id="releaseOffer"></p><div id="releaseReady"></div><div class="actions"><button id="releaseCheck">Kiểm tra bản mới</button></div></section>
 <div data-step="install done" data-view="system" hidden><section id="connection"><h2 id="connectionTitle">3. Kết nối</h2>
 <div class="half"><label>Địa chỉ công khai của VPS<input id="public_host"><small id="hostHint">Agent dùng địa chỉ này để tới Controller.</small></label>
@@ -349,7 +353,7 @@ async function startEdit() {
   $("addTitle").textContent = `Sửa ${editing.label || "thiết bị"} · ${ip}`; $("addText").textContent = editing.managed ? "Máy này tự nhận thay đổi sau vài giây, không cần QR." : "Lưu xong phải quét lại QR hoặc tải lại config trên thiết bị. Nếu đổi IP, thiết bị mất kết nối cho tới khi dùng config mới.";
   $("ipHint").textContent = "IP mới phải còn trống. Quyền và dải mạng đang có được chuyển sang IP mới."; $("peer_create").hidden = !!editing.managed; $("peer_create").textContent = "Lưu và tạo QR mới"; $("peer_save").classList.toggle("main", !!editing.managed);
   skipped.clear(); for (const g of nas) if (!s.gateways.includes(g.wg_ip)) skipped.add(g.wg_ip);
-  $("peer_label").value = editing.label; $("peer_gateway").value = s.gateway; $("peer_through").value = s.through || "0.0.0.0/0"; $("peer_allowed").value = s.allowed; $("peer_relay").checked = !!s.relay; if (!s.gateway) $("peer_mode").value = s.allowed === "0.0.0.0/0" ? "all" : s.allowed === network ? "vpn" : "custom"; gatewayChanged(); $("peer_dns").value = s.dns;
+  $("peer_label").value = editing.label; $("peer_gateway").value = s.gateway; $("peer_through").value = s.through || "0.0.0.0/0"; $("peer_allowed").value = s.allowed; $("peer_relay").checked = !!s.relay; $("peer_listen").value = s.listen || ""; $("listenBox").hidden = !!editing.managed; if (!s.gateway) $("peer_mode").value = s.allowed === "0.0.0.0/0" ? "all" : s.allowed === network ? "vpn" : "custom"; gatewayChanged(); $("peer_dns").value = s.dns;
 }
 let defaultGateway = "";
 const called = g => g.label || g.machine || "Gateway";  // NAS or Windows until it gets a name.
@@ -388,11 +392,11 @@ $("peer_close").onclick = () => $("peer_result").close();
 $("peer_result").onclose = () => { $("peer_result_body").replaceChildren(); if (editing) location.assign("/#peers"); };
 const savePeer = (button, show) => busy(button, "Đang lưu…", async () => {
   const target = editing ? {wg_ip: editing.wg_ip, public_key: editing.public_key, new_ip: $("peer_ip").value} : {wg_ip: $("peer_ip").value === $("peer_ip").dataset.free ? "" : $("peer_ip").value};
-  const p = await call(editing ? "change-peer" : "create-peer", {...target, label: $("peer_label").value, gateway: $("peer_gateway").value, gateways: nas.map(g => g.wg_ip).filter(ip => !skipped.has(ip)), gateway_allowed: $("peer_through").value, allowed: allowedNow(), dns: $("peer_dns").value, relay: $("peer_relay").checked});
+  const p = await call(editing ? "change-peer" : "create-peer", {...target, label: $("peer_label").value, gateway: $("peer_gateway").value, gateways: nas.map(g => g.wg_ip).filter(ip => !skipped.has(ip)), gateway_allowed: $("peer_through").value, allowed: allowedNow(), dns: $("peer_dns").value, relay: $("peer_relay").checked, listen: $("peer_listen").value.trim()});
   if (show && !p.managed) { $("peer_result_title").textContent = `${p.label} · ${p.wg_ip}`; $("peer_result_body").replaceChildren(...peerConfigNodes(p, "Quét bằng ứng dụng WireGuard, hoặc tải file. Mở lại được bất cứ lúc nào ở mục Thiết bị.")); $("peer_result").showModal(); }
   if (editing) { Object.assign(editing, p); $("addTitle").textContent = `Sửa ${p.label} · ${p.wg_ip}`; done(p.managed ? "Đã lưu. Máy đó tự cập nhật sau vài giây." : "Đã lưu và báo cho gateway. Thiết bị CHƯA đổi cho tới khi quét lại QR; mở QR ở mục Thiết bị."); return issued(); }
   done(`Đã tạo ${p.label} · ${p.wg_ip}.` + (show ? "" : " Mở QR ở mục Thiết bị khi cần."));
-  $("peer_label").value = ""; $("peer_relay").checked = false; dnsTyped = false; skipped.clear(); $("peer_gateway").value = usual(); await issued();
+  $("peer_label").value = $("peer_listen").value = ""; $("peer_relay").checked = false; dnsTyped = false; skipped.clear(); $("peer_gateway").value = usual(); await issued();
 });
 $("peer_create").onclick = () => savePeer($("peer_create"), true); $("peer_save").onclick = () => savePeer($("peer_save"), false);
 async function makeInterface() {
@@ -542,7 +546,7 @@ $("moveGo").onclick = () => busy($("moveGo"), "Đang nhập…", async () => {
 for (const b of document.querySelectorAll("[data-jump]")) b.onclick = () => $(b.dataset.jump).scrollIntoView({behavior: "smooth"});
 async function joined() {
   const get = async path => { const r = await fetch("/admin/v1/" + path, {headers: {"X-Admin-Request": "1"}}); if (!r.ok) throw new Error(); return r.json(); };
-  const [health, known] = await Promise.all([get("health"), get("peers")]), recent = (value, limit) => value != null && value <= limit;
+  const [health, known, {ports}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
   $("nasList").replaceChildren(...health.gateways.map(g => {
     const row = el("div", undefined, "request nasRow"), info = el("div"), open = el("a", "Xem thiết bị và quyền", "button"), peer = known.peers.find(p => p.wg_ip === g.wg_ip), label = peer?.label, version = g.agent_version || "", machine = version.endsWith("-win") ? "Windows" : version ? "NAS" : "";
     const online = recent(g.peer_report_age_seconds, 10) || recent(health.controller_snapshot_age_seconds, 120) && recent(g.export_age_seconds, 60) || recent(health.runtime_age_seconds, 120) && recent(g.ack_age_seconds, 90);
@@ -551,7 +555,12 @@ async function joined() {
     open.href = "/#peers"; open.onclick = () => sessionStorage.setItem("nas", g.wg_ip); info.append(el("b", label || (machine ? machine + " chưa đặt tên" : "Chưa đặt tên")), el("small", [g.wg_ip, machine && "máy " + machine, version ? "bản " + version.replace("-win", "") : "chưa rõ phiên bản"].filter(Boolean).join(" · ")), el("small", online ? "● Đang kết nối" : "Chưa thấy kết nối gần đây", online ? "ok" : "warn"), ...(g.online_client_count == null ? [] : [el("small", `${g.online_client_count} thiết bị đang kết nối`)]));
     if (version && parseInt(version, 10) < parseInt(serverVersion(), 10)) info.append(el("small", `Có bản ${serverVersion()}: ` + (machine === "Windows" ? parseInt(version, 10) === 104 ? "tạo gói Windows bên dưới rồi chạy Install.cmd trên máy đó" : "bấm Cập nhật trên trang của máy đó" : "đổi dòng image trong stack của NAS"), "warn"));
     const rename = el("button", label ? "Đổi tên" : "Đặt tên"); rename.disabled = !peer; rename.onclick = () => { const next = prompt(`Tên cho ${g.wg_ip}, ví dụ: NAS nhà, PC văn phòng`, label || ""); if (next !== null) busy(rename, "Đang lưu…", async () => { await call("name-machine", {wg_ip: g.wg_ip, public_key: peer.public_key, label: next}); await issued(); await joined(); done("Đã đổi tên."); }); };
-    const side = el("div"); side.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap"; side.append(mark, rename, open); row.append(info, side); return row;
+    const udp = ports[g.wg_ip], port = el("button", "Đổi port UDP"); port.hidden = !udp;
+    if (udp) {
+      info.append(el("small", udp.waiting ? `UDP ${udp.port}, đang đổi sang ${udp.waiting}…` : `UDP ${udp.port}`)); if (udp.problem) info.append(el("small", "Chưa đổi được port: " + udp.problem, "warn"));
+      port.onclick = () => { const next = prompt(`Port UDP mới cho ${label || g.wg_ip} (1024 đến 65535)\n\nKết nối ngắt vài giây. Nếu router ở đó chuyển tiếp port ${udp.port} thì phải sửa cả ở router. Không liên lạc được qua port mới thì máy đó tự quay về port cũ sau 2 phút.`, udp.waiting || udp.port); if (next !== null && next.trim() !== String(udp.port)) busy(port, "Đang gửi…", async () => { await call("gateway-port", {wg_ip: g.wg_ip, port: next.trim()}); await joined(); done("Đã gửi yêu cầu đổi port. Máy đó đổi trong vài giây."); }); };
+    }
+    const side = el("div"); side.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap"; side.append(mark, rename, port, open); row.append(info, side); return row;
   }), ...(health.gateways.length ? [] : [el("p", "Chưa có NAS nào.")]));
 }
 async function load() {
@@ -567,12 +576,12 @@ async function load() {
     timer = setInterval(async () => { if (!$("movePanel").hidden && !(await moveWatch().catch(() => true))) location.assign("/settings#system"); else if (!$("movePanel").hidden) { const s = await call("state").catch(() => null); if (s?.step === "done") location.assign("/settings#system"); } }, 3000);
     if (await moveWatch()) return; return scan();
   }
-  await overview(true); await issued(); await wgInfo(); await requests(); await startEdit(); moveShow().catch(() => {}); call("release").then(releaseShow).catch(() => {}); joined().catch(() => {});
+  await Promise.all([overview(true), issued().then(() => Promise.all([wgInfo(), requests()]))]); await startEdit(); moveShow().catch(() => {}); call("release").then(releaseShow).catch(() => {}); joined().catch(() => {});
   timer = setInterval(live, 5000);
 }
 async function openAgents() {  // The next step after the installation.
   if (location.pathname !== "/settings") return location.assign("/settings#add");
-  location.hash = "#add"; await load(); done("Đã cài xong. Thêm thiết bị đầu tiên bên dưới, hoặc vào mục NAS để kết nối NAS.");
+  location.hash = "#add"; await load(); done("Đã cài xong. Thêm thiết bị đầu tiên bên dưới, hoặc vào mục Gateway để kết nối NAS.");
 }
 async function reopened(isPublic) {  // The web listener restarts after its own settings change.
   await new Promise(r => setTimeout(r, 1500));
@@ -586,6 +595,11 @@ $("create").onclick = () => busy($("create"), "Đang tạo…", async () => {
   await call("account", {code: $("code").value, username: $("username").value, password: $("password").value}); await load();
 });
 $("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value}); $("loginPassword").value = ""; if (["/install", "/settings"].includes(location.pathname)) await load(); else location.reload(); });
+$("changePassword").onclick = () => busy($("changePassword"), "Đang đổi…", async () => {
+  if ($("newPassword").value !== $("newAgain").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
+  await call("password", {old: $("oldPassword").value, password: $("newPassword").value});
+  for (const id of ["oldPassword", "newPassword", "newAgain"]) $(id).value = ""; $("passwordBox").open = false; done("Đã đổi mật khẩu.");
+});
 $("logout").onclick = () => busy($("logout"), "Đang thoát…", async () => { await call("logout", {}); location.assign("/"); });
 $("scan").onclick = () => busy($("scan"), "Đang quét…", scan);
 $("check").onclick = () => busy($("check"), "Đang kiểm tra…", async () => { await makeInterface(); const r = await call("check", form()); steps(r.steps); done("Kiểm tra đạt. Bấm Lưu và chạy để cài."); });

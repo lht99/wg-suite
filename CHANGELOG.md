@@ -1,5 +1,20 @@
 # Thay đổi
 
+## 106
+
+- **Trang Controller mở nhanh hơn**, nhất là khi VPS ở xa: dùng lại kết nối, nén trang, trình duyệt nhớ mã của trang, và hỏi VPS nhiều việc cùng lúc.
+- **Đổi port UDP của gateway từ Controller**: mục Gateway → **Đổi port UDP**. Agent bản 106 tự đổi sau vài giây; không liên lạc được qua port mới thì sau 2 phút tự quay về port cũ.
+  Chỉ với interface do agent tạo. Router có chuyển tiếp port thì vẫn phải sửa ở router.
+- Khi thêm, sửa thiết bị có ô **Port UDP của thiết bị** trong phần Tùy chọn. Để trống thì ứng dụng WireGuard tự chọn như trước.
+- Windows: đổi port thì Windows Firewall được mở cho port mới ngay, không phải đợi khởi động lại agent.
+- Mục **NAS** trong menu đổi tên thành **Gateway**.
+- Bảo mật:
+  - **Đổi mật khẩu** trên trang Controller (Cài đặt → Tài khoản) và trang agent. Đổi xong, các trình duyệt khác phải đăng nhập lại.
+  - Trang agent khóa một phút sau 5 lần sai mật khẩu, phiên đăng nhập hết hạn sau 12 giờ, có nút Đăng xuất. Mật khẩu tạo mới từ 10 ký tự; mật khẩu đang có vẫn dùng được.
+  - Trang Controller mở qua proxy: không thể giả địa chỉ để thử mật khẩu nhiều lần hơn.
+  - Một máy không thể chiếm hết kết nối của trang web.
+  - Mọi test chạy trên GitHub trước khi phát hành; các công cụ dùng để build được ghim đúng phiên bản.
+
 ## 105
 
 - **Nút Cập nhật của Windows có trở lại.** Khi VPS đã lên bản mới, Tổng quan của agent Windows hiện nút **Cập nhật**: tải gói từ Controller, kiểm tra chữ ký rồi tự cài.

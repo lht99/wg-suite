@@ -18,11 +18,11 @@ def sub(path, *pairs):
 
 
 def rename(path):
-    """The pages talk about this computer; the menu on the VPS is still called NAS."""
+    """The pages talk about this computer."""
     text = path.read_bytes().decode()
-    text = text.replace('mục <b>NAS</b>', 'mục <b>\0</b>').replace('mục NAS', 'mục \0').replace('NAS Agent', 'Windows Agent')
+    text = text.replace('NAS Agent', 'Windows Agent')
     text = re.sub(r'(^|[.!?>"\'`]\s*)NAS\b', r'\1Máy Windows', text, flags=re.M)
-    text = re.sub(r'\bNAS\b', 'máy Windows', text).replace('\0', 'NAS').replace('trong DSM', 'trong Windows')
+    text = re.sub(r'\bNAS\b', 'máy Windows', text).replace('trong DSM', 'trong Windows')
     path.write_bytes(text.replace('Kiểm tra container còn chạy.', 'Kiểm tra tác vụ WG-Agent trong Task Scheduler.').replace('log container', 'file log').encode())
 
 
@@ -38,7 +38,8 @@ assert not missing, missing
 
 NUMBER = re.search(r"^VERSION = '(\d+)'", (SUITE / 'common' / 'version.py').read_text(encoding='utf-8'), re.M)[1]
 sub(OUT / 'version.py', ("VERSION = '%s'" % NUMBER, "VERSION = '%s-win'" % NUMBER))
-sub(OUT / 'wg_tunnel.py', ("def quick(action, path):\n", "def quick(action, path):\n    wg_forward.forget(path.stem)\n"),
+sub(OUT / 'wg_tunnel.py', ('    """Windows opens its firewall here."""\n', '    """The rule of the earlier port is replaced."""\n    import win\n    try:\n        win.open_port(name, port)\n    except (OSError, subprocess.SubprocessError) as exc:\n        print("LỖI: không mở được Windows Firewall: " + type(exc).__name__, flush=True)\n'),
+    ("def quick(action, path):\n", "def quick(action, path):\n    wg_forward.forget(path.stem)\n"),
     ('Hãy tạo interface bằng công cụ đang dùng (ví dụ WGDashboard) rồi quét lại.', 'Hãy cài WireGuard cho Windows từ wireguard.com rồi thử lại.'),
     ('Nhân hệ điều hành của máy này có thể chưa hỗ trợ WireGuard. ', ''),
     ("'Không tạo được rule forward và NAT cho %s. Kiểm tra iptables của máy.'", "'Không bật được chia sẻ mạng cho %s.'"))
@@ -60,7 +61,7 @@ text = text[:start] + '''def claim_interface(name):
 ''' + text[end:]
 runner.write_bytes(text.encode())
 sub(runner, ('import fcntl\n', 'import msvcrt\n'), ('    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n', '    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)\n'),
-    ('import store\nimport wg_tunnel\n', 'import store\nimport wg_forward\nimport wg_tunnel\nimport win\n'),
+    ('import suite\nimport wg_tunnel\n', 'import suite\nimport wg_forward\nimport wg_tunnel\nimport win\n'),
     ('import nas_gateway_rules\nimport nas_rule_inventory\n', ''),
     ('            if self.path == "/gateway/rules":\n                return nas_rule_inventory.post(self, expected, STATE, agent.cfg, MODE)\n            if self.path == "/gateway":\n                return nas_gateway_rules.post(self, expected, STATE, agent.cfg, MODE)\n', ''),
     ('            if path == "/gateway":\n                return nas_gateway_rules.page(self, agent.cfg, STATE, MODE)\n            if path == "/gateway/rules":\n                return nas_rule_inventory.page(self, STATE, agent.cfg, MODE)\n', ''),

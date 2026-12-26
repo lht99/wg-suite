@@ -100,7 +100,7 @@ class SetupTests(unittest.TestCase):
                 return e.code, e.read()
 
     def unlock(self):
-        self.cookie = store.COOKIE + '=session'
+        self.cookie = store.COOKIE + '=' + store.new_session('session')
 
     def test_login_is_required(self):
         for path in ('/install/test', '/install/save', '/install/import', '/install/cancel'):

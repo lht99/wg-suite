@@ -238,6 +238,10 @@ def listen_port(path):
     return int(found[1]) if found else 0
 
 
+def port_changed(name, port):
+    """Windows opens its firewall here."""
+
+
 def change_port(folder, name, port):
     """New listen port, without taking the interface down."""
     path = saved(folder).get(name)
@@ -260,6 +264,7 @@ def change_port(folder, name, port):
         except (OSError, subprocess.SubprocessError):
             pass
         raise Failed('Không đổi được port của %s. Đã giữ port cũ.' % name) from None
+    port_changed(name, port)
 
 
 def stop_all(folder):

@@ -101,5 +101,19 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(suite.leftovers(suite.read()), [])
 
 
+class WebServerTests(unittest.TestCase):
+    def test_one_visitor_cannot_take_every_thread(self):
+        server = suite.WebServer(('127.0.0.1', 0), None, bind_and_activate=False)
+        self.addCleanup(server.server_close)
+        begun, refused = [], []
+        with patch.object(suite.ThreadingHTTPServer, 'process_request', lambda self, request, address: begun.append(address[0])), \
+             patch.object(server, 'shutdown_request', refused.append):
+            for source, times in (('203.0.113.5', 40), ('127.0.0.1', 60), ('203.0.113.6', 5)):
+                for n in range(times):
+                    server.process_request(source, (source, n))
+        self.assertEqual([begun.count(s) for s in ('203.0.113.5', '127.0.0.1', '203.0.113.6')], [32, 60, 5])
+        self.assertEqual(refused, ['203.0.113.5'] * 8)
+
+
 if __name__ == '__main__':
     unittest.main()

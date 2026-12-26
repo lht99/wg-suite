@@ -155,7 +155,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '<section class="panel"><div class="head"><h2>Nhật ký gần nhất</h2><small>' + str(len(log_rows))
         + ' / 100 sự kiện · Mới nhất trước</small></div><div id="live-logs">' + table(['Thời gian', 'Sự kiện'], log_rows, 'logs')
         + '</div></section></main><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
-        'const r=await fetch("/console",{cache:"no-store"});if(!r.ok)return;'
+        'const r=await fetch("/console",{cache:"no-store"});if(r.status===401)return top.location.assign("/");if(!r.ok)return;'
         'const doc=new DOMParser().parseFromString(await r.text(),"text/html");'
         'for(const id of ["live-update","live-link","live-chain","live-stats","live-peers","live-logs"]){const a=document.getElementById(id),b=doc.getElementById(id);'
         'if(!a||!b||a.innerHTML===b.innerHTML||(id==="live-peers"&&selecting(a)))continue;const held=a.contains(document.activeElement)&&document.activeElement.closest("tr[data-key]")?.dataset.key;'

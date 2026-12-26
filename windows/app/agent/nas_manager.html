@@ -40,14 +40,14 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <p>Trình cài đã mở sẵn trang này kèm mã. Nếu ô mã đang trống, mở PowerShell bằng quyền Administrator và chạy lệnh này; 8 số cuối là mã.</p><div id="codeCommand"></div>
 <p>Mã được in lại mỗi 5 phút và mất hiệu lực khi tạo xong tài khoản.</p></details>
 <label>Tên đăng nhập<input id="username" autocomplete="username" value="admin"></label>
-<div class="half"><label>Mật khẩu<input id="password" type="password" autocomplete="new-password"><small>Ít nhất 8 ký tự, không dấu.</small></label>
+<div class="half"><label>Mật khẩu<input id="password" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự, không dấu.</small></label>
 <label>Nhập lại mật khẩu<input id="again" type="password" autocomplete="new-password"></label></div>
 <div class="actions"><span></span><button class="main" id="create">Tạo tài khoản</button></div></section>
 <section data-step="login" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>Windows Agent</b><small class="where" data-where="Máy Windows"></small></div></div><label>Tên đăng nhập<input id="loginName" autocomplete="username"></label>
 <label>Mật khẩu<input id="loginPassword" type="password" autocomplete="current-password"></label>
 <div class="actions"><span></span><button class="main" id="login">Đăng nhập</button></div></section>
 <section data-step="interfaces" id="managedBox" hidden style="margin-bottom:16px"><h2>Đang quản lý</h2><div class="stack" id="managed"></div></section>
-<section data-step="interfaces" hidden><div class="head"><h2>Kết nối với VPS</h2><button id="scan">Quét lại</button></div>
+<section data-step="interfaces" hidden style="margin-bottom:16px"><div class="head"><h2>Kết nối với VPS</h2><button id="scan">Quét lại</button></div>
 <div class="stack ways"><label class="option"><input type="radio" name="way" value="use"><span><b>Dùng interface có sẵn</b><small>Tunnel đang bật trong ứng dụng WireGuard. IP và khóa giữ nguyên.</small></span></label>
 <label class="option"><input type="radio" name="way" value="new"><span><b>Tạo interface mới</b><small>VPS cấp IP, máy Windows tự tạo. Interface đang có vẫn chạy như cũ.</small></span></label></div>
 <label class="option" id="wayClientBox" hidden style="margin-bottom:16px"><input type="radio" name="way" value="client"><span><b>Chỉ làm client</b><small>Máy này dùng VPN. Các peer được tự thêm và cập nhật theo Controller, không có thiết bị nào đi qua máy này.</small></span></label>
@@ -60,8 +60,11 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="joinForward" checked style="width:20px;height:20px;margin:2px 0 0;flex:none"><span>Chia sẻ mạng của máy này. Thiết bị đi được vào mạng LAN và ra Internet qua máy này. Bỏ chọn thì thiết bị chỉ tới được chính máy này.</span></label></details>
 <button id="join" class="main">Gửi yêu cầu tới VPS</button></div></section>
 <section data-step="join" hidden><h2>Chờ bạn duyệt trên VPS</h2><p id="joinText"></p><p id="joinCode" style="font-size:40px;letter-spacing:.1em;color:#e4eaf4;text-align:center;margin:4px 0 14px"></p>
-<p>Mở web VPS, vào mục <b>NAS</b>, phần <b>Chờ duyệt</b>. Hai mã giống nhau thì duyệt. Máy Windows sẽ tự tạo interface rồi chạy tiếp.</p>
+<p>Mở web VPS, vào mục <b>Gateway</b>, phần <b>Chờ duyệt</b>. Hai mã giống nhau thì duyệt. Máy Windows sẽ tự tạo interface rồi chạy tiếp.</p>
 <div class="actions"><button id="joinBack">Quay lại</button></div></section>
+<section data-step="interfaces" hidden><h2>Tài khoản</h2><details id="passwordBox"><summary>Đổi mật khẩu</summary><label>Mật khẩu hiện tại<input id="oldPassword" type="password" autocomplete="current-password"></label>
+<div class="half"><label>Mật khẩu mới<input id="newPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự, không dấu. Các trình duyệt khác phải đăng nhập lại.</small></label><label>Nhập lại mật khẩu mới<input id="newAgain" type="password" autocomplete="new-password"></label></div>
+<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
 <section id="suite" hidden style="margin-top:16px"></section>
 </main><script nonce="__NONCE__">
 "use strict";
@@ -232,6 +235,12 @@ $("join").onclick = () => busy($("join"), "Đang gửi…", async () => {
 });
 $("joinBack").onclick = () => busy($("joinBack"), "Đang tải…", load);
 $("scan").onclick = () => busy($("scan"), "Đang quét…", load);
+$("changePassword").onclick = () => busy($("changePassword"), "Đang đổi…", async () => {
+  if ($("newPassword").value !== $("newAgain").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
+  await call("password", {old: $("oldPassword").value, password: $("newPassword").value});
+  for (const id of ["oldPassword", "newPassword", "newAgain"]) $(id).value = ""; $("passwordBox").open = false; fail("");
+});
+$("logout").onclick = () => busy($("logout"), "Đang thoát…", async () => { await call("logout", {}); await load(); });
 for (const [field, button] of [["again", "create"], ["loginPassword", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
 const code = location.hash.match(/^#ma=(\d{8})$/); if (code) { $("code").value = code[1]; history.replaceState(null, "", location.pathname); }
 load().then(async () => {
