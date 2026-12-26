@@ -6,9 +6,10 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d); net=10.9.9.0/24
 clean() { for n in hub lap pc; do ip netns del t$n 2>/dev/null || true; done; rm -rf "$work"; }
 trap clean EXIT
+tool="$work/wg"; cp "$(command -v wg)" "$tool"  # Ubuntu lets the installed one read /etc/wireguard only.
 for n in hub lap pc; do
   ip netns add t$n; ip -n t$n link set lo up
-  wg genkey | tee "$work/$n.key" | wg pubkey > "$work/$n.pub"
+  "$tool" genkey | tee "$work/$n.key" | "$tool" pubkey > "$work/$n.pub"
 done
 link() {  # name, number: a cable between the gateway and one device
   ip link add v$1 netns thub type veth peer name eth0 netns t$1
@@ -16,9 +17,9 @@ link() {  # name, number: a cable between the gateway and one device
   ip -n t$1 addr add 192.168.$2.2/24 dev eth0; ip -n t$1 link set eth0 up
 }
 link lap 81; link pc 82
-wire() { ip -n t$1 link add wgs0 type wireguard; ip netns exec t$1 wg set wgs0 private-key "$work/$1.key" listen-port 51820; ip -n t$1 addr add $2 dev wgs0; ip -n t$1 link set wgs0 up; }
+wire() { ip -n t$1 link add wgs0 type wireguard; ip netns exec t$1 "$tool" set wgs0 private-key "$work/$1.key" listen-port 51820; ip -n t$1 addr add $2 dev wgs0; ip -n t$1 link set wgs0 up; }
 wire hub 10.9.9.2/24; wire lap 10.9.9.9/24; wire pc 10.9.9.5/24
-peer() { ip netns exec t$1 wg set wgs0 peer "$(cat "$work/$2.pub")" allowed-ips "$3" ${4:+endpoint $4} persistent-keepalive 1; }
+peer() { ip netns exec t$1 "$tool" set wgs0 peer "$(cat "$work/$2.pub")" allowed-ips "$3" ${4:+endpoint $4} persistent-keepalive 1; }
 peer hub lap 10.9.9.9/32; peer hub pc 10.9.9.5/32
 peer lap hub 10.9.9.0/24 192.168.81.1:51820              # The configuration with "through this gateway".
 peer pc hub 10.9.9.2/32 192.168.82.1:51820

@@ -1,0 +1,16 @@
+name: test
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Two devices reach each other through a gateway, with real WireGuard and firewall rules
+        run: |
+          set -o pipefail
+          sudo apt-get update -q && sudo apt-get install -yq wireguard-tools iptables
+          sudo bash tests/relay_netns.sh 2>&1 | tee relay.txt || { echo "::error::$(tail -5 relay.txt | tr '\n' ' ')"; exit 1; }
