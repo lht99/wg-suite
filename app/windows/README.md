@@ -1,4 +1,4 @@
-# WG Agent cho Windows — bản 103
+# WG Agent cho Windows — bản 104
 
 Cho máy Windows tham gia WG Controller như một NAS: xin duyệt, tự tạo tunnel, đồng bộ thiết bị, kết nối thẳng (punch) và
 chia sẻ mạng. Dùng chung lõi với agent NAS trong `app/next/agent`. VPS cần bản 75 trở lên, nên dùng 82 trở lên để punch nhanh.
@@ -13,8 +13,7 @@ Giải nén, bấm chuột phải `Install.cmd` → **Run as administrator**. C�
 tự mở trang đó. Những lần sau bấm biểu tượng **WG Agent** trên desktop. Gói tải từ web VPS (NAS → Tạo gói Windows) đã điền sẵn địa chỉ VPS. Cài lỗi thì cửa sổ ghi rõ dừng ở bước nào; chi tiết trong
 `%TEMP%\wg-agent-install.log`.
 Nâng cấp: chạy `Install.cmd` của bản mới. Cài đặt và khóa được giữ, tunnel không bị tắt.
-Từ bản 87: khi Controller lên bản mới, **Tổng quan** của agent hiện nút **Cập nhật**. Agent tải gói từ Controller, kiểm tra chữ ký rồi tự cài;
-bản mới không chạy được thì bản cũ tự chạy lại.
+**Tổng quan** của agent báo khi có bản mới. Lấy gói mới trên web VPS (NAS → Tạo gói Windows), sau khi đã nâng VPS.
 Đổi port trang web: `Install.cmd -Port 44380`.
 
 ## Nằm ở đâu

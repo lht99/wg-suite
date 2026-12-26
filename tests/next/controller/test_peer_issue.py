@@ -252,14 +252,14 @@ class IssueTests(unittest.TestCase):
         with patch.object(issue, 'gateways', return_value=warm):
             first = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'gateway_allowed': '0.0.0.0/0'})
             key = issue.listed()[0]['public_key']
-            self.assertEqual(allowed(first), ['10.8.0.0/29', '10.8.0.3/32, 0.0.0.0/0', '10.8.0.4/32'])
+            self.assertEqual(allowed(first), ['10.8.0.0/29', '10.8.0.3/32, 0.0.0.0/0, 192.168.7.7/32', '10.8.0.4/32'])
             self.assertEqual(first['config'].count('PersistentKeepalive = 25'), 2)
             self.assertEqual([(g['wg_ip'], g['internet']) for g in first['gateways']], [('10.8.0.3', True), ('10.8.0.4', False)])
             # Another default: a device that follows it moves along, also the one before with its own choice does not.
             own = issue.create(DATA, {'label': 'b', 'gateway': '10.8.0.4', 'gateways': ['10.8.0.3']})
             other = issue.listed()[0]['public_key'] if issue.listed()[0]['public_key'] != key else issue.listed()[1]['public_key']
             moved = dict(DATA, default_gateway='10.8.0.4')
-            self.assertEqual(allowed(issue.show(moved, first['wg_ip'], key)), ['10.8.0.0/29', '10.8.0.4/32, 0.0.0.0/0', '10.8.0.3/32'])
+            self.assertEqual(allowed(issue.show(moved, first['wg_ip'], key)), ['10.8.0.0/29', '10.8.0.4/32, 0.0.0.0/0', '10.8.0.3/32, 192.168.7.7/32'])
             self.assertEqual(allowed(issue.show(dict(DATA, default_gateway='10.8.0.3'), own['wg_ip'], other)), ['10.8.0.0/29', '10.8.0.4/32, 0.0.0.0/0', '10.8.0.3/32'])
             # Taken away from one gateway, and never given back by the automatic permission.
             changed = issue.change(DATA, first['wg_ip'], key, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': ['10.8.0.3']})
@@ -277,6 +277,28 @@ class IssueTests(unittest.TestCase):
             text = issue.show(dict(DATA, default_gateway='10.8.0.4'), first['wg_ip'], issue.listed()[0]['public_key'])['config']
         self.assertIn('AllowedIPs = 10.8.0.4/32, 192.168.5.0/24\n', text)
         self.assertIn('AllowedIPs = 10.8.0.3/32, 192.168.7.7/32\n', text)
+
+    def test_dns_has_its_own_way_through_the_gateway(self):
+        self.nas()
+        warm = [dict(g, endpoint='203.0.113.8:7', relay=True) for g in issue.gateways(DATA)]
+        allowed = lambda a: [p.split('AllowedIPs = ')[1].split('\n')[0] for p in a['config'].split('[Peer]')[1:]]
+        with patch.object(issue, 'gateways', return_value=warm):
+            def one(dns, through, **more):
+                return allowed(issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': ['10.8.0.3'], 'dns': dns, 'gateway_allowed': through, 'wg_ip': '10.8.0.5', **more}))[1]
+            for dns, through, expected in (('198.51.100.12', '0.0.0.0/0', '0.0.0.0/0, 198.51.100.12/32'), ('198.51.100.12', '192.168.5.0/24', '192.168.5.0/24, 198.51.100.12/32'),
+                                           ('1.1.1.1', '0.0.0.0/0', '0.0.0.0/0'), ('1.1.1.1', '192.168.5.0/24', '192.168.5.0/24, 1.1.1.1/32'), ('10.8.0.1', '0.0.0.0/0', '0.0.0.0/0')):
+                self.assertEqual(one(dns, through), '10.8.0.3/32, ' + expected)
+                peer = issue.listed()[0]
+                peer_removal.delete('wg0', peer['wg_ip'], peer['public_key'])
+                with closing(sqlite3.connect(self.path)) as con, con:
+                    for table in ('gateways', 'wg_peer_registry'):
+                        con.execute('DELETE FROM %s WHERE wg_ip=?' % table, ('10.8.0.5',))
+            # All others through the main gateway, and the default changed: the DNS server stays behind the earlier one.
+            first = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'dns': '198.51.100.12', 'relay': True})
+            answer = issue.show(dict(DATA, default_gateway='10.8.0.4'), first['wg_ip'], issue.listed()[0]['public_key'])
+        self.assertEqual(allowed(first), ['10.8.0.1/32', '10.8.0.3/32, 0.0.0.0/0, 198.51.100.12/32, 10.8.0.0/29'])
+        self.assertEqual(allowed(answer), ['10.8.0.1/32', '10.8.0.4/32, 0.0.0.0/0, 10.8.0.0/29', '10.8.0.3/32, 198.51.100.12/32'])
+        self.assertEqual(answer['settings']['through'], '0.0.0.0/0')
 
     def test_machines_can_be_told_apart(self):
         self.nas()

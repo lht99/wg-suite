@@ -2,12 +2,21 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-VERSION = '103'
+VERSION = '104'
 
 
 def clean(value):
     """A version received from another machine, or None."""
     return value if isinstance(value, str) and re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z._-]{0,15}', value) else None
+
+
+def number(value):
+    found = re.match(r'[0-9]+', value or '')
+    return int(found[0]) if found else 0
+
+
+def newer(offered, than=VERSION):
+    return number(offered) > number(than)
 
 
 def now():

@@ -87,7 +87,7 @@ def post(handler, expected, control, mode):
         data = json.loads(handler.rfile.read(size))
         if not isinstance(data, dict) or set(data) != {'action'}:
             raise ValueError('invalid body')
-        action = {'start': 'resume', 'stop': 'pause', 'restart': 'restart', 'update': 'update', 'run': 'run', 'image': 'image'}.get(data['action'])
+        action = {'start': 'resume', 'stop': 'pause', 'restart': 'restart'}.get(data['action'])
         if not action:
             raise ValueError('invalid action')
         control(action)

@@ -34,7 +34,7 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:${{ env.N }}
             ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:latest
-      # The name that the update page of the Controller looks for.
+      # The source of this version, also for people without Docker.
       - run: git archive --format=zip --prefix=wg-suite-phase$N/ -o wg-suite-phase$N.zip HEAD
       - run: gh release create "$GITHUB_REF_NAME" "wg-suite-phase$N.zip" --generate-notes
         env:

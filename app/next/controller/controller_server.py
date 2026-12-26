@@ -15,7 +15,6 @@ import mover
 from modules.agent_move import agent_move
 from modules.agent_registration import agent_export, agent_export_v3, agent_register
 from modules.agent_sync_ack import handle_ack
-from modules.agent_update import agent_update
 from modules.agent_wait import agent_wait
 from modules.client_config import client_config
 from modules.gateway_db import init_db
@@ -25,7 +24,7 @@ from modules.sync_diagnostics import SyncDiagnostics
 LIMIT, DEADLINE, MAX_OPEN, MAX_PER_SOURCE = 262144, 10, 64, 8
 COMMANDS = {
     'agent_register_v2': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
-    'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack, 'gateway_peer_cli_v1': handle_gateway_peer_cli,
+    'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack, 'gateway_peer_cli_v1': handle_gateway_peer_cli,
 }
 STATS, STATS_LOCK = SyncDiagnostics(log), threading.Lock()
 

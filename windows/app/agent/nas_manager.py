@@ -20,10 +20,6 @@ import nas_client
 import nas_install
 import nas_join
 import nas_pair
-try:
-    import program
-except ImportError:  # Windows exchanges its program in another way.
-    program = None
 from nas_interfaces import READER
 import store
 import suite
@@ -641,8 +637,6 @@ def serve():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     running = lambda: all(c.process is not None and c.process.poll() is None for c in list(CHILDREN.values()))
     suite.watch(running, STOPPING)
-    if program:
-        program.watch(running, STOPPING)
     print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
     return server
 
@@ -654,10 +648,6 @@ if __name__ == '__main__':
     waited = 0
     while not STOPPING.wait(1):
         waited += 1
-        if program and program.asked():
-            print('Khởi động lại để đổi bản', flush=True)
-            suite.RESTART.set()
-            break
         if waited % 10 == 0:
             restore()
         if waited % 300 == 0 and store.manager() is None:

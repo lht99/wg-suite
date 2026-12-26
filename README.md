@@ -19,7 +19,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:103
+    image: lht99/wg-suite:104
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped
@@ -54,9 +54,10 @@ Trên web của VPS: **NAS → Tạo gói Windows**. Máy cần có [WireGuard](
 
 ## Cập nhật
 
-- **VPS, NAS**: đổi số bản ở dòng `image:`, giữ nguyên thư mục `state`.
-- **NAS từ bản 98**: có thể bấm **Cập nhật ngay** trên trang của NAS, không cần đổi image.
-- **Windows**: bấm **Cập nhật** trên trang của agent.
+Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ báo cho bạn; nó không tự tải hay cài. Nâng VPS trước.
+
+- **VPS, NAS**: đổi số bản ở dòng `image:`, kéo lại image, giữ nguyên thư mục `state`.
+- **Windows**: trên web của VPS bấm **NAS → Tạo gói Windows**, giải nén rồi chạy `Install.cmd`. Khóa và cài đặt được giữ.
 
 Thư mục `state` chứa khóa riêng và tài khoản. Hãy giữ kín và sao lưu.
 

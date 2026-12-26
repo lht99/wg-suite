@@ -20,6 +20,10 @@ from settings import Invalid
 from wg_tunnel import new_key, public_key
 from wgenv import DATA
 
+# Reached from everywhere. Any other DNS server is taken for one in the network of the chosen gateway, also when its
+# address looks public: some home networks use such ranges.
+PUBLIC_DNS = {'1.1.1.1', '1.0.0.1', '1.1.1.2', '1.0.0.2', '1.1.1.3', '1.0.0.3', '8.8.8.8', '8.8.4.4', '9.9.9.9', '149.112.112.112', '9.9.9.10', '208.67.222.222',
+              '208.67.220.220', '94.140.14.14', '94.140.15.15'}
 TABLE = '''CREATE TABLE IF NOT EXISTS issued_peers (wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL, created INTEGER NOT NULL)'''
 SECRETS = 'issued_secrets'  # Private keys of clients made here, so that their configuration can be opened again.
@@ -365,6 +369,18 @@ def create(data, form):
     return render(data, ip, label, private, kept, members(ip, key, active), active)
 
 
+def dns_route(data, kept):
+    """The DNS server as a network of its own for the gateway, or ''. Without it the question leaves the tunnel where the
+    device is in a network that has the same range, and Windows then drops it; or no route leads there at all."""
+    if not kept.get('dns') or not kept.get('gateway'):
+        return ''
+    dns, routes = ipaddress.ip_address(kept['dns']), [ipaddress.ip_network(n) for n in kept['allowed']]
+    if dns.version != 4 or dns in ipaddress.ip_network(data['network']) or any(n.version == 4 and n.prefixlen and dns in n for n in routes):
+        return ''
+    through = [ipaddress.ip_network(n) for n in kept['through']]
+    return '' if kept['dns'] in PUBLIC_DNS and any(n.version == 4 and dns in n for n in through + routes) else kept['dns'] + '/32'
+
+
 def follow_default(data, kept, own, active):
     """The settings with the present default gateway, for a device that follows it. A DNS server in the
     network behind the earlier gateway is still reached through that one."""
@@ -372,8 +388,9 @@ def follow_default(data, kept, own, active):
     if not before or now == before or not kept.get('follow', True) or now not in [g['wg_ip'] for g in own]:
         return kept, {}
     local = kept['dns'] + '/32'
+    stays = kept['dns'] not in PUBLIC_DNS and dns_route(data, kept) == local
     routes = [n for n in kept['through'] if n not in (before + '/32', local)]
-    return dict(kept, gateway=now, through=[now + '/32'] + routes, endpoint=''), {before: [local]} if local in kept['through'] else {}
+    return dict(kept, gateway=now, through=[now + '/32'] + routes, endpoint=''), {before: [local]} if stays and before in [g['wg_ip'] for g in own] else {}
 
 
 def parts(data, kept, own, active):
@@ -382,12 +399,15 @@ def parts(data, kept, own, active):
     old = kept
     kept, extra = follow_default(data, kept, own, active)
     main = next((g for g in own if g['wg_ip'] == kept['gateway']), None)
+    if main and not extra and dns_route(data, kept):
+        kept = dict(kept, through=kept['through'] + [dns_route(data, kept)])
     known = dict(kept.get('endpoints') or {}, **({old['gateway']: old['endpoint']} if old.get('endpoint') else {}))
     relay = bool(kept.get('relay') and main and main.get('relay') and (main['endpoint'] or known.get(main['wg_ip'])))
     if relay:  # Every other device is reached through the main gateway; only the VPS itself stays direct.
         inside = ipaddress.ip_network(data['network'])
         there = [n for n in kept['allowed'] if ipaddress.ip_network(n).version != 4 or not ipaddress.ip_network(n).subnet_of(inside)]
-        own, kept = [main], dict(kept, allowed=[data['address'] + '/32'] + there, through=kept['through'] + [data['network']])
+        own = [main] + [g for g in own if g['wg_ip'] in extra]  # Its DNS server may still be behind the earlier gateway.
+        kept = dict(kept, allowed=[data['address'] + '/32'] + there, through=kept['through'] + [data['network']])
     peers = [{'wg_ip': data['address'], 'label': 'VPS', 'internet': False, 'live': True, 'public_key': vps['public_key'], 'endpoint': vps['endpoint'], 'allowed_ips': kept['allowed'], 'keepalive': 25}]
     for gateway in sorted(own, key=lambda g: g['wg_ip'] != kept['gateway']):  # The one for the Internet first.
         internet, endpoint = gateway['wg_ip'] == kept['gateway'], gateway['endpoint'] or known.get(gateway['wg_ip'], '')

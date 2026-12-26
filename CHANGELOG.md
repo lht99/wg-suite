@@ -1,5 +1,14 @@
 # Thay đổi
 
+## 104
+
+- **Bỏ chức năng tự cập nhật.** Trang của VPS, NAS và Windows chỉ hỏi GitHub và Docker Hub xem có bản mới không, rồi hiện dòng `image` cần sửa. Không còn đưa file zip lên,
+  lệnh build, nút **Cập nhật ngay** của NAS và nút **Cập nhật** của Windows. Windows nâng cấp bằng `Install.cmd` của gói mới, khóa và cài đặt được giữ.
+  Bản đã tải trước đây trong `state/program` và `state/source` được dọn khi khởi động.
+- Sửa lỗi **mất mạng khi dùng DNS trong mạng của NAS**, ví dụ khi thiết bị đang ở cùng mạng đó, hoặc khi mạng dùng dải trông như địa chỉ công cộng. DNS nay luôn có đường riêng
+  qua gateway. Thiết bị dùng QR hoặc file phải mở lại config; máy Windows chế độ client tự nhận.
+- Sửa lỗi thiết bị bật **Tới các máy khác trong VPN cũng qua gateway này** mất DNS sau khi đổi gateway mặc định, nếu DNS nằm trong mạng sau gateway cũ.
+
 ## 103
 
 - **Các máy trong VPN kết nối với nhau qua gateway**, ví dụ Remote Desktop từ laptop tới PC. Trước đây hai máy cùng nối được tới NAS vẫn không tới được nhau, vì máy nhận

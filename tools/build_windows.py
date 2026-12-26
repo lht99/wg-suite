@@ -29,10 +29,10 @@ def rename(path):
 if AGENT.exists():
     shutil.rmtree(AGENT)
 shutil.copytree(SUITE / 'next' / 'agent', AGENT, ignore=lambda d, names: [n for n in names if n in LEFT_OUT or n == '__pycache__'])
-for name in ('pairing_crypto.py', 'version.py', 'wg_tunnel.py', 'connection_code.py', 'suite.py', 'suite.js', 'guide.html', 'guide.js', 'release.py'):
+for name in ('pairing_crypto.py', 'version.py', 'wg_tunnel.py', 'connection_code.py', 'suite.py', 'suite.js', 'guide.html', 'guide.js', 'latest.py'):
     if (SUITE / 'common' / name).exists():
         shutil.copy2(SUITE / 'common' / name, OUT / name)
-common = {p.name for p in (SUITE / 'common').iterdir() if p.is_file()} - {'wg_forward.py', 'keep.py', 'program.py'}
+common = {p.name for p in (SUITE / 'common').iterdir() if p.is_file()} - {'wg_forward.py', 'keep.py'}
 missing = {n for n in common if n.endswith('.py') and not (OUT / n).exists()}
 assert not missing, missing
 

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -17,8 +18,6 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'common'))
-import program as fetched
-import release
 import suite
 import version
 
@@ -195,8 +194,19 @@ def stop_other_mode(folder):
         print('Không tắt được hết interface của chế độ cũ: ' + type(exc).__name__, flush=True)
 
 
+def drop_fetched(folders):
+    """Versions 87 to 103 could fetch a newer program. Those copies are not used any more; they hold no settings."""
+    for folder in folders:
+        shutil.rmtree(folder / 'program', ignore_errors=True)
+        for path in (folder / 'source').glob('wg-suite-v*.tgz'):
+            path.unlink(missing_ok=True)
+        try:
+            (folder / 'source').rmdir()  # Only when nothing else is in it.
+        except OSError:
+            pass
+
+
 def main():
-    fetched.enter()
     try:
         mode, environment, record = plan(dict(os.environ))
         (suite.ROOT / record['folder']).mkdir(mode=0o700, exist_ok=True)
@@ -205,14 +215,15 @@ def main():
         before, record['program'] = record.get('program'), version.VERSION  # 'version' is the form of this record.
         if record != read_record():
             suite.write(record)
+        drop_fetched({suite.ROOT, suite.ROOT / record['folder']})
         added = {k: v for k, v in environment.items() if os.environ.get(k) != v}
         program = HERE / record['edition'] / mode
         RUNNING.write_text(json.dumps({'program': str(program), 'environment': added}))
     except OSError as exc:
         raise SystemExit('Không ghi được thư mục dữ liệu /state: ' + type(exc).__name__)
-    print('WG Suite bản %s · chế độ %s%s' % (version.VERSION, mode, ' · kế thừa' if record['edition'] != 'next' else ' · tải từ Controller, image là bản %s' % fetched.view()['image'] if fetched.view() else ''), flush=True)
+    print('WG Suite bản %s · chế độ %s%s' % (version.VERSION, mode, ' · kế thừa' if record['edition'] != 'next' else ''), flush=True)
     if before and before != version.VERSION:
-        print('Đã cập nhật từ bản %s lên bản %s' % (before, version.VERSION) if release.newer(version.VERSION, before) else 'Đã đổi từ bản %s về bản %s' % (before, version.VERSION), flush=True)
+        print('Đã cập nhật từ bản %s lên bản %s' % (before, version.VERSION) if version.newer(version.VERSION, before) else 'Đã đổi từ bản %s về bản %s' % (before, version.VERSION), flush=True)
     sys.stdout.flush()
     os.execve(sys.executable, [sys.executable, '-B', '-u', str(program / 'main.py')], environment)
 

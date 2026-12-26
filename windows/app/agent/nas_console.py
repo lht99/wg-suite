@@ -102,29 +102,15 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
     link, offer = state.get('controller') or {}, state.get('update')
     update = '<section class="panel" style="border-color:#8a6a24"><p>' + e(state['moving']) + '</p></section>' if state.get('moving') else ''
     if offer:
-        busy, ready = bool(offer['state']), offer['ready']
-        update += '<section class="panel" style="border-color:#24876c"><div class="head"><h2>Có bản ' + e(offer['version']) + ' trên Controller</h2>'
-        if not ready:
-            off = ' disabled' if busy else ''
-            if offer['windows']:
-                update += '<button type="button" data-update="install"' + off + '>Cập nhật</button>'
-            else:
-                update += ('<span style="display:flex;gap:8px;flex-wrap:wrap">' + ('' if offer.get('needs_image') else '<button type="button" value="resume" data-update="run"' + off + '>Cập nhật ngay</button>')
-                           + '<button type="button" data-update="prepare"' + off + '>Tải về để build image</button></span>')
-        update += '</div>'
-        if ready:
-            update += ('<p>1. Chạy lệnh này trên máy Windows qua SSH:</p><pre class="event">' + e(ready['command']) + '</pre>'
-                       '<p>2. Build xong, sửa dòng này trong stack, tắt Re-pull image rồi cập nhật:</p><pre class="event">    image: ' + e(ready['image']) + '</pre>')
-        elif offer['text']:
-            update += '<p>' + e(offer['text']) + '</p>'
+        new = e(offer['version'])
+        update += '<section class="panel" style="border-color:#24876c"><div class="head"><h2>Có bản ' + new + '</h2></div>'
+        if offer['vps_first']:
+            update += '<p>Nâng VPS lên bản ' + new + ' trước, rồi mới tới máy này.</p>'
+        if offer['windows']:
+            update += '<p>Trên web của VPS, mở mục NAS, bấm <b>Tạo gói Windows</b>. Giải nén rồi chạy <code>Install.cmd</code> trên máy này. Khóa và cài đặt được giữ.</p>'
         else:
-            update += ('<p>Khóa và cài đặt được giữ, tunnel không bị tắt. Nếu bản mới không chạy được, bản cũ tự chạy lại.</p>' if offer['windows'] else
-                       '<p>' + (e(offer['needs_image']) if offer.get('needs_image') else '<b>Cập nhật ngay</b>: tải bản mới từ Controller và chạy luôn, không cần build. Tunnel vẫn chạy, đồng bộ dừng khoảng một phút; bản mới không chạy được thì bản cũ tự chạy lại.')
-                       + ' <b>Tải về để build image</b>: chỉ để sẵn mã nguồn và hiện lệnh, khi bạn muốn đổi image.</p>')
+            update += '<p>Trong stack, sửa dòng này, bật Re-pull image rồi cập nhật. Giữ nguyên <code>volumes</code>, tunnel vẫn chạy.</p><pre class="event">    image: ' + e(offer['image']) + '</pre>'
         update += '</section>'
-    if state.get('fetched'):
-        update += ('<section class="panel"><div class="head"><p>Đang chạy bản ' + e(version.VERSION) + ' tải từ Controller. Image là bản ' + e(state['fetched']['image']) + '.</p>'
-                   '<button type="button" data-update="image">Quay về bản trong image</button></div></section>')
     recent = list(events)[-100:][::-1]
     log_rows = []
     for item in recent:
@@ -176,14 +162,6 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         'const next=a.querySelector(".scroll");if(next){next.scrollTop=top;next.scrollLeft=left}if(held)[...a.querySelectorAll("tr[data-key]")].find(t=>t.dataset.key===held)?.querySelector(".open").focus({preventScroll:true})}filterPeers()}catch(e){}},5000)</script>'
         + '''<script>
         const csrf=''' + "'" + CSRF + "'" + ''';
-        document.getElementById('live-update').addEventListener('click',async e=>{
-          const b=e.target.closest('[data-update]');if(!b)return;
-          if(['install','run'].includes(b.dataset.update)&&!confirm('Cập nhật agent trên máy này? Đồng bộ dừng khoảng một phút, tunnel vẫn chạy.'))return;
-          if(b.dataset.update==='image'&&!confirm('Chạy lại bản trong image? Đồng bộ dừng khoảng một phút.'))return;
-          b.disabled=true;b.textContent='Đang tải…';
-          const r=await fetch('/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:['run','image'].includes(b.dataset.update)?b.dataset.update:'update'})});
-          if(!r.ok){b.disabled=false;b.textContent='Thử lại';alert((await r.json()).error)}
-        });
         document.querySelectorAll('[data-agent]').forEach(button=>button.addEventListener('click',async()=>{
           const action=button.dataset.agent, out=document.getElementById('agent-result');
           const control=['start','stop','restart'].includes(action);

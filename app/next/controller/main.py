@@ -23,9 +23,9 @@ import time
 import admin_api
 import agent_enroll
 import connection_code
-import github
 import host
 import identities
+import latest
 import mover
 import old_state
 from modules import gateway_db
@@ -33,7 +33,6 @@ from modules.agent_registration import sign_request
 import peer_issue
 import peer_removal
 import peer_share
-import release
 import settings
 import suite
 from settings import Invalid
@@ -726,38 +725,11 @@ def interface_restart(form):
 
 
 def release_view(fresh=False):
-    """This version, a prepared one, and what the chosen repository offers."""
-    repo = config().get('release_repo', '')
-    answer = {'version': version.VERSION, 'ready': release.prepared(STATE), 'repo': repo, 'offer': '', 'problem': ''}
-    if repo:
-        try:
-            found = github.latest(repo, fresh)['version']
-            answer['offer'] = found if release.newer(found) else ''
-        except Invalid as exc:
-            answer['problem'] = str(exc)
-    return answer
-
-
-def release_repo(form):
-    repo = github.repository(form.get('repo'))
-    with LOCK:
-        settings.write('settings.json', dict(config(), release_repo=repo))
-    return release_view(True)
-
-
-def release_fetch(form):
-    repo = config().get('release_repo', '')
-    if not repo:
-        raise Invalid('Chưa nhập repo GitHub.')
-    try:
-        found, content = github.fetch(repo)
-    except release.Refused as exc:
-        raise Invalid(str(exc)) from None
-    if not release.newer(found):
-        raise Invalid('File trong bản phát hành là bản %s, không mới hơn bản đang chạy.' % found)
-    release.keep(STATE, found, content)
-    audit('release_downloaded', config()['address'], {'version': found, 'repo': repo})
-    return release_view()
+    """This version and the newest one at GitHub and Docker Hub. Changing the image is up to the administrator."""
+    found = latest.look(fresh)
+    offer = found['docker'] if version.newer(found['docker']) else ''
+    return dict(found, version=version.VERSION, offer=offer, image=latest.image(offer) if offer else '', page=latest.PAGE,
+                waiting=found['github'] if version.newer(found['github'], found['docker'] or version.VERSION) and version.newer(found['github']) else '')
 
 
 # --- Move to another VPS ---------------------------------------------------
@@ -937,7 +909,7 @@ def clear_data():
         path.unlink(missing_ok=True)
 
 
-LEFT = ('version', 'auth', 'trusted', 'web', 'public_host', 'release_repo', 'moved_keys')  # Belong to this VPS and its web page.
+LEFT = ('version', 'auth', 'trusted', 'web', 'public_host', 'moved_keys')  # Belong to this VPS and its web page.
 
 
 def move_leave(form):
@@ -1165,10 +1137,10 @@ MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/mo
 GETS = {'/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
 POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
-WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-repo': 'nơi lấy bản mới', '/api/release-fetch': 'tải bản mới',
+WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
              '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
-             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/release': 'file bản mới', '/api/account': 'tài khoản', '/api/stop-managing': 'việc ngừng quản lý interface'}
+             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/stop-managing': 'việc ngừng quản lý interface'}
 
 
 def told_settings(before, after):
@@ -1190,7 +1162,7 @@ def web_action(text):
         print(version.now(), text, flush=True)
 
 
-INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-repo': release_repo, '/api/release-fetch': release_fetch, '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
+INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers}
@@ -1348,19 +1320,6 @@ class Handler(admin_api.Handler):
                 move = isinstance(about.get('move'), dict) and self.headers.get('X-Move') != 'skip'
                 taken = None if move else old_state.take(content, STATE, password)
             return self.send(200, {'move': move_summary(about['move'], old)} if move else taken)
-        if path == '/api/release' and step == 'done':
-            if not size.isascii() or not size.isdigit() or not 0 < int(size) <= release.LIMIT:
-                return self.send(413, {'error': 'File trống hoặc lớn hơn 32 MB.'})
-            self.connection.settimeout(120)
-            try:
-                found, content = release.from_zip(self.rfile.read(int(size)))
-            except release.Refused as exc:
-                raise Invalid(str(exc)) from None
-            if not release.newer(found):
-                raise Invalid('Gói này là bản %s, không mới hơn bản %s đang chạy.' % (found, version.VERSION))
-            release.keep(STATE, found, content)
-            audit('release_uploaded', config()['address'], {'version': found, 'source': self.visitor()})
-            return self.send(200, release_view())
         if not size.isascii() or not size.isdigit() or int(size) > 16384:
             return self.send(413, {'error': 'Dữ liệu quá lớn'})
         try:
