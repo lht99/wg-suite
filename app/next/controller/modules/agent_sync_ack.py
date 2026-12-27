@@ -42,6 +42,39 @@ def remember_routes(old, observed, now):
     return routes
 
 
+def load(path):
+    try:
+        if path.stat().st_size <= 1048576:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+            if previous.get("version") == 2 and isinstance(previous.get("reports"), dict):
+                _reports.update(previous["reports"])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
+def save(path, now):
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+            temp = f.name
+            json.dump({"version": 2, "updated_at": now, "reports": _reports}, f)
+        os.chmod(temp, 0o600)
+        os.replace(temp, path)
+    finally:
+        if temp and os.path.exists(temp):
+            os.unlink(temp)
+
+
+def forget(ip):
+    """A gateway left this address."""
+    target = os.environ.get("WG_AGENT_ACK_FILE")
+    with _REPORT_LOCK:
+        if target:
+            load(Path(target))
+        if _reports.pop(ip, None) is not None and target:
+            save(Path(target), int(time.time()))
+
+
 def handle_ack(req):
     target = os.environ.get("WG_AGENT_ACK_FILE")
     secret = os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
@@ -103,16 +136,14 @@ def handle_ack(req):
             if (not isinstance(udp, dict) or set(udp) != {"port", "order", "problem"} or type(udp["port"]) is not int or not 0 <= udp["port"] <= 65535
                     or not all(isinstance(udp[k], str) and len(udp[k]) <= 300 and udp[k].isprintable() for k in ("order", "problem"))):
                 return error
+        address = req.get("address")
+        if address is not None:  # From version 107: what became of a new VPN address of that machine.
+            if not isinstance(address, dict) or set(address) != {"order", "problem"} or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in address.values()):
+                return error
         _claim_nonce("ack:" + token + ":" + nonce, now)
         path = Path(target)
         with _REPORT_LOCK:
-            try:
-                if path.stat().st_size <= 1048576:
-                    previous = json.loads(path.read_text(encoding="utf-8"))
-                    if previous.get("version") == 2 and isinstance(previous.get("reports"), dict):
-                        _reports.update(previous["reports"])
-            except (OSError, ValueError, TypeError, AttributeError):
-                pass
+            load(path)
             old = _reports.get(ip, {})
             if not isinstance(old, dict):
                 old = {}
@@ -138,22 +169,19 @@ def handle_ack(req):
                     else:
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
-                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp)
+                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address)
                 # Agents that do not report AllowedIPs leave the remembered values alone.
                 if observed_routes or (not peers and old.get("routes")):
                     record["routes"] = remember_routes(old.get("routes"), observed_routes, now)
             record["updated_at"] = now
             _reports[ip] = record
-            temp = None
+            save(path, now)
+        if peer_status and address and address["problem"]:
             try:
-                with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
-                    temp = f.name
-                    json.dump({"version": 2, "updated_at": now, "reports": _reports}, f)
-                os.chmod(temp, 0o600)
-                os.replace(temp, path)
-            finally:
-                if temp and os.path.exists(temp):
-                    os.unlink(temp)
+                import gateway_address
+                gateway_address.refused(ip, session[1], address)
+            except Exception as exc:  # The next report says it again.
+                print("ADDRESS ERROR", type(exc).__name__, flush=True)
         if peer_status:
             try:
                 applied.watch(ip, old, record, now)

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 import json
 import secrets
+import re
 import time
 from urllib.parse import parse_qs, urlsplit
 import nas_chain
@@ -63,6 +64,26 @@ filterPeers();
 '''
 
 
+# Steps and changes that happen by themselves all day. They stay in the full log.
+ROUTINE = re.compile(r'Đồng bộ xong: |Đồng bộ: |Đang (đặt cho|thêm|gỡ) |Đã đăng nhập Controller|Controller đã nhận AllowedIPs|(SYNC OK|PLAN)( ·|$)'
+                     r'|.* đổi địa chỉ(: \S+ → \S+$| từ \S+ sang )|THÀNH CÔNG: .* nhận địa chỉ |\S+ đã nhận địa chỉ từ Controller')
+
+
+def notable(events, limit=5):
+    """The newest events worth reading, each message once. A return to normal counts only after trouble."""
+    kept, failed = [], False
+    for when, event in events:
+        event = str(event)
+        if event == 'Đồng bộ: có lỗi':
+            failed = True
+        elif event == 'Đồng bộ: bình thường' and failed:
+            failed = False
+        elif ROUTINE.match(event):
+            continue
+        kept = [k for k in kept if k[1] != event] + [(when, event)]
+    return kept[-limit:][::-1]
+
+
 def page(state, peers, events, paused, mode, install_enabled=True, cli_result='', inspection=(None, None)):
     def e(value):
         return escape(str(value if value is not None else '—'))
@@ -113,14 +134,10 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         else:
             update += '<p>Trong stack, sửa dòng này, bật Re-pull image rồi cập nhật. Giữ nguyên <code>volumes</code>, tunnel vẫn chạy.</p><pre class="event">    image: ' + e(offer['image']) + '</pre>'
         update += '</section>'
-    recent = list(events)[-100:][::-1]
-    log_rows = []
-    for item in recent:
-        if isinstance(item, (list, tuple)) and len(item) == 2:
-            when, event = item
-        else:
-            when, event = '', item
-        log_rows.append('<tr><td class="time">' + e(when) + '</td><td class="event">' + e(event) + '</td></tr>')
+    recent = [tuple(i) if isinstance(i, (list, tuple)) and len(i) == 2 else ('', i) for i in list(events)[-100:]]
+    def log_rows(items):
+        return ['<tr><td class="time">' + e(when) + '</td><td class="event">' + e(event) + '</td></tr>' for when, event in items]
+    news = log_rows(notable(recent))
     return ('''<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows Agent</title><style>'''
         + CSS + traffic.CSS + nas_chain.CSS + '''</style></head><body><main><header><div><small>Máy Windows · Gateway</small><h1>Tổng quan</h1></div>
@@ -152,9 +169,10 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '<div id="live-peers">' + traffic.render(peers) + '</div><div id="other-peers" hidden></div>'
         + '<p class="empty" id="peer-none" hidden>Không có thiết bị nào khớp.</p>'
         + '<small>↓ là thiết bị tải xuống, ↑ là thiết bị tải lên. Chấm xanh lá: có bắt tay trong 3 phút qua; xanh dương: đang truyền cả hai chiều. Bấm vào một thiết bị để xem AllowedIPs, khóa và các tham số.</small></section>'
-        + '<section class="panel"><div class="head"><h2>Nhật ký gần nhất</h2><small>' + str(len(log_rows))
-        + ' / 100 sự kiện · Mới nhất trước</small></div><div id="live-logs">' + table(['Thời gian', 'Sự kiện'], log_rows, 'logs')
-        + '</div></section></main><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
+        + '<section class="panel"><div class="head"><h2>Sự kiện đáng chú ý</h2></div><div id="live-logs">'
+        + ('<table><tbody>' + ''.join(news) + '</tbody></table>' if news else '<p class="empty">Không có gì cần chú ý.</p>')
+        + '<details><summary>Nhật ký đầy đủ (' + str(len(recent)) + ')</summary>'
+        + table(['Thời gian', 'Sự kiện'], log_rows(recent[::-1]), 'logs') + '</details></div></section></main><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
         'const r=await fetch("/console",{cache:"no-store"});if(r.status===401)return top.location.assign("/");if(!r.ok)return;'
         'const doc=new DOMParser().parseFromString(await r.text(),"text/html");'
         'for(const id of ["live-update","live-link","live-chain","live-stats","live-peers","live-logs"]){const a=document.getElementById(id),b=doc.getElementById(id);'

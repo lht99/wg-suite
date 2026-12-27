@@ -10,11 +10,12 @@ import threading
 import time
 
 import agent_enroll
+import gateway_address
 from logger import log
 import mover
 from modules.agent_move import agent_move
 from modules.agent_registration import agent_export, agent_export_v3, agent_register
-from modules.agent_sync_ack import handle_ack
+from modules.agent_sync_ack import forget, handle_ack
 from modules.agent_update import agent_update
 from modules.agent_wait import agent_wait
 from modules.client_config import client_config
@@ -47,6 +48,11 @@ def handle(request, source):
         result = {'status': 'error', 'message': 'internal error'}
     try:
         with STATS_LOCK:
+            while gateway_address.LEFT:
+                old = gateway_address.LEFT.pop()
+                STATS.rows.pop(old, None)
+                STATS.last_file_attempt = float('-inf')  # Tell the page at once, not in half a minute.
+                forget(old)
             STATS.observe(request, result)
     except Exception as exc:  # Statistics must never change an answer.
         log('SYNC_STATS ERROR', type(exc).__name__)

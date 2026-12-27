@@ -42,3 +42,13 @@ rules "f.remove('wgs0', '$net', only_relay=True); assert f.complete('wgs0', '$ne
 sleep 1
 if ip netns exec tlap curl -sf -m 3 http://10.9.9.5:3389/pc.pub; then echo 'still open after switching it off'; exit 1; fi
 echo 'relay: OK'
+# The gateway gets another address while it runs, also where Linux drops the second address together with the first.
+move() { ip netns exec thub env PYTHONPATH="$here/app/common" python3 -B -c "import ipaddress, wg_tunnel as t; t.set_address('', 'wgs0', ipaddress.ip_interface('$1/24'))"; }
+for keep in 0 1; do
+  ip netns exec thub sysctl -qw net.ipv4.conf.all.promote_secondaries=$keep net.ipv4.conf.wgs0.promote_secondaries=$keep
+  move 10.9.9.7$keep
+  [ "$(ip -n thub -4 -o addr show dev wgs0 | awk '{print $4}')" = "10.9.9.7$keep/24" ] || { echo 'wrong addresses'; exit 1; }
+  reach lap 10.9.9.7$keep || { echo 'the gateway is not reached at its new address'; exit 1; }
+  if reach lap 10.9.9.2; then echo 'the earlier address still answers'; exit 1; fi
+done
+echo 'address: OK'

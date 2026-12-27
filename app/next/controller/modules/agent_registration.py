@@ -128,6 +128,13 @@ def agent_register(req):
         con = db()
         try:
             cur = con.cursor()
+            known = cur.execute("SELECT 1 FROM gateways WHERE wg_ip=?", (own_ip,)).fetchone()
+            if not known:
+                import gateway_address
+                if gateway_address.arrived(own_ip, own_key):
+                    for old, value in list(_SESSIONS.items()):
+                        if value[1] == own_key:
+                            _SESSIONS.pop(old, None)
             cur.execute("BEGIN IMMEDIATE")
             cur.execute("SELECT public_key FROM gateways WHERE wg_ip=?", (own_ip,))
             row = cur.fetchone()

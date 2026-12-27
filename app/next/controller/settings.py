@@ -23,14 +23,18 @@ class Invalid(ValueError):
 
 def write(name, data):
     """Replace a private file completely or not at all."""
-    STATE.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(dir=STATE, prefix='.' + name)  # Created with mode 0600.
+    write_private(STATE / name, data)
+
+
+def write_private(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)  # Created with mode 0600.
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporary, STATE / name)
+        os.replace(temporary, path)
     except BaseException:
         os.unlink(temporary)
         raise

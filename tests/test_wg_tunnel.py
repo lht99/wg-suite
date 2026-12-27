@@ -136,6 +136,40 @@ class TunnelTests(unittest.TestCase):
             with self.assertRaises(tunnel.Failed):
                 tunnel.checked(port, keepalive)
 
+    def test_change_address(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.2/24')
+        path, live, down = tunnel.saved(self.folder)['wgs0'], ['10.66.0.2/24'], []
+
+        def run(*cmd):
+            if cmd[:4] == ('ip', '-4', 'address', 'add'):
+                if '10.66.0.66/24' in cmd:
+                    raise subprocess.CalledProcessError(1, cmd)
+                live.append(cmd[4])
+            elif cmd[:4] == ('ip', '-4', 'address', 'del'):
+                first = live[0] == cmd[4]
+                live.remove(cmd[4])
+                if first:
+                    live.clear()  # What Linux does unless promote_secondaries is set.
+            elif cmd[-2:] == ('dev', 'wgs0') and 'show' in cmd:
+                return json.dumps([{}, {'ifname': 'wgs0', 'addr_info': [{'local': a.split('/')[0], 'prefixlen': 24} for a in live]}])
+            else:
+                down.extend(c for c in cmd if c == 'down')
+                return machine(*cmd)
+            return ''
+        with patch.object(tunnel, 'run', run):
+            before = path.read_text()
+            tunnel.change_address(self.folder, 'wgs0', '10.66.0.9')
+            tunnel.change_address(self.folder, 'wgs0', '10.66.0.9')
+            self.assertEqual((live, path.read_text(), down), (['10.66.0.9/24'], before.replace('10.66.0.2/24', '10.66.0.9/24'), []))
+            for name, ip in (('wgs0', '10.67.0.9'), ('wgs0', '10.66.0.66'), ('wg0', '100.100.100.9')):
+                with self.assertRaises(tunnel.Failed):
+                    tunnel.change_address(self.folder, name, ip)
+            self.assertEqual((live, str(tunnel.address(path))), (['10.66.0.9/24'], '10.66.0.9/24'))
+            live[:] = ['10.66.0.2/24']  # Cut off after the file was written.
+            tunnel.change_address(self.folder, 'wgs0', '10.66.0.9')
+            self.assertEqual(live, ['10.66.0.9/24'])
+
     def test_stop_all_keeps_the_files(self):
         machine = self.machine()
         tunnel.create(self.folder, '10.66.0.1/24')

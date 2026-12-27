@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 107
+
+- **Đổi IP của gateway từ Controller**: mục Gateway → **Đổi IP**. Agent bản 107 tự đổi, quyền và gateway mặc định được giữ. Không liên lạc được qua IP mới thì sau 2 phút tự quay về IP cũ.
+  Chỉ với máy do Controller cấp IP và interface do agent tạo. Thiết bị dùng QR hoặc file nên mở lại config sau khi đổi.
+- Tổng quan của agent gọn hơn: chỉ hiện 5 sự kiện đáng chú ý gần nhất (lỗi, thêm hoặc gỡ thiết bị, thao tác của bạn). Các dòng lặp lại hằng ngày nằm trong **Nhật ký đầy đủ**, bấm mới mở.
+- Khi sửa thiết bị, ô IP nói rõ: gateway tự nhận IP mới, còn thiết bị dùng QR hoặc file phải nhập lại config.
+
 ## 106
 
 - **Trang Controller mở nhanh hơn**, nhất là khi VPS ở xa: dùng lại kết nối, nén trang, trình duyệt nhớ mã của trang, và hỏi VPS nhiều việc cùng lúc.

@@ -560,6 +560,11 @@ def udp_report():
     return None
 
 
+def address_report():
+    """Set by the runner."""
+    return None
+
+
 def report_peer_status():
     """Send peer status. A Controller without AllowedIPs support rejects unknown
     fields, so repeat the report in the older format and try again later."""
@@ -572,6 +577,7 @@ def report_peer_status():
             **({"problems": problems()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 94 else {}),
             **({"relay": relays()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 103 else {}),
             **({"udp": udp_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 106 else {}),
+            **({"address": address_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 107 else {}),
         }, SESSION["key"])
         return request_controller(request, cfg["controller"], cfg["port"]).get("status") == "ok"
     peers = observed_peers()

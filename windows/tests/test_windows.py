@@ -94,6 +94,26 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(any('localport=51999' in c for c in self.calls))
 
 
+class AddressTests(unittest.TestCase):
+    def test_tunnel_is_started_again_only_for_another_address(self):
+        """Windows reads the address of a tunnel from its file when it starts."""
+        live, started = {'ip': '10.8.0.3'}, []
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'wireguard' / 'wgs0.conf'
+            keep.write_tunnel(path, wg_tunnel.text('10.8.0.3/24', 'x', 51820, ()))
+
+            def run(*cmd):
+                return 'wgs0' if cmd[0] == 'wg' else json.dumps([{'ifname': 'wgs0', 'addr_info': [{'local': live['ip'], 'prefixlen': 24}]}])
+
+            def restart(root, name):
+                live['ip'] = str(wg_tunnel.address(wg_tunnel.saved(root)[name]).ip)
+                started.append(live['ip'])
+            with patch.object(wg_tunnel, 'run', run), patch.object(wg_tunnel, 'restart', restart):
+                for ip in ('10.8.0.3', '10.8.0.9', '10.8.0.9'):
+                    wg_tunnel.change_address(folder, 'wgs0', ip)
+        self.assertEqual(started, ['10.8.0.9'])
+
+
 class ForwardTests(unittest.TestCase):
     def setUp(self):
         wg_forward._STATE.clear()

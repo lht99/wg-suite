@@ -13,7 +13,7 @@ import sqlite3
 import time
 
 import host
-from modules.gateway_db import db, db_readonly
+from modules.gateway_db import address_now, address_orders, db, db_readonly
 from peer_removal import tables
 import qr
 import settings
@@ -68,7 +68,7 @@ def used(con, data, current):
     """A test for addresses that were ever given to a machine: their permissions stay in the database."""
     network = ipaddress.ip_network(data['network'])
     known = {r[0] for table in ('gateways', 'wg_peer_registry') for r in con.execute('SELECT wg_ip FROM ' + table)}
-    known |= {r['wg_ip'] for r in rows(con)} | {data['address']}
+    known |= {r['wg_ip'] for r in rows(con)} | {data['address']} | {r['new_ip'] for r in address_orders(con).values() if r['state'] == 'waiting'}
     return lambda ip: str(ip) in known or any(holds(nets, ip, network) for nets in current.values())
 
 
@@ -133,7 +133,7 @@ def keep(interface, network):
     """Put back given-out peers that the interface lost. Returns addresses that another peer took."""
     with closing(db_readonly()) as con:
         stopped = paused(con)
-        wanted = [r for r in rows(con) if r['public_key'] not in stopped]
+        wanted, moving = [r for r in rows(con) if r['public_key'] not in stopped], address_orders(con)
     if not wanted:
         return []
     current, blocked = live(interface), []
@@ -144,7 +144,8 @@ def keep(interface, network):
         if any(holds(nets, ip, network) for nets in current.values()):
             blocked.append(row['wg_ip'])  # Setting it would take the address away from that peer.
             continue
-        host.output('wg', 'set', interface, 'peer', row['public_key'], 'allowed-ips', row['wg_ip'] + '/32')
+        order = moving.get(row['public_key'])
+        host.output('wg', 'set', interface, 'peer', row['public_key'], 'allowed-ips', row['wg_ip'] + '/32' + (',%s/32' % order['new_ip'] if order and order['state'] == 'waiting' else ''))
         with closing(db_readonly()) as con:
             if row not in rows(con) or row['public_key'] in paused(con):  # Changed on the web page in this moment.
                 host.output('wg', 'set', interface, 'peer', row['public_key'], 'remove')
@@ -280,6 +281,9 @@ def gateways(data):
 def default_gateway(data, active):
     """Where devices go to the Internet unless something else was chosen for them: set by the user, else the lowest address."""
     wanted = data.get('default_gateway', '')
+    if wanted and all(g['wg_ip'] != wanted for g in active):
+        with closing(db_readonly()) as con:
+            wanted = address_now(con, wanted)
     return next((g['wg_ip'] for g in active if g['wg_ip'] == wanted), active[0]['wg_ip'] if active else '')
 
 

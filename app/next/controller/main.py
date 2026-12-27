@@ -25,6 +25,7 @@ import time
 import admin_api
 import agent_enroll
 import connection_code
+import gateway_address
 import gateway_port
 import host
 import identities
@@ -517,8 +518,9 @@ def watch_firewall():
         try:
             if not config() or mover.finished():
                 continue
+            settle_addresses()
             state = firewall_state()
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError):
             continue
         if state['closed'] == said:
             continue
@@ -1046,6 +1048,27 @@ def set_gateway_port(form):
     return {'port': port}
 
 
+def set_gateway_address(form):
+    ip = str(form.get('wg_ip') or '')
+    with LOCK:
+        wanted = gateway_address.choose(config(), ip, form.get('new_ip'))
+    audit('gateway_address', ip, {'wg_ip': wanted} if wanted != ip else {'text': 'Đã hủy yêu cầu đổi IP của gateway ' + ip})
+    return {'wg_ip': wanted}
+
+
+def settle_addresses():
+    with LOCK:
+        if config():
+            gateway_address.settle(config, lambda data: settings.write('settings.json', data))
+
+
+def gateway_settings():
+    """The UDP port and the ordered address of each gateway."""
+    settle_addresses()
+    data = config()
+    return dict(gateway_port.view(data), addresses=gateway_address.view(data))
+
+
 def set_default_gateway(form):
     address = str(form.get('wg_ip') or '')
     active = peer_issue.gateways(config())
@@ -1154,12 +1177,12 @@ def host_allowed(header):
 
 FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
 MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/move-cancel', '/api/move-finish', '/api/move-resume', '/api/move-leave'}
-GETS = {'/api/gateway-ports': lambda: gateway_port.view(config()), '/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
+GETS = {'/api/gateway-ports': gateway_settings, '/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
 POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
-             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
+             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface'}
 
 
@@ -1184,7 +1207,7 @@ def web_action(text):
 
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
-                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port,
+                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers}
 
 

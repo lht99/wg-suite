@@ -351,7 +351,7 @@ async function startEdit() {
   const peer = (await call("issued")).peers.find(p => p.wg_ip === ip && p.config); if (!peer) return fail(`Không sửa được ${ip}: thiết bị này không có cấu hình lưu trên VPS.`);
   editing = {...await call("peer-config", {wg_ip: ip, public_key: peer.public_key}), public_key: peer.public_key}; await issued(); const s = editing.settings; dnsTyped = true;
   $("addTitle").textContent = `Sửa ${editing.label || "thiết bị"} · ${ip}`; $("addText").textContent = editing.managed ? "Máy này tự nhận thay đổi sau vài giây, không cần QR." : "Lưu xong phải quét lại QR hoặc tải lại config trên thiết bị. Nếu đổi IP, thiết bị mất kết nối cho tới khi dùng config mới.";
-  $("ipHint").textContent = "IP mới phải còn trống. Quyền và dải mạng đang có được chuyển sang IP mới."; $("peer_create").hidden = !!editing.managed; $("peer_create").textContent = "Lưu và tạo QR mới"; $("peer_save").classList.toggle("main", !!editing.managed);
+  $("ipHint").textContent = "Nhập IP còn trống để đổi. Quyền được giữ, các gateway tự nhận IP mới. " + (editing.managed ? "Máy này cũng tự đổi theo." : "Trên thiết bị phải quét lại QR hoặc tải lại config."); $("peer_create").hidden = !!editing.managed; $("peer_create").textContent = "Lưu và tạo QR mới"; $("peer_save").classList.toggle("main", !!editing.managed);
   skipped.clear(); for (const g of nas) if (!s.gateways.includes(g.wg_ip)) skipped.add(g.wg_ip);
   $("peer_label").value = editing.label; $("peer_gateway").value = s.gateway; $("peer_through").value = s.through || "0.0.0.0/0"; $("peer_allowed").value = s.allowed; $("peer_relay").checked = !!s.relay; $("peer_listen").value = s.listen || ""; $("listenBox").hidden = !!editing.managed; if (!s.gateway) $("peer_mode").value = s.allowed === "0.0.0.0/0" ? "all" : s.allowed === network ? "vpn" : "custom"; gatewayChanged(); $("peer_dns").value = s.dns;
 }
@@ -546,7 +546,7 @@ $("moveGo").onclick = () => busy($("moveGo"), "Đang nhập…", async () => {
 for (const b of document.querySelectorAll("[data-jump]")) b.onclick = () => $(b.dataset.jump).scrollIntoView({behavior: "smooth"});
 async function joined() {
   const get = async path => { const r = await fetch("/admin/v1/" + path, {headers: {"X-Admin-Request": "1"}}); if (!r.ok) throw new Error(); return r.json(); };
-  const [health, known, {ports}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
+  const [health, known, {ports, addresses}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
   $("nasList").replaceChildren(...health.gateways.map(g => {
     const row = el("div", undefined, "request nasRow"), info = el("div"), open = el("a", "Xem thiết bị và quyền", "button"), peer = known.peers.find(p => p.wg_ip === g.wg_ip), label = peer?.label, version = g.agent_version || "", machine = version.endsWith("-win") ? "Windows" : version ? "NAS" : "";
     const online = recent(g.peer_report_age_seconds, 10) || recent(health.controller_snapshot_age_seconds, 120) && recent(g.export_age_seconds, 60) || recent(health.runtime_age_seconds, 120) && recent(g.ack_age_seconds, 90);
@@ -560,7 +560,12 @@ async function joined() {
       info.append(el("small", udp.waiting ? `UDP ${udp.port}, đang đổi sang ${udp.waiting}…` : `UDP ${udp.port}`)); if (udp.problem) info.append(el("small", "Chưa đổi được port: " + udp.problem, "warn"));
       port.onclick = () => { const next = prompt(`Port UDP mới cho ${label || g.wg_ip} (1024 đến 65535)\n\nKết nối ngắt vài giây. Nếu router ở đó chuyển tiếp port ${udp.port} thì phải sửa cả ở router. Không liên lạc được qua port mới thì máy đó tự quay về port cũ sau 2 phút.`, udp.waiting || udp.port); if (next !== null && next.trim() !== String(udp.port)) busy(port, "Đang gửi…", async () => { await call("gateway-port", {wg_ip: g.wg_ip, port: next.trim()}); await joined(); done("Đã gửi yêu cầu đổi port. Máy đó đổi trong vài giây."); }); };
     }
-    const side = el("div"); side.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap"; side.append(mark, rename, port, open); row.append(info, side); return row;
+    const moving = addresses[g.wg_ip], ip = el("button", "Đổi IP"); ip.hidden = !moving;
+    if (moving) {
+      if (moving.waiting) info.append(el("small", `Đang đổi IP sang ${moving.waiting}…`)); if (moving.problem) info.append(el("small", "Chưa đổi được IP: " + moving.problem, "warn"));
+      ip.onclick = () => { const next = prompt(`IP mới trong VPN cho ${label || g.wg_ip} (đang là ${g.wg_ip})\n\nQuyền, tên và gateway mặc định được giữ. Laptop Windows chế độ client tự đổi theo. Điện thoại và máy dùng QR hoặc file: nên mở lại QR / config sau khi đổi, bắt buộc nếu DNS của chúng là IP cũ.\n\nKhông liên lạc được qua IP mới thì máy đó tự quay về IP cũ sau 2 phút.` + (moving.waiting ? ` Nhập lại ${g.wg_ip} để hủy.` : ""), moving.waiting || g.wg_ip); if (next !== null && (moving.waiting || next.trim() !== g.wg_ip)) busy(ip, "Đang gửi…", async () => { const a = await call("gateway-address", {wg_ip: g.wg_ip, new_ip: next.trim()}); await joined(); done(a.wg_ip === g.wg_ip ? "Đã hủy yêu cầu đổi IP." : "Đã gửi yêu cầu đổi IP. Máy đó đổi trong vài giây."); for (let i = 0; i < 20 && a.wg_ip !== g.wg_ip; i++) { await new Promise(r => setTimeout(r, 2000)); const now = (await call("gateway-ports")).addresses; if (now[g.wg_ip]?.waiting) continue; if (!now[a.wg_ip] && !now[g.wg_ip]) continue; await issued(); await joined(); if (now[a.wg_ip]) done(`Đã đổi IP sang ${a.wg_ip}.`); return; } }); };
+    }
+    const side = el("div"); side.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap"; side.append(mark, rename, port, ip, open); row.append(info, side); return row;
   }), ...(health.gateways.length ? [] : [el("p", "Chưa có NAS nào.")]));
 }
 async function load() {

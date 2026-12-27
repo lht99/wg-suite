@@ -32,6 +32,19 @@ def db_readonly():
     return sqlite3.connect(DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=10)
 
 
+def address_orders(con):
+    """{public key: order} of gateways that got another VPN address, see gateway_address."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_addresses'").fetchone():
+        return {}
+    names = ('public_key', 'id', 'old_ip', 'new_ip', 'state', 'problem', 'changed')
+    return {r[0]: dict(zip(names, r)) for r in con.execute('SELECT %s FROM gateway_addresses' % ','.join(names))}
+
+
+def address_now(con, ip):
+    """The present address of a gateway that settings.json may still call by the earlier one."""
+    return next((r['new_ip'] for r in address_orders(con).values() if r['state'] == 'done' and r['old_ip'] == ip), ip)
+
+
 def init_db(path=DB):
     con = sqlite3.connect(str(path), timeout=30)
     try:

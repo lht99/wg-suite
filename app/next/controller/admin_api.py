@@ -82,7 +82,7 @@ def reported_routes(record):
 WORDS = {"label": "Đặt tên", "stage": "Thêm bản ghi chờ", "edit_pending": "Sửa bản ghi chờ", "delete_pending": "Xóa bản ghi chờ", "grant": "Cấp quyền", "revoke": "Thu hồi quyền", "switch": "Chuyển gateway",
          "revoke_all": "Thu hồi mọi quyền", "gateway_role": "Đổi vai trò gateway", "allowed_ips": "Đổi AllowedIPs", "agent_approved": "Duyệt máy", "agent_rejected": "Từ chối máy", "peer_issued": "Tạo thiết bị",
          "peer_deleted": "Xóa thiết bị", "peer_config_opened": "Mở QR / config", "peer_changed": "Sửa thiết bị", "peer_paused": "Tạm khóa thiết bị", "peer_resumed": "Mở khóa thiết bị", "peer_share_revoked": "Thu hồi link chia sẻ",
-         "peer_shared": "Tạo link chia sẻ", "peer_share_opened": "Link chia sẻ được mở", "interface_port": "Đổi port WireGuard", "gateway_port": "Yêu cầu gateway đổi port UDP", "interface_restarted": "Khởi động lại interface", "release_downloaded": "Tải bản mới",
+         "peer_shared": "Tạo link chia sẻ", "peer_share_opened": "Link chia sẻ được mở", "interface_port": "Đổi port WireGuard", "gateway_port": "Yêu cầu gateway đổi port UDP", "gateway_address": "Yêu cầu gateway đổi IP", "interface_restarted": "Khởi động lại interface", "release_downloaded": "Tải bản mới",
          "release_uploaded": "Nhận file bản mới", "default_gateway": "Đặt gateway mặc định", "backup_made": "Tạo bản sao lưu", "replace_key": "Đổi key của máy"}
 TOLD = {"label": "tên", "gateway": "gateway", "port": "port", "version": "bản", "role": "vai trò", "wg_ip": "IP", "source": "từ", "allowed_ips": "AllowedIPs"}
 

@@ -24,6 +24,7 @@ import nas_tabs
 import nas_chain
 import nas_database
 import nas_move
+import nas_address
 import nas_port
 import nas_routes
 import nas_switch
@@ -225,6 +226,7 @@ from modules.wg_dump import dump, recent
 
 try:
     if INSTALLED_BY_WIZARD:
+        nas_address.recover(agent)
         nas_install.validate(store.setting("identity"))
     else:
         nas_install.startup(STATE, MODE, agent.cfg)
@@ -256,6 +258,7 @@ def managed_revocation_allowed():
 
 agent.managed_revocation_allowed = managed_revocation_allowed
 agent.udp_report = lambda: nas_port.report(agent) if INSTALLED_BY_WIZARD else None
+agent.address_report = lambda: nas_address.report(agent) if INSTALLED_BY_WIZARD else None
 agent.other_problems = lambda: nas_routes.problems(agent.cfg["interface"], agent._LAST_DESIRED)
 
 options = agent.registration_options()
@@ -299,6 +302,7 @@ def tracked_export():
 def tracked_register():
     try:
         if MODE == "active" and INSTALLED_BY_WIZARD:
+            nas_address.tick(agent, record_event)
             nas_port.tick(agent, record_event)  # First: the way back to the VPS.
             nas_move.tick(agent, record_event)  # Also while the new VPS does not answer.
         result = _register()
@@ -330,7 +334,7 @@ def console_export():
                 DIAG["updated"] = int(time.time())
             if INSTALLED_BY_WIZARD:
                 remember(lambda: store.record_desired(desired))
-                for line in (nas_move.heard(result), nas_port.heard(result)):
+                for line in (nas_move.heard(result), nas_port.heard(result), nas_address.heard(agent, result)):
                     if line:
                         record_event(line)
         except Exception:
@@ -581,6 +585,8 @@ def active():
                 return {"status": "restarting", "reason": "controller"}
             if INSTALLED_BY_WIZARD:
                 nas_port.tick(agent, record_event)
+            if INSTALLED_BY_WIZARD and nas_address.tick(agent, record_event):
+                return {"status": "restarting", "reason": "controller"}
             if INSTALLED_BY_WIZARD and nas_move.tick(agent, record_event):
                 return {"status": "restarting", "reason": "controller"}
             result = run_sync()

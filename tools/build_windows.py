@@ -39,6 +39,8 @@ assert not missing, missing
 NUMBER = re.search(r"^VERSION = '(\d+)'", (SUITE / 'common' / 'version.py').read_text(encoding='utf-8'), re.M)[1]
 sub(OUT / 'version.py', ("VERSION = '%s'" % NUMBER, "VERSION = '%s-win'" % NUMBER))
 sub(OUT / 'wg_tunnel.py', ('    """Windows opens its firewall here."""\n', '    """The rule of the earlier port is replaced."""\n    import win\n    try:\n        win.open_port(name, port)\n    except (OSError, subprocess.SubprocessError) as exc:\n        print("LỖI: không mở được Windows Firewall: " + type(exc).__name__, flush=True)\n'),
+    ("    before = now()\n    if str(wanted) not in before:\n        run('ip', '-4', 'address', 'add', str(wanted), 'dev', name)\n    for old in before - {str(wanted)}:\n        run('ip', '-4', 'address', 'del', old, 'dev', name)\n    if str(wanted) not in now():  # Linux removes the others of a network together with its first address.\n        run('ip', '-4', 'address', 'add', str(wanted), 'dev', name)\n",
+     '    if now() != {str(wanted)}:  # A tunnel of Windows gets its address when it starts. The agent puts the devices back.\n        restart(folder, name)\n'),
     ("def quick(action, path):\n", "def quick(action, path):\n    wg_forward.forget(path.stem)\n"),
     ('Hãy tạo interface bằng công cụ đang dùng (ví dụ WGDashboard) rồi quét lại.', 'Hãy cài WireGuard cho Windows từ wireguard.com rồi thử lại.'),
     ('Nhân hệ điều hành của máy này có thể chưa hỗ trợ WireGuard. ', ''),

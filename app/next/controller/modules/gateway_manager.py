@@ -2,8 +2,9 @@
 from contextlib import closing
 import json
 
+import gateway_address
 import gateway_port
-from modules.gateway_db import db_readonly
+from modules.gateway_db import address_now, db_readonly
 import mover
 import peer_removal
 import settings
@@ -18,7 +19,7 @@ def sent_through(con, gateway):
         data = settings.read('settings.json') or {}
     except (OSError, ValueError):
         data = {}
-    default = data.get('default_gateway', '')
+    default = address_now(con, data.get('default_gateway', ''))
     result = {}
     for key, text in con.execute('SELECT public_key,settings FROM issued_secrets'):
         kept = json.loads(text)
@@ -44,7 +45,8 @@ def export_gateway(gateway_ip, *, read_only=True):
         gone = list(peer_removal.removed(con))
         own = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (gateway_ip,)).fetchone()
         through = sent_through(con, gateway_ip)
-    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **(mover.instruction(gateway_ip) or {}), **(gateway_port.order(gateway_ip, own[0]) if own else {}), 'peers': [
+        address = gateway_address.order(con, own[0]) if own else {}
+    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **(mover.instruction(gateway_ip) or {}), **(gateway_port.order(gateway_ip, own[0]) if own else {}), **address, 'peers': [
         {'wg_ip': ip, 'public_key': key, 'endpoint': endpoint, 'allowed_ips': allowed or ip + '/32',
          'label': names.get(key, ''), 'through': ','.join(through.get(key, ()))}
         for ip, key, endpoint, allowed in rows]}

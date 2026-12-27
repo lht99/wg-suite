@@ -267,6 +267,51 @@ def change_port(folder, name, port):
     port_changed(name, port)
 
 
+def address(path):
+    found = re.search(r'^Address = (\S+)$', keep.read_tunnel(path), re.M)
+    return ipaddress.ip_interface(found[1]) if found else None
+
+
+def set_address(folder, name, wanted):
+    """Make this the only address of a running interface, without taking it down: devices stay connected."""
+    def now():
+        return {'%s/%s' % (item['local'], item.get('prefixlen', 32)) for link in json.loads(run('ip', '-j', '-4', 'address', 'show', 'dev', name) or '[]') if link.get('ifname') == name for item in link.get('addr_info', ())}
+    before = now()
+    if str(wanted) not in before:
+        run('ip', '-4', 'address', 'add', str(wanted), 'dev', name)
+    for old in before - {str(wanted)}:
+        run('ip', '-4', 'address', 'del', old, 'dev', name)
+    if str(wanted) not in now():  # Linux removes the others of a network together with its first address.
+        run('ip', '-4', 'address', 'add', str(wanted), 'dev', name)
+
+
+def change_address(folder, name, ip):
+    """Another address inside the same network. Also completes a change that was cut off."""
+    path = saved(folder).get(name)
+    before = path and address(path)
+    if not before:
+        raise Failed('Interface này không do chương trình tạo. Hãy đổi IP ở nơi đã tạo ra nó.')
+    wanted = ipaddress.ip_interface('%s/%d' % (ip, before.network.prefixlen))
+    if wanted.network != before.network:
+        raise Failed('IP %s không nằm trong dải %s của %s.' % (ip, before.network, name))
+    if any(net.prefixlen == 32 and wanted.ip in net for other, net in networks_in_use() if other != name):
+        raise Failed('IP %s đang có interface khác trên máy này dùng.' % ip)
+
+    def use(value):
+        if value != address(path):
+            keep.write_tunnel(path, re.sub(r'^Address = .*$', 'Address = %s' % value, keep.read_tunnel(path), flags=re.M))
+        if name in interfaces():
+            set_address(folder, name, value)
+    try:
+        use(wanted)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        try:
+            use(before)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        raise Failed('Không đổi được IP của %s. Đã giữ IP cũ.' % name) from None
+
+
 def stop_all(folder):
     """Turn off everything made here, for example before the machine changes its role. The files stay."""
     present = set(interfaces())

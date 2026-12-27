@@ -20,7 +20,7 @@ ERROR = {'status': 'error', 'message': 'session expired or invalid'}
 def version(gateway):
     export = export_gateway(gateway)
     peers = sorted(export['peers'], key=lambda p: p['wg_ip'])
-    return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp')], sort_keys=True).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp'), export.get('address')], sort_keys=True).encode()).hexdigest()[:32]
 
 
 def session_of(req, purpose):

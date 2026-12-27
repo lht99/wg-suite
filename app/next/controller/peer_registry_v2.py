@@ -1,8 +1,10 @@
 """Peers of the chosen WireGuard interface, read only."""
 import base64
+from contextlib import closing
 import ipaddress
 import subprocess
 
+from modules.gateway_db import address_orders, db_readonly
 from wgenv import DB, INTERFACE, NETWORK  # noqa: F401 - DB is used by the writer.
 
 
@@ -21,6 +23,8 @@ def read_live():
     A peer is managed by its single /32 inside the network. Peers with none, or with
     more than one, are left out and counted; they do not stop the others."""
     peers, skipped = {}, 0
+    with closing(db_readonly()) as con:  # A gateway that is changing its address has two for a moment. The new one counts once it is used.
+        coming = {key: r['new_ip'] for key, r in address_orders(con).items() if r['state'] == 'waiting'}
     for key, allowed in wg_field("allowed-ips").items():
         if len(base64.b64decode(key, validate=True)) != 32:
             raise ValueError("Invalid public key")
@@ -32,6 +36,8 @@ def read_live():
                 continue
             if net.version == 4 and net.prefixlen == 32 and net.network_address in NETWORK:
                 hosts.append(str(net.network_address))
+        if len(hosts) == 2 and coming.get(key) in hosts:
+            hosts.remove(coming[key])
         if len(hosts) != 1:
             skipped += 1
         elif hosts[0] in peers:
