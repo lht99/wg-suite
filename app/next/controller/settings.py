@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 
-from suite import put_in_place
+from suite import put_in_place, read_text
 import totp
 from wgenv import STATE
 
@@ -46,7 +46,7 @@ def read(name):
     """The saved object, or None if it was never saved. A damaged file stops the program:
     treating it as missing would let anyone create a new administrator."""
     try:
-        text = (STATE / name).read_text(encoding='utf-8')
+        text = read_text(STATE / name)
     except FileNotFoundError:
         return None
     data = json.loads(text)

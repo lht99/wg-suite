@@ -86,6 +86,10 @@ subprocess.Popen = Popen
 try:
     import win
     import win_routes
+    win.WIREGUARD = Path(pretend.FILE + '.tools')  # Also where WireGuard is not installed, like on the computers of GitHub.
+    win.WIREGUARD.mkdir(exist_ok=True)
+    for tool in ('wireguard.exe', 'wg.exe'):
+        (win.WIREGUARD / tool).touch()
     alone = win.one_per_name  # Several pretended computers run at the same time.
     win.one_per_name = lambda name: alone('%s-%08x' % (name, zlib.crc32(pretend.FILE.encode())))
     win_routes.table = lambda index: set(pretend.read(pretend.FILE + ".routes", []))

@@ -127,7 +127,11 @@ class Machine:
 
     def account(self):
         code = wait(lambda: re.findall(r'MÃ CÀI ĐẶT: (\d{8})', self.log()), what='mã cài đặt của ' + self.name)[-1]
+        self.wait_page()  # The code may be in the log before the page answers.
         self.web('/api/account', {'code': code, 'username': 'admin', 'password': PASSWORD})
+
+    def wait_page(self):
+        wait(lambda: self.web('/') or True, what='trang của ' + self.name)
 
     def interfaces(self):
         for _ in range(200):

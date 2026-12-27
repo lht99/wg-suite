@@ -1,7 +1,10 @@
 """python -m unittest test_suite"""
+import http.client
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -41,7 +44,59 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(suite.leftovers(suite.read()), [])
 
 
+class FileTests(unittest.TestCase):
+    def test_read_while_it_is_replaced(self):
+        """Two processes share these files. Windows refuses both sides for a moment."""
+        with tempfile.TemporaryDirectory() as folder:
+            path, wrong, stop = Path(folder) / 'a.json', [], threading.Event()
+            path.write_text('0' * 2000)
+
+            def read():
+                while not stop.is_set():
+                    try:
+                        if len(set(suite.read_text(path))) != 1:
+                            wrong.append('mixed')
+                    except OSError as exc:
+                        wrong.append(exc)
+                    stop.wait(0.001)  # Pages ask often, not without a pause.
+            readers = [threading.Thread(target=read) for _ in range(3)]
+            for reader in readers:
+                reader.start()
+            try:
+                for n in range(300):
+                    new = path.with_name('new')
+                    new.write_text(str(n % 10) * 2000)
+                    suite.put_in_place(new, path)
+            finally:
+                stop.set()
+                for reader in readers:
+                    reader.join()
+            self.assertEqual(wrong, [])
+
+
 class WebServerTests(unittest.TestCase):
+    def test_reason_arrives_although_the_body_was_not_read(self):
+        class Refuse(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(413)
+                self.send_header('Content-Length', '3')
+                self.end_headers()
+                self.wfile.write(b'why')
+
+            def log_message(self, *args):
+                pass
+        server = suite.WebServer(('127.0.0.1', 0), Refuse)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        for size in (10, 20000, 400000):
+            for _ in range(10):
+                client = http.client.HTTPConnection('127.0.0.1', server.server_address[1], timeout=5)
+                client.request('POST', '/', b'x' * size)
+                answer = client.getresponse()
+                self.assertEqual((answer.status, answer.read()), (413, b'why'), size)
+                client.close()
+
     def test_one_visitor_cannot_take_every_thread(self):
         server = suite.WebServer(('127.0.0.1', 0), None, bind_and_activate=False)
         self.addCleanup(server.server_close)

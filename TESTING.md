@@ -39,8 +39,10 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | Dọn import làm mất tên mà module khác dùng | `static.py` |
 | API làm xong việc nhưng trả sai kiểu nên trang báo lỗi 500 | `copies` |
 | Windows: route tạo trước khi agent khởi động lại không gỡ được | `test_windows.test_route_of_an_earlier_run_is_still_removed` |
-| Windows: ghi đè file đang được đọc bị từ chối | `daily`, `client` |
+| Windows: hai tiến trình đọc và ghi cùng một file thì một bên bị từ chối | `test_suite.test_read_while_it_is_replaced`, mọi kịch bản |
+| Máy Windows của GitHub không cài WireGuard | mọi kịch bản `windows` |
 | Vừa đổi điện thoại thì mã OTP đúng vẫn bị từ chối | `test_manager.test_codes_of_a_phone`, `sign_in` |
+| Dữ liệu gửi lên quá lớn thì kết nối bị cắt, không thấy lý do | `test_suite.test_reason_arrives_although_the_body_was_not_read`, `odd` |
 | Hai chương trình cùng mở một cổng web trên Windows | `suite.WebServer`, mọi kịch bản chạy song song |
 
 ## Phải thử trên máy thật

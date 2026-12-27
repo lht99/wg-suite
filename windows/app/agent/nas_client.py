@@ -24,6 +24,7 @@ import nas_password
 import nas_pair
 from nas_interfaces import READER
 import store
+import suite
 import wg_tunnel
 from modules.wg_dump import dump
 
@@ -146,7 +147,7 @@ def path_of(name):
 
 
 def load(name):
-    return keep.unpack(json.loads(path_of(name).read_text(encoding='utf-8')))
+    return keep.unpack(json.loads(suite.read_text(path_of(name))))
 
 
 def names():

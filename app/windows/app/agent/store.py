@@ -19,6 +19,7 @@ import threading
 import time
 
 import keep
+import suite
 
 SECRET = ('config', 'previous', 'key_change')  # They hold the registration key.
 STATE = Path(os.environ.get('NAS_STATE_DIR', '/state'))  # One interface.
@@ -52,7 +53,7 @@ def manager_path():
 def manager():
     """Shared login and the managed interfaces, or None before the first setup."""
     try:
-        data = json.loads(manager_path().read_text(encoding='utf-8'))
+        data = json.loads(suite.read_text(manager_path()))
     except FileNotFoundError:
         return None
     if not isinstance(data, dict) or data.get('version') != 1:

@@ -35,7 +35,7 @@ def complete(directory, selection):
 
 def read_record(path):
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(suite.read_text(path))
     except FileNotFoundError:
         return None
     if not isinstance(data, dict) or data.get('version') != 1:

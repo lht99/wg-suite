@@ -166,11 +166,13 @@ CONNECT, INSIDE = socket.create_connection, '10.66.0.1'  # The address of the pr
 
 
 def connect(address, *more, **options):
-    """The VPS is reached inside the tunnel while a tunnel to it is up."""
+    """The VPS is reached inside the tunnel while a tunnel to it is up. Nothing outside of this computer is reached."""
     if address[0] == INSIDE:
         if not any(ipaddress.ip_interface(link['addr'].split(',')[0]).ip in ipaddress.ip_network(INSIDE + '/24', strict=False) for link in read().values() if link['addr']):
             raise TimeoutError('timed out')
         address = ('127.0.0.1', address[1])
+    if address[0] not in ('127.0.0.1', 'localhost'):
+        raise OSError('Bài thử không gọi ra ngoài')  # Such as asking GitHub for a new version.
     return CONNECT(address, *more, **options)
 
 

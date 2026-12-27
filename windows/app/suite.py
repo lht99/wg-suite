@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -44,6 +45,28 @@ class WebServer(ThreadingHTTPServer):
             return self.shutdown_request(request)
         super().process_request(request, address)
 
+    def server_bind(self):
+        """After a restart the program before this one may still be ending. Windows gives its port back a moment later."""
+        for _ in range(20 if os.name == 'nt' else 0):
+            try:
+                return super().server_bind()
+            except OSError:
+                time.sleep(0.2)
+        super().server_bind()
+
+    def finish_request(self, request, address):
+        """Read what is left of a request that was refused early. Closing over it would cut the connection, and the browser
+        would never see the reason."""
+        super().finish_request(request, address)
+        try:
+            request.shutdown(socket.SHUT_WR)
+            request.settimeout(0.5)
+            left = 1024 * 1024
+            while left > 0 and (part := request.recv(65536)):
+                left -= len(part)
+        except OSError:
+            pass  # The visitor has gone.
+
     def process_request_thread(self, request, address):
         try:
             super().process_request_thread(request, address)
@@ -64,6 +87,16 @@ def put_in_place(temporary, path):
     os.replace(temporary, path)
 
 
+def read_text(path):
+    """Of a file that another process may replace just now. Windows refuses to open it in that moment."""
+    for _ in range(100 if os.name == 'nt' else 0):
+        try:
+            return Path(path).read_text(encoding='utf-8')
+        except PermissionError:
+            time.sleep(0.01)
+    return Path(path).read_text(encoding='utf-8')
+
+
 def tell(what, detail='', error=None):
     """One line for something that a person did on a web page. Never a password or a key."""
     print(version.now(), ('LỖI: không làm được: %s%s: %s' % (what, ' ' + detail if detail else '', error) if error is not None else 'Đã làm: %s%s' % (what, ' ' + detail if detail else '')), flush=True)
@@ -75,7 +108,7 @@ class Refused(ValueError):
 
 def read():
     try:
-        data = json.loads((ROOT / 'suite.json').read_text(encoding='utf-8'))
+        data = json.loads(read_text(ROOT / 'suite.json'))
     except FileNotFoundError:
         return {}
     if not isinstance(data, dict) or data.get('mode') not in ('controller', 'agent') or not isinstance(data.get('settings'), dict):
@@ -103,14 +136,14 @@ def installed(mode, folder):
     if mode == 'agent':
         return any((folder / i['interface'] / 'agent.db').is_file() for i in instances(folder))
     try:
-        return bool(json.loads((folder / 'settings.json').read_text(encoding='utf-8')).get('interface'))
+        return bool(json.loads(read_text(folder / 'settings.json')).get('interface'))
     except (FileNotFoundError, ValueError):
         return False
 
 
 def instances(folder):
     try:
-        return json.loads((folder / 'manager.json').read_text(encoding='utf-8'))['instances']
+        return json.loads(read_text(folder / 'manager.json'))['instances']
     except (FileNotFoundError, ValueError, KeyError):
         return []
 

@@ -10,6 +10,7 @@
 - Nhanh hơn: agent báo kết quả về Controller ngay khi có thay đổi, trước đây tối đa 2 giây. Trang Gateway chạy ít lệnh `wg` hơn mỗi lần làm mới.
 - Hướng dẫn gọn hơn: bảng “muốn gì, bấm ở đâu” ở đầu trang Hướng dẫn và README.
 - Sửa: trên Windows, route tới dải mạng do agent tạo trước lần khởi động lại nay vẫn được gỡ khi không cần nữa.
+- Sửa: trên Windows, trang agent thỉnh thoảng không trả lời khi file cài đặt đang được ghi.
 - Bỏ phần hỗ trợ máy chạy bản cũ hơn 113, cách chuyển từ bản 73 sang 74 và lệnh quản lý peer cũ. **Mọi máy phải đang ở bản 113 trước khi nâng.**
 
 ## 113
