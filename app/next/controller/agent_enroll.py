@@ -19,6 +19,7 @@ import threading
 import time
 from contextlib import closing
 
+import gateway_keys
 from modules.client_config import client_key
 from modules.gateway_db import db_readonly
 from pairing_crypto import code, commitment, new_key, seal, transcript
@@ -125,6 +126,7 @@ def _status(con, req, source):
         secret = os.environ.get('WG_AGENT_REGISTRATION_KEY', '')
         if len(secret) < 32:
             raise ValueError('registration disabled')
+        secret = gateway_keys.for_new(row['public_key'])
         if keys['want']:
             tunnel = con.execute('SELECT data FROM enroll_tunnel WHERE id=?', (row['id'],)).fetchone()
             secret = json.dumps({'key': client_key(row['public_key']) if keys['client'] else secret, 'tunnel': json.loads(tunnel['data'])})

@@ -10,7 +10,8 @@ import time
 
 from modules import applied
 import settings
-from modules.agent_registration import _SESSIONS, _claim_nonce, session_key, sign_request
+import traffic
+from modules.agent_registration import _SESSIONS, _claim_nonce, session_key, session_secret, sign_request
 from wgenv import NETWORK as WG_NETWORK
 
 _reports = {}
@@ -91,7 +92,7 @@ def handle_ack(req):
         if not session or session[0] != ip or session[2] <= now:
             return error
         sig = req.get("signature")
-        if not isinstance(sig, str) or not hmac.compare_digest(sig, sign_request(req, session_key(secret, token))):
+        if not isinstance(sig, str) or not hmac.compare_digest(sig, sign_request(req, session_key(session_secret(token), token))):
             return error
         ts, nonce = req.get("timestamp"), req.get("nonce")
         if type(ts) is not int or abs(now - ts) > 60 or not isinstance(nonce, str) or len(nonce) != 32 or any(c not in "0123456789abcdef" for c in nonce):
@@ -141,6 +142,10 @@ def handle_ack(req):
         if address is not None:  # From version 107: what became of a new VPN address of that machine.
             if not isinstance(address, dict) or set(address) != {"order", "problem"} or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in address.values()):
                 return error
+        wake = req.get("wake")
+        if wake is not None:  # From version 113: what became of a computer that was to be switched on.
+            if not isinstance(wake, dict) or set(wake) != {"order", "problem"} or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in wake.values()):
+                return error
         _claim_nonce("ack:" + token + ":" + nonce, now)
         path = Path(target)
         with _REPORT_LOCK:
@@ -170,7 +175,7 @@ def handle_ack(req):
                     else:
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
-                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address)
+                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake)
                 if "address" not in req:
                     del record["address"]  # Not said, which is something else than None: the address is not set there.
                 # Agents that do not report AllowedIPs leave the remembered values alone.
@@ -186,6 +191,7 @@ def handle_ack(req):
             except Exception as exc:  # The next report says it again.
                 print("ADDRESS ERROR", type(exc).__name__, flush=True)
         if peer_status:
+            traffic.reported(ip, peers)
             try:
                 applied.watch(ip, old, record, now)
             except Exception as exc:  # A line in the log must never stop the reports.

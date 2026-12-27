@@ -53,6 +53,8 @@ def handle(request, source):
                 STATS.rows.pop(old, None)
                 STATS.last_file_attempt = float('-inf')  # Tell the page at once, not in half a minute.
                 forget(old)
+            if command == 'agent_register_v2' and result.get('status') == 'ok':
+                STATS.last_file_attempt = float('-inf')  # The version of that agent, at once.
             STATS.observe(request, result)
     except Exception as exc:  # Statistics must never change an answer.
         log('SYNC_STATS ERROR', type(exc).__name__)

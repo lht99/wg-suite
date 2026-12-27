@@ -133,7 +133,7 @@ function createIssue() {
 }
 function renderIssues() {
   if (!lastHealth) return;
-  const issues = [...(blocked?.closed?.length ? [{id: "firewall", severity: "critical", title: `Tường lửa của VPS đang chặn ${blocked.closed.join(", ")}`, detail: "Agent và thiết bị ở ngoài chưa vào được. Chạy các lệnh trong “Xem căn cứ” trên VPS. Tường lửa của nhà cung cấp VPS cũng phải mở cùng các port này.", action: null, evidence: blocked.commands.map(c => ({label: "Lệnh", value: c, state: "old"}))}] : []), ...diagnose(lastHealth, customRoutes, peerName)], panel = $("issues");
+  const issues = [...(blocked?.closed?.length ? [{id: "firewall", severity: "critical", title: `Tường lửa của VPS đang chặn ${blocked.closed.join(", ")}`, detail: "Agent và thiết bị ở ngoài chưa vào được. Chạy các lệnh trong “Xem căn cứ” trên VPS. Tường lửa của nhà cung cấp VPS cũng phải mở cùng các port này.", action: null, evidence: blocked.commands.map(c => ({label: "Lệnh", value: c, state: "old"}))}] : []), ...twins.map(ip => ({id: "twin-" + ip, severity: "warning", title: `Có thể hai máy đang dùng chung config của ${nameOf(ip)}`, detail: "Địa chỉ kết nối đổi qua đổi lại liên tục, hai máy giành kết nối của nhau nên mạng chập chờn. Tạo thêm một thiết bị và dùng QR riêng cho máy thứ hai.", action: null, evidence: [{label: "Thiết bị", value: ip, state: "old"}]})), ...diagnose(lastHealth, customRoutes, peerName)], panel = $("issues");
   // Update in place: the list refreshes every 2 s and must keep focus and open details.
   for (const [id, node] of issueNodes) if (!issues.some(i => i.id === id)) { node.root.remove(); issueNodes.delete(id); }
   issues.forEach((issue, index) => {
@@ -613,7 +613,9 @@ function showShare(p) {
   body.replaceChildren(...nodes, row, out); if (!$("configDialog").open) $("configDialog").showModal();
 }
 let locked = new Map();  // Devices made here: public key -> temporarily locked.
+let limits = new Map();  // Public key -> the end of its last day.
 let through = new Map();  // Public key -> {gateway, through} in the configuration of the device.
+let twins = [];  // Addresses whose configuration seems to be used by two computers.
 let opened = new Set(), managed = new Set(), gone = [];  // Managed: a computer that keeps its own configuration.
 async function vps(path, body) {
   const r = await fetch("/api/" + path, body ? {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
@@ -635,7 +637,7 @@ async function showConfig(p) {
   $("configTitle").textContent = `${c.label || "Thiết bị"} · ${c.wg_ip}`; $("configBody").replaceChildren(...peerConfigNodes(c, "Config theo địa chỉ hiện tại của VPS và NAS.")); $("configDialog").showModal();
 }
 $("configClose").onclick = () => $("configDialog").close();
-$("configDialog").onclose = () => $("configBody").replaceChildren();
+$("configDialog").onclose = () => { if (!$("configDialog").open) $("configBody").replaceChildren(); };  // Not when it was opened again meanwhile.
 $("cleanPeers").onclick = () => run(async () => {
   if (!confirm(`Xóa hẳn bản ghi và quyền của ${gone.length} thiết bị không còn trên WireGuard?\n\n${gone.join(", ")}`)) return;
   const {deleted} = await vps("clean-peers", {wg_ips: gone}); await refresh(); notice(`Đã dọn ${deleted.length} thiết bị.`);
@@ -647,7 +649,7 @@ async function refresh() {
   peers = list.value.data.peers;
   try {
     if (issued.status === "rejected") throw issued.reason;
-    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
+    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; twins = own.twins || []; limits = new Map(own.peers.filter(p => p.until).map(p => [p.public_key, p.until])); shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
   } catch { opened = new Set(); gone = []; locked = new Map(); }
   $("cleanPeers").hidden = !gone.length; $("cleanPeers").textContent = `Dọn ${gone.length} thiết bị đã xóa`;
   await refreshHealth();
@@ -665,6 +667,8 @@ async function refresh() {
     row.dataset.search = `${p.label || ""} ${p.wg_ip}`.toLowerCase();
     const kinds = {client: "Thiết bị", gateway: "Gateway", dual: "Gateway và thiết bị", pending: "Bản ghi chờ"};
     const who = cell(row, ""); who.append(make("b", "", p.label || (["gateway", "dual"].includes(p.role) ? (agentOf(p.wg_ip).machine || "Gateway") + " chưa đặt tên" : "Chưa đặt tên")), make("small", "", `${p.wg_ip} · ${["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).machine ? `${agentOf(p.wg_ip).machine} · bản ${agentOf(p.wg_ip).version}` : managed.has(p.public_key) ? "Windows, chỉ làm client · tự cập nhật" : kinds[p.role] || p.role}${locked.get(p.public_key) ? " · đang tạm khóa" : p.active || p.role === "pending" ? "" : " · không còn trên WireGuard"}`));
+    if (twins.includes(p.wg_ip)) who.append(make("small", "shareWarn", "Có thể hai máy đang dùng chung config này"));
+    if (limits.has(p.public_key)) { const end = limits.get(p.public_key); who.append(make("small", end * 1000 <= Date.now() ? "shareWarn" : "", end * 1000 <= Date.now() ? "Đã hết hạn dùng" : `Dùng tới hết ${lastDayText(end)}`)); }
     const status = cell(row, ""); status.dataset.sourceStatus = "1";
     cell(row, "—").className = "usage";
     const gatewayCell = cell(row, ""); gatewayCell.className = "nasOnly";
@@ -702,6 +706,10 @@ async function refresh() {
         if (!stopped && !confirm(`Tạm khóa ${p.label || p.wg_ip}?\n\nThiết bị mất kết nối ngay. IP và config được giữ, mở khóa là dùng lại được.`)) return;
         await vps("pause-peer", {wg_ip: p.wg_ip, public_key: p.public_key, pause: !stopped}); await refresh(); notice(stopped ? "Đã mở khóa." : "Đã tạm khóa.");
       }); (stopped ? actions : more).appendChild(lock);
+    }
+    if (p.role !== "pending") {
+      const check = make("button", "", "Chẩn đoán"), use = make("button", "", "Lưu lượng"); check.onclick = () => run(() => showDiagnosis(p)); use.onclick = () => run(() => showTraffic(p)); more.append(check, use);
+      if (locked.has(p.public_key)) { const limit = make("button", "", "Hạn dùng"); limit.onclick = () => showLimit(p, limits.get(p.public_key)); more.append(limit); }
     }
     if (p.role !== "pending") {
       const erase = document.createElement("button"); erase.textContent = "Xóa thiết bị"; erase.className = "danger";

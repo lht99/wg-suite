@@ -27,8 +27,13 @@ import traceback
 
 import admin_api
 import agent_enroll
+import care
 import connection_code
+import daily_backup
+import device_limit
+import diagnose
 import gateway_address
+import gateway_keys
 import gateway_port
 import host
 import identities
@@ -40,11 +45,15 @@ from modules.agent_registration import sign_request
 import peer_issue
 import peer_removal
 import peer_share
+import qr
 import settings
 import suite
 from settings import Invalid
 import tls
+import totp
+import traffic
 import version
+import wake
 import wg_forward
 import wg_tunnel
 import windows_package
@@ -408,7 +417,7 @@ def install(form):
             copy_database()
         gateway_db.init_db()
         kept = old_state.finish(STATE) if form.get('import') is True else {}
-        settings.write('settings.json', dict(settings.read('settings.json'), **data, **kept))
+        settings.write('settings.json', dict({} if form.get('import') is True else {'own_keys': 'moving'}, **dict(settings.read('settings.json'), **data, **kept)))
         start_children(data)
         if not wait_for(answers, data['port']):
             raise Invalid('Đã lưu nhưng Controller chưa trả lời. Xem log container.')
@@ -538,6 +547,18 @@ def watch_firewall():
         said = state['closed']
 
 
+def take_care():
+    keeper = care.Care(web_action, audit)
+    while not STOPPING.wait(15):
+        if not config() or mover.frozen() or mover.finished():
+            continue
+        try:
+            status = json.loads((RUNTIME / 'wg-sync-status.json').read_text())
+        except (OSError, ValueError):
+            status = {}
+        keeper.round(config(), status if isinstance(status, dict) else {})
+
+
 def several_agents(data, row, web):
     kind = host.firewall_kind()
     result = host.firewall_help(kind, data['port'], row['udp_port'], data['agents'][0], WEB['port'] if web['public'] else 0, web['allow'])
@@ -662,9 +683,119 @@ def change_peer(form):
     return answer
 
 
+def extras():
+    """What the settings page shows of the parts that came with version 113."""
+    data = config()
+    return {'log_days': care.log_days(data), 'backup': daily_backup.view(data), 'two_factor': bool(settings.read('settings.json')['auth'].get('totp')),
+            'keys': gateway_keys.view(data), 'wake': wake.view(data)}
+
+
+def set_log_days(form):
+    if form.get('days') not in care.DAYS:
+        raise Invalid('Hãy chọn 7 ngày, 30 ngày hoặc 6 tháng.')
+    with LOCK:
+        settings.write('settings.json', dict(config(), log_days=form['days']))
+    count = care.forget(form['days'])
+    web_action('Nhật ký nay giữ %d ngày, đã xóa %d dòng cũ hơn' % (form['days'], count))
+    return {'days': form['days'], 'deleted': count}
+
+
+def set_daily_backup(form):
+    if form.get('keep') not in daily_backup.COUNTS:
+        raise Invalid('Hãy chọn giữ 3, 7, 14 hoặc 30 bản.')
+    with LOCK:
+        data = dict(config(), daily_backup={'on': form['on'], 'keep': form['keep']})
+        settings.write('settings.json', data)
+        daily_backup.trim(data)
+    web_action('Tự sao lưu hằng ngày: %s, giữ %d bản' % ('bật' if form['on'] else 'tắt', form['keep']))
+    return daily_backup.view(data)
+
+
+def backup_now(form):
+    with LOCK:
+        path = daily_backup.make(config())
+    web_action('Đã sao lưu: ' + path.name)
+    return daily_backup.view(config())
+
+
+PENDING = {}  # The secret that is shown now, until a code proves that the phone has it.
+
+
+def two_factor(form, source, named):
+    """start: show a new secret; on: use it; off: password and code."""
+    action = form.get('action')
+    with LOCK:
+        data = settings.read('settings.json')
+        auth = data['auth']
+        if action == 'start':
+            settings.sign_in(auth, auth['username'], str(form.get('password') or ''), source, named, ask_code=False)
+            if auth.get('totp'):
+                raise Invalid('Đăng nhập hai lớp đang bật rồi.')
+            PENDING.update(secret=totp.new_secret(), until=time.monotonic() + 900)
+            side, path = qr.path(totp.address(PENDING['secret'], auth['username'], data.get('public_host', '')))
+            return {'secret': PENDING['secret'], 'qr': {'side': side, 'path': path}}
+        if action == 'on':
+            if not PENDING or PENDING['until'] < time.monotonic():
+                raise Invalid('Mã QR đã hết hạn. Hãy bấm Bật lại từ đầu.')
+            settings.confirm(PENDING['secret'], form.get('code'))
+            settings.write('settings.json', dict(data, auth=dict(auth, totp=PENDING['secret'])))
+            PENDING.clear()
+        elif action == 'off':
+            settings.sign_in(auth, auth['username'], str(form.get('password') or ''), source, named, form.get('code'))
+            settings.write('settings.json', dict(data, auth={k: v for k, v in auth.items() if k != 'totp'}))
+        else:
+            raise Invalid('Yêu cầu không hợp lệ.')
+    web_action('Đã %s đăng nhập hai lớp' % ('bật' if action == 'on' else 'tắt'))
+    return {'two_factor': action == 'on'}
+
+
+def set_own_keys(form):
+    if form.get('state') == config().get('own_keys', ''):
+        return gateway_keys.view(config())
+    with LOCK:
+        settings.write('settings.json', gateway_keys.choose(config(), form.get('state')))
+        start_children(config())  # Every agent signs in again now, not within the next hour.
+    web_action({'moving': 'Các gateway đang được chuyển sang khóa riêng', 'only': 'Đã ngừng nhận khóa đăng ký chung', '': 'Đã quay lại dùng khóa đăng ký chung'}[form['state']])
+    return gateway_keys.view(config())
+
+
+def wake_machine(form):
+    web_action(wake.change(config(), form))
+    return wake.view(config())
+
+
+def limit_device(form):
+    ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    until, opened = device_limit.choose(config(), ip, key, str(form.get('last') or ''))
+    text = 'Thiết bị %s: %s%s' % (ip, 'dùng được tới hết ngày ' + time.strftime('%d/%m/%Y', time.gmtime(until - 1 + 7 * 3600)) if until else 'không giới hạn ngày dùng', ', đã mở khóa' if opened else '')
+    audit('web_action', ip, {'text': text})
+    return {'until': until}
+
+
+def look_closer(form):
+    """Every part of the way of one machine, for the button Chẩn đoán."""
+    data, ip, key = config(), str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    try:
+        status = json.loads((RUNTIME / 'wg-sync-status.json').read_text())
+    except (OSError, ValueError):
+        status = {}
+    try:
+        with closing(gateway_db.db_readonly()) as con:
+            rows = con.execute("SELECT after_json FROM admin_api_audit WHERE ts>? AND operation='agent_apply' AND target LIKE ? AND after_json LIKE '%\"L\\u1ed6I%' ORDER BY id DESC LIMIT 20", (int(time.time()) - 3600, '%/' + ip)).fetchall()
+        said = list(dict.fromkeys(json.loads(r[0])['text'] for r in rows))
+    except sqlite3.Error:
+        said = []
+    try:
+        return diagnose.look(data, ip, key, STORE.health(), status, firewall_state()['closed'], said)
+    except (OSError, subprocess.SubprocessError):
+        return {'steps': [{'name': 'WireGuard trên VPS', 'ok': False, 'text': 'Không đọc được %s. Interface có đang bật không?' % data['interface']}], 'ok': False, 'verdict': 'Interface trên VPS không chạy.'}
+
+
 def pause_peer(form):
     ip, key, stop = str(form.get('wg_ip') or ''), str(form.get('public_key') or ''), form.get('pause') is True
     peer_issue.pause(config(), ip, key, stop)
+    if not stop:
+        device_limit.forgive(key)
     audit('peer_paused' if stop else 'peer_resumed', ip, {})
     return {'ok': True}
 
@@ -915,7 +1046,8 @@ def clear_data():
     for base in ('gateway.db', 'agent-enroll.db'):
         for part in ('', '-wal', '-shm', '-journal'):
             (DATA / (base + part)).unlink(missing_ok=True)
-    for path in (DATA / 'gateway_cli_keys.json', DATA / 'controller-agent-acks.json', DATA / 'controller-sync-status.json', RUNTIME / 'wg-sync-status.json', RUNTIME / 'wg-runtime-status.json'):
+    daily_backup.clear()
+    for path in (DATA / 'traffic.db', DATA / 'gateway_cli_keys.json', DATA / 'controller-agent-acks.json', DATA / 'controller-sync-status.json', RUNTIME / 'wg-sync-status.json', RUNTIME / 'wg-runtime-status.json'):
         path.unlink(missing_ok=True)
 
 
@@ -1120,7 +1252,11 @@ def clean_peers(form):
 
 
 def issued():
-    data, shares = config(), peer_share.active()
+    data, shares, limits = config(), peer_share.active(), device_limit.view()
+    try:
+        twins = json.loads((RUNTIME / 'wg-sync-status.json').read_text()).get('shared') or {}
+    except (OSError, ValueError):
+        twins = {}
     live = live_peers(data) or {}
     try:
         free = peer_issue.next_address(data)
@@ -1136,7 +1272,7 @@ def issued():
         gone = []
     default = peer_issue.default_gateway(data, nas)
     nas = [dict(g, dns=dns_of(data, g['wg_ip'], default)) for g in nas]
-    return {'gone': gone, 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'gateways': nas, 'default': default, 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key'])) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
+    return {'gone': gone, 'twins': sorted(twins.values(), key=ipaddress.ip_address), 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'gateways': nas, 'default': default, 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key']), until=limits.get(r['public_key'], 0)) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
 
 
 def replace_key(form):
@@ -1174,8 +1310,9 @@ def change_password(form, source, named):
     """Needs the present password, also from someone who is signed in. Every browser has to sign in again."""
     with LOCK:
         data = settings.read('settings.json')
-        settings.sign_in(data['auth'], data['auth']['username'], str(form.get('old') or ''), source, named)
-        settings.write('settings.json', dict(data, auth=settings.new_login(data['auth']['username'], str(form.get('password') or ''))))
+        settings.sign_in(data['auth'], data['auth']['username'], str(form.get('old') or ''), source, named, ask_code=False)
+        kept = {'totp': data['auth']['totp']} if data['auth'].get('totp') else {}
+        settings.write('settings.json', dict(data, auth=dict(settings.new_login(data['auth']['username'], str(form.get('password') or '')), **kept)))
         settings.close_all_sessions()
 
 
@@ -1198,13 +1335,14 @@ def host_allowed(header):
 
 FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
 MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/move-cancel', '/api/move-finish', '/api/move-resume', '/api/move-leave'}
-GETS = {'/api/gateway-ports': gateway_settings, '/api/move': move_view, '/api/release': release_view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
+GETS = {'/api/gateway-ports': gateway_settings, '/api/move': move_view, '/api/release': release_view, '/api/extras': extras, '/api/traffic': traffic.view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
 POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
              '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
-             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface'}
+             '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface',
+             '/api/log-days': 'thời hạn nhật ký', '/api/daily-backup': 'tự sao lưu', '/api/backup-now': 'bản sao lưu', '/api/backup-file': 'bản sao lưu tải về', '/api/two-factor': 'đăng nhập hai lớp', '/api/own-keys': 'khóa riêng của gateway', '/api/wake': 'bật máy từ xa', '/api/device-limit': 'hạn dùng của thiết bị'}
 
 
 def told_settings(before, after):
@@ -1229,7 +1367,8 @@ def web_action(text):
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/change-address': change_address,
-                   '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers}
+                   '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
+                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/own-keys': set_own_keys, '/api/wake': wake_machine, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
 
 
 @functools.lru_cache(None)  # The files of an image do not change while it runs.
@@ -1240,7 +1379,7 @@ def script(path):
     return content, gzip.compress(content, 9, mtime=0), hashlib.sha256(content).hexdigest()[:16]
 
 
-SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js')
+SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js', '/machine.js', '/extras.js')
 
 
 def named_scripts(page):
@@ -1250,10 +1389,10 @@ def named_scripts(page):
     return page
 
 
-NUMBERS = {'port', 'udp', 'udp_port', 'listen', 'hours'}
+NUMBERS = {'port', 'udp', 'udp_port', 'listen', 'hours', 'days', 'keep', 'id'}
 FLAGS = {'approve', 'forward', 'grant_all', 'import', 'on', 'once', 'open', 'pause', 'relay', 'revoke', 'web_confirm', 'web_public'}
 LISTS = {'gateways', 'wg_ips'}
-MUST_SAY = {'/api/approve': 'approve', '/api/pause-peer': 'pause', '/api/interface-relay': 'on'}  # Left out, it would mean the opposite.
+MUST_SAY = {'/api/approve': 'approve', '/api/pause-peer': 'pause', '/api/interface-relay': 'on', '/api/daily-backup': 'on'}  # Left out, it would mean the opposite.
 
 
 def typed(path, form):
@@ -1451,7 +1590,7 @@ class Handler(admin_api.Handler):
                     web_action('LỖI: không lưu được %s: %s' % (WEB_WORDS[path], exc))
                 except (OSError, sqlite3.Error):
                     print('LỖI: không lưu được %s: %s' % (WEB_WORDS[path], exc), flush=True)
-            return self.send(400, {'error': str(exc)})
+            return self.send(400, {'error': str(exc), **getattr(exc, 'more', {})})
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
             print('Lỗi web %s: %s' % (path, type(exc).__name__), flush=True)
             return self.send(500, {'error': 'Không thực hiện được (%s). Xem log container.' % type(exc).__name__})
@@ -1531,7 +1670,7 @@ class Handler(admin_api.Handler):
                 saved = settings.read('settings.json')
                 if saved is None:
                     raise Invalid('Chưa có tài khoản. Hãy tải lại trang.')
-                settings.sign_in(saved['auth'], str(form.get('username', '')), str(form.get('password', '')), self.visitor(), self.visitor() != self.client_address[0])
+                settings.sign_in(saved['auth'], str(form.get('username', '')), str(form.get('password', '')), self.visitor(), self.visitor() != self.client_address[0], form.get('code'))
             return self.send(200, {'ok': True}, headers=[self.new_cookie()])
         if path == '/api/share':  # Before the installation there is nothing to show.
             return self.send(401 if step in ('account', 'login') else 400, {'error': peer_share.GONE})
@@ -1539,6 +1678,12 @@ class Handler(admin_api.Handler):
             change_password(form, self.visitor(), self.visitor() != self.client_address[0])
             web_action('Đã đổi mật khẩu trang quản trị')
             return self.send(200, {'ok': True}, headers=[self.new_cookie()])
+        if path == '/api/two-factor' and step == 'done':
+            return self.send(200, two_factor(form, self.visitor(), self.visitor() != self.client_address[0]))
+        if path == '/api/backup-file' and step == 'done':
+            content = daily_backup.sealed(form.get('name'), str(form.get('password') or ''))
+            audit('backup_made', config()['address'], {'source': self.visitor()})
+            return self.send(200, content, 'application/octet-stream')
         if path == '/api/logout':
             settings.close_session(self.cookies())
             return self.send(200, {'ok': True})
@@ -1706,6 +1851,7 @@ def run():
     threading.Thread(target=admin_api.poll_presence, args=(STORE.presence, RUNTIME / 'wg-runtime-status.json',
                                                            DATA / 'controller-agent-acks.json', STOPPING), daemon=True).start()
     threading.Thread(target=watch_firewall, daemon=True).start()
+    threading.Thread(target=take_care, daemon=True).start()
     suite.watch(healthy, STOPPING)
     while not STOPPING.is_set():
         server = open_web(port)

@@ -11,20 +11,22 @@ from peer_registry_v2 import DB, read_managed, wg_field
 
 
 def apply():
-    # A failed or empty WireGuard snapshot must never remove records.
-    live, skipped = read_managed()
-
-    # Endpoints of peers with an authenticated handshake.
-    endpoints, handshakes = wg_field("endpoints"), wg_field("latest-handshakes")
-    live_endpoints = {key: (endpoints[key], int(handshakes.get(key, "0"))) for key in endpoints
-                      if endpoints[key] not in ("", "(none)") and int(handshakes.get(key, "0")) > 0}
-    now = int(time.time())
 
     con = sqlite3.connect(str(DB), timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
 
     try:
         con.execute("BEGIN IMMEDIATE")
+
+        # Read while nobody else can write: the web page changes WireGuard and the database together.
+        # A failed or empty WireGuard snapshot must never remove records.
+        live, skipped = read_managed()
+
+        # Endpoints of peers with an authenticated handshake.
+        endpoints, handshakes = wg_field("endpoints"), wg_field("latest-handshakes")
+        live_endpoints = {key: (endpoints[key], int(handshakes.get(key, "0"))) for key in endpoints
+                          if endpoints[key] not in ("", "(none)") and int(handshakes.get(key, "0")) > 0}
+        now = int(time.time())
 
         required = {
             "gateways",
@@ -74,19 +76,16 @@ def apply():
             ip: key for key, (ip, _) in registry_rows.items()
         }
 
-        # Reject identity changes rather than silently inheriting rights.
-        for ip, key in live.items():
-            if ip in nodes and nodes[ip][0] != key:
-                raise RuntimeError("Database identity conflict: " + ip)
-
-            if key in keys_to_ips and keys_to_ips[key] != ip:
-                raise RuntimeError("Public key reassignment: " + ip)
-
-            if ip in registry_ips and registry_ips[ip] != key:
-                raise RuntimeError("Registry identity conflict: " + ip)
-
-            if key in registry_rows and registry_rows[key][0] != ip:
-                raise RuntimeError("Registry IP reassignment: " + ip)
+        # Leave out identity changes rather than silently inheriting rights. The others go on; what is
+        # stored about the machines in question stays as it is until the administrator decides.
+        conflicts, untouched = [], set()
+        for ip, key in sorted(live.items()):
+            stored = {nodes[ip][0] if ip in nodes else key, registry_ips.get(ip, key)}
+            places = {keys_to_ips.get(key, ip), registry_rows.get(key, (ip,))[0]}
+            if stored != {key} or places != {ip}:
+                conflicts.append(ip)
+                untouched |= stored | {key}
+                del live[ip]
 
         registry_added = 0
         registry_reactivated = 0
@@ -164,7 +163,7 @@ def apply():
         live_keys = set(live.values())
 
         for key, (ip, active) in registry_rows.items():
-            if key not in live_keys and active == 1:
+            if key not in live_keys and key not in untouched and active == 1:
                 con.execute(
                     "UPDATE wg_peer_registry "
                     "SET active=0,removed_at=? "
@@ -237,6 +236,7 @@ def apply():
             "status": "ok",
             "live": len(live),
             "skipped": skipped,
+            "conflicts": conflicts,
             "nodes_added": nodes_added,
             "registry_added": registry_added,
             "registry_reactivated": registry_reactivated,

@@ -54,8 +54,12 @@ def replace(ip, old, new, live):
             con.execute('UPDATE OR REPLACE gateway_peer_denials SET peer_public_key=? WHERE peer_public_key=?', (new, old))
             con.execute('UPDATE gateway_peers SET public_key=? WHERE client_ip=? AND public_key=?', (new, ip, old))
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            for table in {'admin_gateway_roles', 'admin_api_labels'} & tables:
+            for table in {'admin_gateway_roles', 'admin_api_labels', 'issued_peers'} & tables:  # Else a restart of the interface brings the old key back.
                 con.execute('UPDATE OR REPLACE %s SET public_key=? WHERE wg_ip=? AND public_key=?' % table, (new, ip, old))
+            for table in {'left_addresses', 'paused_peers', 'device_limits'} & tables:
+                con.execute('UPDATE OR REPLACE %s SET public_key=? WHERE public_key=?' % table, (new, old))
+            for table in {'issued_secrets', 'peer_shares', 'gateway_addresses', 'gateway_keys'} & tables:  # They belong to the old key: its configuration, its links, its orders.
+                con.execute('DELETE FROM %s WHERE public_key=?' % table, (old,))
             con.execute('CREATE TABLE IF NOT EXISTS admin_api_audit (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, '
                         'operation TEXT NOT NULL, target TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL)')
             con.execute('INSERT INTO admin_api_audit(ts,operation,target,before_json,after_json) VALUES(?,?,?,?,?)',

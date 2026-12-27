@@ -32,7 +32,7 @@ MAGIC = b'WG-CONTROLLER-BACKUP-1\n'
 FORMAT, ABOUT = 1, 'backup.json'  # Only in backups made here; a state folder has no such file.
 SETTINGS, DATABASE, CLI_KEYS, INTERFACE_FILE = 'settings.json', 'data/gateway.db', 'data/gateway_cli_keys.json', 'wireguard/%s.conf'
 PRIVATE = re.compile(r'(?im)^\s*PrivateKey\s*=\s*(\S+)')
-KEPT = ('peer_dns', 'default_gateway', 'gateway_dns')  # Settings that go over without being asked for in the form.
+KEPT = {'peer_dns': str, 'default_gateway': str, 'gateway_dns': dict, 'daily_backup': dict, 'log_days': int, 'own_keys': str}  # Settings that go over without being asked for in the form.
 INTERFACE = {'privatekey', 'address', 'listenport', 'mtu'}
 PEER = {'publickey', 'presharedkey', 'allowedips', 'endpoint', 'persistentkeepalive'}
 
@@ -63,7 +63,8 @@ def unseal(content, password):
 
 
 def backup(state, data, password, about=None, interface='', adopt=()):
-    """(encrypted archive, whether the interface and its key are in it). The Controller goes on running.
+    """(archive, whether the interface and its key are in it). The Controller goes on running. Without a password
+    (None) it is not encrypted.
 
     A move adds what a backup leaves out: `about` for the other VPS, the text of an `interface` that was made
     elsewhere, and in `adopt` its peers, so that the new VPS gives them out again."""
@@ -88,7 +89,7 @@ def backup(state, data, password, about=None, interface='', adopt=()):
             item = tarfile.TarInfo('state/' + name)
             item.size, item.mode = len(content), 0o600
             tar.addfile(item, io.BytesIO(content))
-    return seal(out.getvalue(), password), bool(conf or interface)
+    return seal(out.getvalue(), password) if password is not None else out.getvalue(), bool(conf or interface)
 
 
 def members(archive):
@@ -233,7 +234,7 @@ def take(archive, state, password='', udp_port=0):
     private(folder / 'registration.key', str(old.get('key', '')) + '\n')
     if base + CLI_KEYS in files:
         private(folder / 'gateway_cli_keys.json', files[base + CLI_KEYS].decode('utf-8', 'replace'))
-    kept = {k: old[k] for k in KEPT if isinstance(old.get(k), dict if k == 'gateway_dns' else str)}
+    kept = {k: old[k] for k in KEPT if isinstance(old.get(k), KEPT[k])}
     private(folder / MARK, json.dumps(kept))
     if text:
         path = state / wg_tunnel.FOLDER / (name + '.conf')

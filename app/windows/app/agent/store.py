@@ -20,7 +20,7 @@ import time
 
 import keep
 
-SECRET = ('config', 'previous')  # They hold the registration key.
+SECRET = ('config', 'previous', 'key_change')  # They hold the registration key.
 STATE = Path(os.environ.get('NAS_STATE_DIR', '/state'))  # One interface.
 ROOT = Path(os.environ.get('NAS_ROOT', STATE))  # The whole container.
 COOKIE = 'nas_agent_session'  # Browsers send it to every port of this host.
@@ -80,6 +80,7 @@ def session_ok(cookies, session):
 
 def connect():
     con = sqlite3.connect(path(), timeout=5)
+    con.execute('PRAGMA secure_delete=ON')  # A key that was replaced does not stay in a free part of the file.
     con.row_factory = sqlite3.Row
     return con
 
@@ -255,6 +256,21 @@ def record_desired(desired):
         con.execute('BEGIN IMMEDIATE')
         _write_log(con, _write_peers(con, desired, now), now)
     _LAST_DESIRED = view
+
+
+LOG_DAYS, USUAL_DAYS = (7, 30, 180), 180
+
+
+def log_days():
+    """How long the journal of this interface is kept."""
+    value = setting('log_days')
+    return value if value in LOG_DAYS else USUAL_DAYS
+
+
+def forget(before):
+    """Delete older lines."""
+    with closing(connect()) as con, con:
+        con.execute('DELETE FROM sync_log WHERE time<?', (before,))
 
 
 def record_event(event):

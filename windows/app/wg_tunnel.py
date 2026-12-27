@@ -26,7 +26,8 @@ NO_KERNEL = ('Không tạo được interface. '
 
 
 class Failed(ValueError):
-    """A message for the person at the web page."""
+    """A message for the person at the web page. `made`: interfaces that were started all the same."""
+    made = ()
 
 
 def new_key():
@@ -209,17 +210,23 @@ def restore(folder, skip=()):
     files = {name: path for name, path in saved(folder).items() if name not in skip}
     if not files:
         return []
-    present, made = set(interfaces()), []
-    for name, path in files.items():
-        if name not in present:
-            quick('up', path)
-            made.append(name)
-        network = forwarded(path)
-        if network:
-            try:
+    present, made, wrong = set(interfaces()), [], []
+    for name, path in files.items():  # One that fails must not keep the others down.
+        try:
+            if name not in present:
+                quick('up', path)
+                made.append(name)
+            network = forwarded(path)
+            if network:
                 wg_forward.ensure(name, network, bool(relayed(path)))
-            except (OSError, subprocess.SubprocessError):
-                raise Failed('Không bật được chia sẻ mạng cho %s.' % name) from None
+        except Failed as exc:
+            wrong.append(str(exc))
+        except (OSError, subprocess.SubprocessError):
+            wrong.append('Không bật được chia sẻ mạng cho %s.' % name)
+    if wrong:
+        failure = Failed(' '.join(wrong))
+        failure.made = made
+        raise failure
     return made
 
 

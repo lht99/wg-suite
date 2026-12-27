@@ -7,7 +7,7 @@ import time
 import tempfile
 from pathlib import Path
 
-from modules.agent_registration import session_key, sign_request, WG_NETWORK
+from modules.agent_registration import session_key, session_secret, sign_request, WG_NETWORK
 import version
 
 _COMMANDS = {"agent_register_v2", "agent_export_v2", "agent_export_v3"}
@@ -39,15 +39,16 @@ def signed_claim(request):
         if not isinstance(signature, str) or len(signature) != 64:
             return None
         if command == "agent_register_v2":
-            key = secret
+            import gateway_keys
+            keys = gateway_keys.secrets_of(request.get("public_key"))
         elif command in ("agent_export_v2", "agent_export_v3"):
             token = request.get("session_id")
             if not isinstance(token, str) or not 1 <= len(token) <= 128:
                 return None
-            key = session_key(secret, token)
+            keys = [session_key(session_secret(token), token)]
         else:
             return None
-        if not hmac.compare_digest(signature, sign_request(request, key)):
+        if not any(hmac.compare_digest(signature.encode(), sign_request(request, key).encode()) for key in keys):
             return None
         return str(address)
     except (ValueError, TypeError, UnicodeError):

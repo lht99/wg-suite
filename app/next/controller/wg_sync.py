@@ -10,12 +10,15 @@ import time
 from logger import log
 from modules.gateway_db import init_db
 import peer_issue
+import shared_config
+import traffic
 from peer_registry_apply_v2 import apply
 from runtime_collector import atomic_json, collect
 from wgenv import INTERFACE, NETWORK, RUNTIME, STATE
 import wg_tunnel
 
 LOOK_EVERY, COUNTERS_EVERY, HOT, SYNC_EVERY = 0.5, 2, 3, 10  # Seconds.
+CLASH = 'Public key hoặc IP đã đổi, đang chờ bạn xác nhận ở mục Gateway (các máy khác vẫn đồng bộ): '
 
 
 def reason(exc):
@@ -24,8 +27,6 @@ def reason(exc):
         return 'Không đọc được %s. Interface có đang bật không?' % INTERFACE
     if text.startswith('Empty'):
         return 'Chưa có peer nào trên %s trong dải IP đã chọn.' % INTERFACE
-    if any(word in text for word in ('conflict', 'reassignment')):
-        return 'Public key hoặc IP của một peer đã đổi: ' + text.rpartition(' ')[2]
     return 'Lỗi %s' % type(exc).__name__
 
 
@@ -44,6 +45,14 @@ def put_back(said=set()):
             log('RESTORE ERROR', str(exc) if isinstance(exc, wg_tunnel.Failed) else type(exc).__name__)
 
 
+def shared(keys):
+    """{public key: address} of machines whose configuration seems to be used twice."""
+    try:
+        return {key: ip for ip, key in traffic.owners().items() if key in keys} if keys else {}
+    except sqlite3.Error:
+        return {}
+
+
 def endpoints():
     return subprocess.run(['wg', 'show', INTERFACE, 'endpoints'], capture_output=True, text=True, timeout=8, check=True).stdout
 
@@ -51,8 +60,9 @@ def endpoints():
 def once():
     try:
         result = apply()
-        status = {'ok': True, 'message': '', 'live': result['live'], 'skipped': result['skipped']}
-        if any(v for k, v in result.items() if k not in ('status', 'live', 'skipped')):
+        clash = result['conflicts']
+        status = {'ok': not clash, 'message': CLASH + ', '.join(clash) if clash else '', 'live': result['live'], 'skipped': result['skipped']}
+        if any(v for k, v in result.items() if k not in ('status', 'live', 'skipped', 'conflicts')):
             log('REGISTRY', result)
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         status = {'ok': False, 'message': reason(exc), 'live': None, 'skipped': None}
@@ -63,7 +73,7 @@ if __name__ == '__main__':
     init_db()
     RUNTIME.mkdir(parents=True, exist_ok=True)
     log('WG SYNC START', INTERFACE)
-    last, read, hot, message, seen = float('-inf'), float('-inf'), float('-inf'), None, None
+    last, read, hot, message, seen, twins = float('-inf'), float('-inf'), float('-inf'), None, None, shared_config.Watch()
     while True:
         now, news, view = time.monotonic(), False, None
         try:
@@ -73,18 +83,21 @@ if __name__ == '__main__':
         except (OSError, subprocess.SubprocessError):
             pass  # The registry status below names the reason.
         if news:
+            twins.look(shared_config.parse(view), now)
             hot = now + HOT  # Its handshake may complete a moment after its address is known.
         if news or now - read >= COUNTERS_EVERY:
             read = now
             try:
-                atomic_json(RUNTIME / 'wg-runtime-status.json', collect(endpoints=view))
-            except (OSError, subprocess.SubprocessError, ValueError):
+                counted = collect(endpoints=view)
+                atomic_json(RUNTIME / 'wg-runtime-status.json', counted)
+                traffic.METER.add('vps', {p['wg_ip']: (p['rx_bytes'], p['tx_bytes']) for p in counted['peers']}, traffic.owners)
+            except (OSError, subprocess.SubprocessError, ValueError, sqlite3.Error):
                 pass
         due = now - last >= SYNC_EVERY
         if due:
             put_back()
         if due or now <= hot:
-            status = once()
+            status = dict(once(), shared=shared(twins.found(now)))
             last = now if due else last
             if status['message'] != message:
                 message = status['message']

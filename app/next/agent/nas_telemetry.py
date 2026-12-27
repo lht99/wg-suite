@@ -11,8 +11,8 @@ import threading
 GMT7 = timezone(timedelta(hours=7), 'GMT+7')
 
 
-def timestamp():
-    return datetime.now(GMT7).strftime('%Y-%m-%d %H:%M:%S GMT+7')
+def timestamp(moment=None):
+    return (datetime.now(GMT7) if moment is None else datetime.fromtimestamp(moment, GMT7)).strftime('%Y-%m-%d %H:%M:%S GMT+7')
 
 
 def endpoint(value):
@@ -154,6 +154,14 @@ def describe(event, data):
     return str(event)[:100]
 
 
+def when(line):
+    """The time of a line of the file, or '' for a damaged one, which is then dropped."""
+    try:
+        return str(json.loads(line)[0])
+    except (ValueError, TypeError, IndexError, KeyError):
+        return ''
+
+
 class Journal:
     def __init__(self, directory, max_bytes=262144):
         self.path = Path(directory) / 'agent-events.jsonl'
@@ -187,6 +195,23 @@ class Journal:
                     f.write(json.dumps(row, ensure_ascii=False) + '\n')
             except OSError:
                 pass  # Logging must never interrupt gateway synchronization.
+
+    def forget(self, before):
+        """Delete lines from before this moment, given like the ones in the file."""
+        with self.lock:
+            self.rows = deque((r for r in self.rows if r[0] >= before), maxlen=100)
+            for path in (self.path.with_suffix('.jsonl.1'), self.path):
+                try:
+                    lines = path.read_text(encoding='utf-8').splitlines()
+                    kept = [line for line in lines if when(line) >= before]
+                    if not kept:
+                        path.unlink()
+                    elif len(kept) < len(lines):
+                        temporary = path.with_name(path.name + '.new')
+                        temporary.write_text('\n'.join(kept) + '\n', encoding='utf-8')
+                        os.replace(temporary, path)
+                except OSError:
+                    pass  # Not there, or the disk is full.
 
     def snapshot(self):
         with self.lock:

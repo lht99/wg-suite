@@ -8,6 +8,7 @@ from modules.gateway_db import address_now, db_readonly
 import mover
 import peer_removal
 import settings
+import wake
 
 
 def sent_through(con, gateway):
@@ -45,7 +46,7 @@ def export_gateway(gateway_ip, *, read_only=True):
         gone = list(peer_removal.removed(con))
         own = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (gateway_ip,)).fetchone()
         through = sent_through(con, gateway_ip)
-        address = gateway_address.order(con, own[0]) if own else {}
+        address = {**gateway_address.order(con, own[0]), **wake.order(con, own[0])} if own else {}
     return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **(mover.instruction(gateway_ip) or {}), **(gateway_port.order(gateway_ip, own[0]) if own else {}), **address, 'peers': [
         {'wg_ip': ip, 'public_key': key, 'endpoint': endpoint, 'allowed_ips': allowed or ip + '/32',
          'label': names.get(key, ''), 'through': ','.join(through.get(key, ()))}

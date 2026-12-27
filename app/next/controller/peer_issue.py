@@ -499,6 +499,8 @@ def leave(con, ip, key):
 def rename(con, ip, key, wanted, now):
     """Another address for a device, with everything that is stored under the earlier one."""
     have = tables(con)
+    con.execute('DELETE FROM gateway_peers WHERE client_ip=? OR gateway_ip=?', (wanted, wanted))  # Left over from a machine that is gone.
+    con.execute('DELETE FROM gateway_peer_denials WHERE gateway_ip=?', (wanted,))
     for table in ('issued_peers', 'gateways', 'wg_peer_registry', 'admin_api_labels', 'admin_gateway_roles'):
         if table in have:
             con.execute('UPDATE %s SET wg_ip=? WHERE wg_ip=? AND public_key=?' % table, (wanted, ip, key))

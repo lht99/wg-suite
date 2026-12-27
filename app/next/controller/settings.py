@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 
+import totp
 from wgenv import STATE
 
 COOKIE = 'vps_admin_session'
@@ -76,7 +77,34 @@ def new_login(username, password):
     return {'username': username, 'salt': salt, 'hash': _derive(password, salt)}
 
 
-def sign_in(auth, username, password, source, named=False):
+class NeedCode(Invalid):
+    """The password is right; the code of the phone is missing."""
+    more = {'need_code': True}
+
+
+_USED = {'step': 0}  # Of the last code, so that nobody can use it a second time.
+
+
+def second(secret, given):
+    """The code of the authenticator app. Asked under _LOCK, after the password was right."""
+    if not str(given or '').strip():
+        raise NeedCode('Nhập mã 6 số trong ứng dụng xác thực trên điện thoại.')
+    if _FAILED.get('(code)', (0, 0))[0] >= 5:
+        raise NeedCode('Sai mã quá nhiều lần. Hãy thử lại sau 5 phút.')
+    step = totp.matching(secret, given, _USED['step'])
+    if not step:
+        _FAILED['(code)'] = (_FAILED.get('(code)', (0, 0))[0] + 1, time.monotonic() + 300)
+        raise NeedCode('Mã 6 số không đúng hoặc đã dùng rồi. Đợi mã mới rồi nhập lại.')
+    _FAILED.pop('(code)', None)
+    _USED['step'] = step
+
+
+def confirm(secret, given):
+    with _LOCK:
+        second(secret, given)
+
+
+def sign_in(auth, username, password, source, named=False, given=None, ask_code=True):
     """Five wrong tries lock that address for a minute. An address that only a header names could be invented,
     so all of those together have a limit as well; a visitor through an SSH tunnel does not share it."""
     now = time.monotonic()
@@ -92,13 +120,20 @@ def sign_in(auth, username, password, source, named=False):
             for key in limits:
                 _FAILED[key] = (_FAILED.get(key, (0, 0))[0] + 1, now + 60)
             raise Invalid('Tên đăng nhập hoặc mật khẩu không đúng.')
+        if ask_code and auth.get('totp'):
+            second(auth['totp'], given)
         _FAILED.pop(source, None)
 
 
+def account():
+    """Differs after every change of the password, also when reset_password.py made it from outside."""
+    return ((read('settings.json') or {}).get('auth') or {}).get('hash', '')
+
+
 def open_session():
-    token = secrets.token_urlsafe(32)
+    token, mark = secrets.token_urlsafe(32), account()
     with _LOCK:
-        _SESSIONS[token] = time.monotonic() + SESSION_SECONDS
+        _SESSIONS[token] = time.monotonic() + SESSION_SECONDS, mark
     return token
 
 
@@ -111,12 +146,12 @@ def _token(cookie):
 
 
 def signed_in(cookie):
-    now = time.monotonic()
+    now, mark = time.monotonic(), account() if _token(cookie) else ''
     with _LOCK:
-        for token, end in list(_SESSIONS.items()):
+        for token, (end, _) in list(_SESSIONS.items()):
             if end < now:
                 del _SESSIONS[token]
-        return _token(cookie) in _SESSIONS
+        return _SESSIONS.get(_token(cookie), (0, None))[1] == mark
 
 
 def close_all_sessions():

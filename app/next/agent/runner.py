@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import subprocess
 import threading
 import time
 from health_writer import HealthWriter
@@ -25,10 +26,12 @@ import nas_chain
 import nas_database
 import nas_move
 import nas_address
+import nas_key
 import nas_port
 import nas_routes
 import nas_switch
 import nas_update
+import nas_wake
 import store
 import suite
 import wg_tunnel
@@ -259,6 +262,9 @@ def managed_revocation_allowed():
 agent.managed_revocation_allowed = managed_revocation_allowed
 agent.udp_report = lambda: nas_port.report(agent) if INSTALLED_BY_WIZARD else None
 agent.address_report = lambda: nas_address.report(agent) if INSTALLED_BY_WIZARD else None
+agent.wake_report = lambda: nas_wake.report() if INSTALLED_BY_WIZARD else None
+if INSTALLED_BY_WIZARD and MODE == "active":
+    agent.signed_in = lambda answer, nonce: nas_key.signed_in(agent, answer, nonce, record_event)
 agent.other_problems = lambda: nas_routes.problems(agent.cfg["interface"], agent._LAST_DESIRED)
 
 options = agent.registration_options()
@@ -311,10 +317,20 @@ def tracked_register():
         raise
     if not isinstance(result, dict) or result.get("status") != "ok":
         record_connection(False)
+        if MODE == "active" and INSTALLED_BY_WIZARD and isinstance(result, dict):
+            nas_key.refused(agent, result.get("message"), record_event)
     return result
 
 agent.export_gateway = tracked_export
 agent.register = tracked_register
+
+
+def own_tunnels(result):
+    """Asked only when there is a computer to be switched on."""
+    try:
+        return set(wg_tunnel.interfaces()) if result.get("wake") else set()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {agent.cfg["interface"]}
 
 
 _console_export = agent.export_gateway
@@ -334,7 +350,7 @@ def console_export():
                 DIAG["updated"] = int(time.time())
             if INSTALLED_BY_WIZARD:
                 remember(lambda: store.record_desired(desired))
-                for line in (nas_move.heard(result), nas_port.heard(result), nas_address.heard(agent, result)):
+                for line in (nas_move.heard(result), nas_port.heard(result), nas_address.heard(agent, result), nas_wake.heard(result, own_tunnels(result)) if MODE == "active" else ""):
                     if line:
                         record_event(line)
         except Exception:
@@ -342,13 +358,27 @@ def console_export():
     return result
 agent.export_gateway = console_export
 
+def forget_old(days=None):
+    """Delete lines of the journal that are older than was chosen; all of them for 0."""
+    days = (store.log_days() if INSTALLED_BY_WIZARD else store.USUAL_DAYS) if days is None else days
+    before = time.time() - days * 86400 if days else time.time() + 60
+    JOURNAL.forget(nas_telemetry.timestamp(before))
+    if INSTALLED_BY_WIZARD:
+        remember(lambda: store.forget(int(before)))
+
 def monitor():
     global SNAPSHOT
-    previous = {}
+    previous, trimmed = {}, None
     activity = {}
     traffic = nas_telemetry.Traffic()
     link = Bidirectional()
     while True:
+        if trimmed is None or time.monotonic() - trimmed > 3600:
+            trimmed = time.monotonic()
+            try:
+                forget_old()
+            except Exception as exc:  # The next hour tries again.
+                print("JOURNAL ERROR", type(exc).__name__, flush=True)
         try:
             current = dump(agent.cfg["interface"])
             now = int(time.time())
@@ -458,6 +488,8 @@ def serve():
             expected = accept(self.headers)
             if self.path == "/settings/controller" and INSTALLED_BY_WIZARD:
                 return nas_switch.post(self, expected, SWITCH)
+            if self.path == "/settings/log" and INSTALLED_BY_WIZARD:
+                return nas_database.post(self, expected, forget_old, record_event)
             if self.path == "/settings/reopen":
                 return reopen_settings(self, expected)
             if self.path == "/api/v1/agent/control":

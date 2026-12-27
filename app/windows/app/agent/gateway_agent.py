@@ -73,9 +73,12 @@ def registration_peers():
             continue
         if network.version == 4 and network.prefixlen == 32:
             peers.append({"public_key": key, "allowed_ips": str(network)})
-    if len(peers) > 128:
-        raise ValueError("too many registered peers")
-    return sorted(peers, key=lambda item: item["public_key"])
+    # Only for information, and the Controller takes no more than this.
+    return sorted(peers, key=lambda item: item["public_key"])[:128]
+
+
+# Set by the runner: what to do with the answer to a sign-in, or None when this agent cannot keep a new key.
+signed_in = None
 
 
 def register():
@@ -85,7 +88,7 @@ def register():
             "cmd": "agent_register_v2", "wg_ip": cfg["wg_ip"],
             "public_key": local_public_key(), "role": options["role"],
             "peers": registration_peers(), "timestamp": int(time.time()),
-            "nonce": secrets.token_hex(16), "agent_version": VERSION,
+            "nonce": secrets.token_hex(16), "agent_version": VERSION, **({"want_own_key": True} if signed_in else {}),
         }, options["key"])
         result = request_controller(payload, cfg["controller"], cfg["port"])
         session_id, expires = result.get("session_id"), result.get("session_expires")
@@ -97,6 +100,10 @@ def register():
                            ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
         SESSION.update(id=session_id, key=derived, expires=expires)
         CONTROLLER["version"] = clean(result.get("controller_version")) or ""
+        if signed_in:
+            signed_in(result, payload["nonce"])
+            if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.
+                return register()
         return {"status": "ok"}
     return request_controller(
         {"cmd": "gateway_register", "wg_ip": cfg["wg_ip"]},
@@ -592,6 +599,11 @@ def address_report():
     return None
 
 
+def wake_report():
+    """Set by the runner."""
+    return None
+
+
 def report_peer_status():
     """Send peer status. A Controller without AllowedIPs support rejects unknown
     fields, so repeat the report in the older format and try again later."""
@@ -605,6 +617,7 @@ def report_peer_status():
             **({"relay": relays()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 103 else {}),
             **({"udp": udp_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 106 else {}),
             **({"address": address_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 107 else {}),
+            **({"wake": wake_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 113 else {}),
         }, SESSION["key"])
         return request_controller(request, cfg["controller"], cfg["port"]).get("status") == "ok"
     peers = observed_peers()

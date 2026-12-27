@@ -47,6 +47,12 @@ def session_key(master_key, session_id):
     return hmac.new(master_key.encode(), ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
 
 
+def session_secret(token):
+    """The key that this session was opened with: the machine's own, or the shared one."""
+    session = _SESSIONS.get(token)
+    return session[3] if session and len(session) > 3 else os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
+
+
 def _claim_nonce(key, now, error="replayed session request"):
     with _REPLAY_LOCK:
         for value, expiry in tuple(_SEEN.items()):
@@ -58,12 +64,15 @@ def _claim_nonce(key, now, error="replayed session request"):
 
 
 def _authenticate(req):
+    """Returns the key that signed this request."""
+    import gateway_keys
     secret = os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
     if len(secret) < 32:
         raise ValueError("registration disabled: missing 32-character server key")
-    if not isinstance(req.get("signature"), str) or not hmac.compare_digest(
-        sign_request(req, secret), req["signature"]
-    ):
+    signature = req.get("signature")
+    signed_with = next((s for s in gateway_keys.secrets_of(req.get("public_key")) if isinstance(signature, str)
+                        and hmac.compare_digest(sign_request(req, s).encode(), signature.encode())), None)
+    if signed_with is None:
         raise ValueError("invalid registration signature")
     now = int(time.time())
     ts = req.get("timestamp")
@@ -73,7 +82,7 @@ def _authenticate(req):
     if not isinstance(nonce, str) or len(nonce) != 32 or any(c not in "0123456789abcdef" for c in nonce):
         raise ValueError("invalid registration nonce")
     _claim_nonce(nonce, now, "replayed registration nonce")
-
+    return signed_with
 
 
 def _admin_gateway_role(cur, ip, key):
@@ -91,7 +100,7 @@ def agent_register(req):
     are ignored, existing assignments are preserved, and no routes are changed.
     """
     try:
-        _authenticate(req)
+        secret = _authenticate(req)
         role = req.get("role")
         if role not in ("client", "gateway", "dual"):
             raise ValueError("invalid registration role")
@@ -153,9 +162,17 @@ def agent_register(req):
             for old, value in list(_SESSIONS.items()):
                 if value[2] <= time.time():
                     _SESSIONS.pop(old, None)
-            _SESSIONS[token] = (own_ip, own_key, expires)
+            _SESSIONS[token] = (own_ip, own_key, expires, secret)
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
                       "session_id": token, "session_expires": expires, "controller_version": VERSION}
+            import gateway_keys
+            has_own = secret == gateway_keys.own(own_key)
+            if role in ("gateway", "dual"):
+                gateway_keys.used(own_key, has_own)
+            if req.get("want_own_key") is True and not has_own:
+                sealed = gateway_keys.handed(own_key, req["nonce"])
+                if sealed:
+                    result["own_key"] = sealed
             if role == "gateway" and req.get("request_gateway_cli_key") is True:
                 try:
                     from modules.gateway_peer_cli import seal_gateway_key
@@ -251,7 +268,7 @@ def _agent_export(req, command, version):
         _SESSIONS.pop(token, None)
         return {"status": "error", "message": "session expired or invalid"}
     try:
-        secret = os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
+        secret = session_secret(token)
         if len(secret) < 32:
             raise ValueError("registration disabled")
         signed_key = session_key(secret, token)

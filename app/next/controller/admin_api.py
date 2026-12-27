@@ -494,7 +494,7 @@ class Store:
         def read(name):
             try:
                 directory = Path(os.environ.get("ADMIN_RUNTIME_DIR", str(self.path.parent))) if name == "wg-runtime-status.json" else self.path.parent
-                limit = 1048576 if name == "controller-agent-acks.json" else 65536
+                limit = 1048576
                 with (directory / name).open("rb") as f:
                     raw = f.read(limit + 1)
                 if len(raw) > limit:

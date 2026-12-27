@@ -1,5 +1,18 @@
 # Thay đổi
 
+## 113
+
+- **Lấy lại mật khẩu**: một lệnh trên VPS, NAS hoặc Windows in ra mật khẩu mới. Xem ở trang đăng nhập và Hướng dẫn.
+- **Đăng nhập hai lớp** cho trang Controller, bằng mã 6 số trên điện thoại. Cài đặt → Tài khoản.
+- **Tự sao lưu mỗi ngày** trên VPS, mặc định giữ 7 bản, tải về được kèm mật khẩu.
+- **Cảnh báo hai máy dùng chung một config** ở Tổng quan và mục Thiết bị.
+- **Chẩn đoán**, **Lưu lượng** (biểu đồ 30 ngày) và **Hạn dùng** cho từng máy: Thiết bị → Khác.
+- **Bật máy từ xa** (Wake-on-LAN) qua gateway: mục Gateway. Agent cần bản 113.
+- **Khóa riêng cho từng gateway**: Cài đặt → Khóa của gateway. Controller cài mới dùng luôn; bản đang chạy thì bạn bấm chuyển. Sau khi chuyển, đừng lùi VPS về bản cũ hơn 113.
+- **Nhật ký có thời hạn** 7 ngày, 30 ngày hoặc 6 tháng, chọn ở Cài đặt của Controller và của từng agent. Mặc định 6 tháng. Bảng “Thay đổi gần đây” trong Cài đặt của agent được bỏ vì đã có ở Tổng quan.
+- Sửa: một máy đổi khóa trên VPS không còn làm mọi máy khác ngừng cập nhật; khóa mới không bị khóa cũ thay lại khi interface khởi động lại; một interface lỗi không làm các interface khác không bật;
+  gateway hơn 128 thiết bị đăng nhập lại được; IP đã hẹn cho gateway bị xóa được dùng lại; đổi IP không còn bị chặn bởi quyền còn sót của máy cũ.
+
 ## 112
 
 - Trang **Hướng dẫn** của Controller và agent có thêm: đổi IP và port, laptop Windows chế độ client, cho các máy tới được nhau, tài khoản và mật khẩu, nhật ký của agent, lỗi thường gặp mới. Phần Bảo mật nói rõ lúc nào dữ liệu đồng bộ không đi trong tunnel.

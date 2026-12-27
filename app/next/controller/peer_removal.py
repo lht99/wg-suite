@@ -49,6 +49,10 @@ def delete(interface, ip, key):
                     ('issued_secrets', 'public_key=?', (key,)),
                     ('paused_peers', 'public_key=?', (key,)),
                     ('peer_shares', 'public_key=?', (key,)),
+                    ('gateway_addresses', 'public_key=?', (key,)),  # An address that it waited for is free again.
+                    ('left_addresses', 'public_key=?', (key,)),
+                    ('gateway_keys', 'public_key=?', (key,)),
+                    ('device_limits', 'public_key=?', (key,)),
                     ('admin_api_labels', 'wg_ip=? AND public_key=?', (ip, key)),
                     ('admin_gateway_roles', 'wg_ip=? AND public_key=?', (ip, key))):
                 if table in have:

@@ -1,6 +1,8 @@
 """Read-only view of the sync database, with a button to change the settings."""
 from datetime import datetime, timedelta, timezone
 from html import escape
+import hmac
+from urllib.parse import parse_qs, urlsplit
 
 import nas_console
 import nas_switch
@@ -25,7 +27,7 @@ def device(saved, live, mode):
 
 def page(live=()):
     """`live` are the peers of the overview, so that both pages say the same."""
-    peers, events = store.snapshot()
+    peers = store.snapshot()[0]
     now = {p.get('public_key'): p for p in live} if isinstance(live, list) else {}
     config, mode = store.load_config(), store.setting('mode')
     def stat(label, value):
@@ -51,10 +53,40 @@ def page(live=()):
             '<div id="live"><section class="panel"><div class="head"><h2>Thiết bị từ Controller (%d)</h2></div>' % len(peers)
             + table(('Thiết bị', 'AllowedIPs', 'Nhận từ Controller', 'Địa chỉ kết nối', 'Trạng thái', 'Đổi lần cuối'), [device(p, now.get(p['public_key'], {}), mode) for p in peers],
                     'Controller chưa cấp quyền cho thiết bị nào trên gateway này.')
-            + '<small>“Nhận từ Controller” là các dải mà thiết bị đi qua máy này, theo config của nó.</small></section><section class="panel"><div class="head"><h2>Thay đổi gần đây</h2></div>'
-            + table(('Thời gian', 'Nội dung'), [(moment(e['time']), e['event']) for e in events], 'Chưa có thay đổi.')
-            + '</section></div>'
+            + '<small>“Nhận từ Controller” là các dải mà thiết bị đi qua máy này, theo config của nó.</small></section></div>'
+            '<section class="panel"><div class="head"><h2>Nhật ký</h2></div><form method="post" action="/settings/log" class="head tools" style="justify-content:flex-start">'
+            '<input type="hidden" name="csrf" value="' + nas_console.CSRF + '"><label>Giữ trong <select name="days">'
+            + ''.join('<option value="%d"%s>%s</option>' % (d, ' selected' if d == store.log_days() else '', text) for d, text in ((7, '7 ngày'), (30, '30 ngày'), (180, '6 tháng'))) +
+            '</select></label><button name="action" value="keep">Lưu</button><button name="action" value="clear" onclick="return confirm(\'Xóa toàn bộ nhật ký của máy này? Không lấy lại được.\')">Xóa nhật ký ngay</button></form>'
+            '<small>Dòng cũ hơn tự bị xóa. Xem nhật ký ở Tổng quan, mục Sự kiện đáng chú ý.</small></section>'
             '<script>setInterval(async()=>{if(document.hidden)return;try{const r=await fetch("/database",{cache:"no-store"});if(!r.ok)return;'
             'const a=document.getElementById("live"),b=new DOMParser().parseFromString(await r.text(),"text/html").getElementById("live"),s=getSelection();'
             'if(b&&a.innerHTML!==b.innerHTML&&(s.isCollapsed||!a.contains(s.anchorNode)))a.innerHTML=b.innerHTML}catch(e){}},5000)</script>'
             '</main></body></html>').encode()
+
+
+def post(handler, expected, forget, record):
+    """The form of the journal: how long it is kept, or delete it now."""
+    if not hmac.compare_digest(handler.headers.get('Authorization', ''), expected):
+        return nas_console.send(handler, 401)
+    origin = handler.headers.get('Origin')
+    if origin and urlsplit(origin).netloc != handler.headers.get('Host'):
+        return nas_console.send(handler, 403)
+    try:
+        length = int(handler.headers.get('Content-Length', '0'))
+        form = parse_qs(handler.rfile.read(length).decode('utf-8')) if 0 < length <= 4096 else {}
+    except (ValueError, UnicodeError):
+        form = {}
+    given = lambda name: form.get(name, [''])[0]
+    if not hmac.compare_digest(given('csrf').encode(), nas_console.CSRF.encode()):
+        return nas_console.send(handler, 403)
+    if given('action') == 'clear':
+        forget(0)
+        record('Đã làm: xóa nhật ký')
+    elif given('action') == 'keep' and given('days') in map(str, store.LOG_DAYS):
+        store.put('log_days', int(given('days')))
+        forget()
+        record('Đã làm: giữ nhật ký trong %s ngày' % given('days'))
+    else:
+        return nas_console.send(handler, 400)
+    return nas_console.send(handler, 303, location='/database')

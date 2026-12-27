@@ -56,7 +56,9 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 
 <section data-step="login" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-2.9 8.2-7 10-4.1-1.800-7-5.400-7-10V6z"/><path d="M9 12l2.200 2.200L15.500 10"/></svg><div><b>WG Controller</b><small class="where" data-where="VPS"></small></div></div><label>Tên đăng nhập<input id="loginName" autocomplete="username"></label>
 <label>Mật khẩu<input id="loginPassword" type="password" autocomplete="current-password"></label>
-<div class="actions"><button class="main" id="login">Đăng nhập</button></div></section>
+<label id="loginCodeBox" hidden>Mã 6 số trên điện thoại<input id="loginCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+<div class="actions"><button class="main" id="login">Đăng nhập</button></div>
+<details style="margin-top:14px"><summary>Quên mật khẩu, hoặc mất điện thoại?</summary><p>Chạy lệnh này trên VPS qua SSH, thay <code>wg-suite</code> bằng tên container. Lệnh in ra mật khẩu mới và tắt đăng nhập hai lớp.</p><div id="forgotCommand"></div></details></section>
 
 <section data-step="install" id="movePanel" hidden></section>
 <section data-step="moved" id="movedPanel" hidden></section>
@@ -102,7 +104,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <section id="agentsPanel" data-view="agents"><h2>Chờ duyệt</h2><div id="requests"></div></section>
 <section data-view="agents"><h2>Máy đã tham gia</h2><div id="nasList" class="stack"></div></section>
 <section data-view="agents"><h2>Kết nối NAS hoặc máy Windows mới</h2><ol class="how"><li>Mở trang cài trên máy đó. NAS dùng cùng image với <code>WG_MODE: "agent"</code>; Windows dùng gói bên dưới.</li><li>Nhập địa chỉ và port bên dưới, rồi gửi yêu cầu. Gói Windows đã điền sẵn.</li><li>Quay lại đây so mã và duyệt.</li></ol><div class="request"><b>Gói cài cho Windows</b><p style="margin:4px 0 10px">Tải về, giải nén, bấm chuột phải <code>Install.cmd</code> → Run as administrator. Máy cần có sẵn <a href="https://www.wireguard.com/install/" target="_blank" rel="noopener">WireGuard</a> và <a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener">Python 64-bit</a>. Gói không chứa khóa, máy vẫn phải chờ bạn duyệt ở đây.</p><label>Máy Windows này dùng để làm gì?<select id="winMode" style="display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4"><option value="">Làm gateway: thiết bị khác vào mạng và ra Internet qua nó</option><option value="?mode=client">Chỉ làm client: dùng VPN, tự thêm và cập nhật các peer</option></select><small>Đổi lại được sau khi cài, trên trang của máy đó.</small></label><button class="main" id="winPack">Tạo gói Windows</button></div><dl id="params"></dl><h3>Mã kết nối cho NAS</h3><p>Dán một mã này vào trang cài trên NAS là đủ địa chỉ, port và khóa. Giữ kín như mật khẩu.</p><div id="codeBox"></div><div class="actions"><button class="main" id="showKey">Hiện mã kết nối và khóa</button></div></section>
-<div data-view="system" class="jump"><button data-jump="sysStatus">Trạng thái</button><button data-jump="sysWg">Interface</button><button data-jump="connection">Kết nối và khóa</button><button data-jump="sysPorts">Mở port</button><button data-jump="sysWeb">Truy cập web</button><button data-jump="sysBackup">Sao lưu, chuyển VPS</button><button data-jump="sysRelease">Phiên bản</button><button data-jump="suite">Đổi chế độ</button></div>
+<div data-view="system" class="jump"><button data-jump="sysStatus">Trạng thái</button><button data-jump="sysWg">Interface</button><button data-jump="connection">Kết nối và khóa</button><button data-jump="sysPorts">Mở port</button><button data-jump="sysWeb">Truy cập web</button><button data-jump="sysBackup">Sao lưu, chuyển VPS</button><button data-jump="sysAccount">Tài khoản</button><button data-jump="sysLog">Nhật ký</button><button data-jump="sysKeys">Khóa của gateway</button><button data-jump="sysRelease">Phiên bản</button><button data-jump="suite">Đổi chế độ</button></div>
 <section data-view="system" id="sysStatus"><h2>Trạng thái</h2><dl id="status"></dl></section>
 <section data-view="system" id="sysWg"><h2>Interface WireGuard</h2><dl id="wgInfo"></dl><div id="wgOwn" hidden><label>Port WireGuard (UDP)<input id="wgPort" inputmode="numeric"><small>Đổi port thì mọi thiết bị phải quét lại QR, NAS phải sửa địa chỉ VPS, và phải mở port mới trên tường lửa.</small></label>
 <div class="actions"><button id="wgRestart">Khởi động lại interface</button><button class="main" id="wgSave">Đổi port</button></div></div><p id="wgOther" hidden>Interface này được tạo ở nơi khác, ví dụ WGDashboard. Đổi port và khởi động lại ở đó.</p>
@@ -123,10 +125,14 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <h3>Sao lưu ra file</h3><p>Để khôi phục khi VPS này hỏng. File có thiết bị, quyền, khóa đăng ký và khóa interface. Tên file có “chuyen-vps” là đã đánh dấu, dùng thay mã chuyển được trong 7 ngày.</p>
 <div class="half"><label>Đặt mật khẩu cho file<input id="backupPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự. Quên mật khẩu này thì không mở được file.</small></label><label>Nhập lại<input id="backupAgain" type="password" autocomplete="new-password"></label></div>
 <p id="backupNote" class="warn" hidden></p><div class="actions"><button id="backupGo">Tải bản sao lưu</button></div>
+<h3>Tự sao lưu hằng ngày</h3><div id="dailyBox"></div>
 </section>
 <section data-view="system" data-step="done" id="sysAccount" hidden><h2>Tài khoản</h2><details id="passwordBox"><summary>Đổi mật khẩu</summary><label>Mật khẩu hiện tại<input id="oldPassword" type="password" autocomplete="current-password"></label>
 <div class="half"><label>Mật khẩu mới<input id="newPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự. Các trình duyệt khác phải đăng nhập lại.</small></label><label>Nhập lại mật khẩu mới<input id="newAgain" type="password" autocomplete="new-password"></label></div>
-<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details></section>
+<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><h3>Đăng nhập hai lớp</h3><div id="phoneBox"></div></section>
+<section data-view="system" data-step="done" id="sysLog" hidden><h2>Nhật ký</h2><p>Dòng cũ hơn thời hạn này tự bị xóa. Xem nhật ký ở mục Nhật ký trên thanh menu.</p><div id="logBox"></div></section>
+<section data-view="system" data-step="done" id="sysKeys" hidden><h2>Khóa riêng cho từng gateway</h2><div id="ownKeysBox"></div></section>
+<section data-view="agents" data-step="done" id="wakePanel" hidden><h2>Bật máy từ xa</h2><p>Gateway gửi tín hiệu Wake-on-LAN tới máy tính đang tắt trong mạng LAN của nó.</p><div id="wakeBox"></div></section>
 <section data-view="system" data-step="done" id="sysRelease" hidden><h2>Phiên bản</h2><p id="releaseText"></p><p id="releaseOffer"></p><div id="releaseReady"></div><div class="actions"><button id="releaseCheck">Kiểm tra bản mới</button></div></section>
 <div data-step="install done" data-view="system" hidden><section id="connection"><h2 id="connectionTitle">3. Kết nối</h2>
 <div class="half"><label>Địa chỉ công khai của VPS<input id="public_host"><small id="hostHint">Agent dùng địa chỉ này để tới Controller.</small></label>
@@ -161,7 +167,7 @@ function gate(name) {
   const on = name === "account" || name === "login"; document.body.classList.toggle("gate", on);
   if (on) document.querySelector(`[data-step=${name}] .actions`).before($("error")); else errorHome.after($("error"));
 }
-const FIELDS = [[/^Mã|Sai mã/, "code"], [/^Hai lần/, "again"], [/^Tên đăng nhập hoặc|quá nhiều/, "loginPassword"], [/^Tên đăng nhập/, "username"], [/^Mật khẩu/, "password"]];
+const FIELDS = [[/mã 6 số|^Mã 6 số|Sai mã quá nhiều lần. Hãy thử/i, "loginCode"], [/^Mã|Sai mã/, "code"], [/^Hai lần/, "again"], [/^Tên đăng nhập hoặc|quá nhiều/, "loginPassword"], [/^Tên đăng nhập/, "username"], [/^Mật khẩu/, "password"]];
 function mark(message) {
   for (const n of document.querySelectorAll("[aria-invalid]")) n.removeAttribute("aria-invalid");
   const id = message && document.body.classList.contains("gate") && FIELDS.find(([rule]) => rule.test(message))?.[1], field = id && $(id);
@@ -180,6 +186,7 @@ async function call(path, body) {
   catch { throw new Error("Mất liên lạc với VPS. Kiểm tra container và SSH tunnel."); }
   let data; try { data = await r.json(); } catch { throw new Error("Phản hồi không hợp lệ (" + r.status + ")."); }
   if (r.status === 401 && step !== "login") { location.reload(); }
+  if (data.need_code && step === "login") $("loginCodeBox").hidden = false;
   if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
 }
 async function busy(button, label, action) {
@@ -312,7 +319,7 @@ async function requests() {
   for (const c of d.changed) {
     const box = el("div", undefined, "request"), info = el("dl"), b = el("button", "Chấp nhận key mới"); list(info, [["IP WireGuard", c.wg_ip], ["Key đã lưu", el("code", c.old_key)], ["Key trên WireGuard", el("code", c.public_key)]]);
     b.onclick = () => replaceKey(b, c.wg_ip, c.old_key, c.public_key); const actions = el("div", undefined, "actions"); actions.append(b);
-    box.append(el("h3", "Máy đã đổi public key"), el("p", "Đồng bộ tạm dừng cho tới khi bạn xác nhận. Quyền hiện có của IP này sẽ thuộc về key mới."), info, actions); nodes.push(box);
+    box.append(el("h3", "Máy đã đổi public key"), el("p", "Máy này tạm ngừng đồng bộ cho tới khi bạn xác nhận, các máy khác vẫn chạy. Quyền hiện có của IP này sẽ thuộc về key mới."), info, actions); nodes.push(box);
   }
   $("requests").replaceChildren(...nodes, ...(nodes.length ? [] : [el("p", "Chưa có yêu cầu. Trên NAS, nhập IP và port bên dưới rồi bấm “Gửi yêu cầu tới VPS”.")]));
 }
@@ -523,6 +530,7 @@ async function moveShow() {  // Either VPS after the installation.
   } else return location.assign("/");
   box.replaceChildren(...nodes, actions, ...(undoBox ? [undoBox] : []));
 }
+$("forgotCommand").append(copyRow("sudo docker exec wg-suite python /app/common/reset_password.py"));
 $("moveHow").append(copyRow("sudo tar czf controller.tgz -C /home/controller state"));
 $("moveRead").onclick = () => busy($("moveRead"), "Đang gọi VPS cũ…", async () => {
   if (!$("moveCode").value.trim()) { $("moveCode").focus(); throw new Error("Hãy dán mã chuyển lấy từ VPS cũ."); }
@@ -601,7 +609,7 @@ $("create").onclick = () => busy($("create"), "Đang tạo…", async () => {
   if ($("password").value !== $("again").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
   await call("account", {code: $("code").value, username: $("username").value, password: $("password").value}); await load();
 });
-$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value}); $("loginPassword").value = ""; if (["/install", "/settings"].includes(location.pathname)) await load(); else location.reload(); });
+$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value, code: $("loginCode").value}); $("loginPassword").value = $("loginCode").value = ""; if (["/install", "/settings"].includes(location.pathname)) await load(); else location.reload(); });
 $("changePassword").onclick = () => busy($("changePassword"), "Đang đổi…", async () => {
   if ($("newPassword").value !== $("newAgain").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
   await call("password", {old: $("oldPassword").value, password: $("newPassword").value});
@@ -631,6 +639,6 @@ $("winPack").onclick = () => busy($("winPack"), "Đang tạo…", async () => {
   done(`Đã tạo ${a.download}, điền sẵn địa chỉ VPS này. Đổi địa chỉ hoặc port của VPS thì tạo gói mới.`);
 });
 $("showKey").onclick = () => busy($("showKey"), "Đang đọc…", async () => { const node = $("params").querySelectorAll("dd")[2].firstChild, {key, code} = await call("key", {}); node.textContent = key; node.dataset.key = key; $("codeBox").replaceChildren(copyRow(code)); });
-for (const [field, button] of [["again", "create"], ["loginPassword", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
+for (const [field, button] of [["again", "create"], ["loginPassword", "login"], ["loginCode", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
 load().catch(e => fail(e.message));
-</script><script nonce="__NONCE__" src="/enroll.js"></script><script nonce="__NONCE__" src="/suite.js"></script></body></html>
+</script><script nonce="__NONCE__" src="/enroll.js"></script><script nonce="__NONCE__" src="/extras.js"></script><script nonce="__NONCE__" src="/suite.js"></script></body></html>

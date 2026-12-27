@@ -416,11 +416,14 @@ def watch_firewall(before={}):
 
 def restore(said=set()):
     """Interfaces made here are gone after a reboot of the NAS."""
-    try:
-        for name in wg_tunnel.restore(store.ROOT, nas_client.off()):
+    def told(names):
+        for name in names:
             print('Đã tạo lại interface ' + name, flush=True)
             READER.discovered_at = None
+    try:
+        told(wg_tunnel.restore(store.ROOT, nas_client.off()))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        told(getattr(exc, 'made', ()))
         text = str(exc) if isinstance(exc, wg_tunnel.Failed) else type(exc).__name__
         if text not in said:
             said.add(text)

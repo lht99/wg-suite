@@ -29,7 +29,7 @@ def rename(path):
 if AGENT.exists():
     shutil.rmtree(AGENT)
 shutil.copytree(SUITE / 'next' / 'agent', AGENT, ignore=lambda d, names: [n for n in names if n in LEFT_OUT or n == '__pycache__'])
-for name in ('pairing_crypto.py', 'version.py', 'wg_tunnel.py', 'connection_code.py', 'suite.py', 'suite.js', 'guide.html', 'guide.js', 'latest.py'):
+for name in ('pairing_crypto.py', 'version.py', 'wg_tunnel.py', 'connection_code.py', 'suite.py', 'suite.js', 'guide.html', 'guide.js', 'latest.py', 'reset_password.py'):
     if (SUITE / 'common' / name).exists():
         shutil.copy2(SUITE / 'common' / name, OUT / name)
 common = {p.name for p in (SUITE / 'common').iterdir() if p.is_file()} - {'wg_forward.py', 'keep.py'}
@@ -123,7 +123,7 @@ sub(runner, ('            return result\n    interval', """            try:
                     ROUTES_FAILED.set()
                     record_event("Không đọc được bảng route: " + type(exc).__name__)
             return result
-    interval"""), ('import win\n', 'import win\nimport win_routes\nnas_routes.apply = win_routes.networks\n'), ('import socket\n', 'import socket\nimport subprocess\n'),
+    interval"""), ('import win\n', 'import win\nimport win_routes\nnas_routes.apply = win_routes.networks\n'),
     ('RESTART_REQUESTED = threading.Event()\n', 'RESTART_REQUESTED = threading.Event()\nROUTES_FAILED = threading.Event()\n'))
 sub(runner, ('    guard = claim_interface(agent.cfg["interface"])  # Held until this process ends.\n', '''    guard = claim_interface(agent.cfg["interface"])  # Held until this process ends.
     try:  # Devices come from outside: their handshake, and then what they send through the tunnel.

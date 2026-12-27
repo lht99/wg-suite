@@ -78,3 +78,29 @@ def unseal(private, peer, digest, sealed):
     if not hmac.compare_digest(hmac.new(mac, data, hashlib.sha256).hexdigest(), tag):
         raise ValueError('sealed data was changed')
     return bytes(a ^ b for a, b in zip(data, stream))
+
+
+def _once(secret, label, size):
+    root = hmac.new(secret.encode(), b'wg-wrap:' + label.encode(), hashlib.sha256).digest()
+    stream = b''
+    while len(stream) < size:
+        stream += hmac.new(root, b'enc%d' % len(stream), hashlib.sha256).digest()
+    return stream[:size], hmac.new(root, b'mac', hashlib.sha256).digest()
+
+
+def wrap(secret, label, data):
+    """Encrypt for somebody who has the same secret. A label may be used for one text only, so it holds a nonce."""
+    stream, mac = _once(secret, label, len(data))
+    data = bytes(a ^ b for a, b in zip(data, stream))
+    return data.hex() + '.' + hmac.new(mac, data, hashlib.sha256).hexdigest()
+
+
+def unwrap(secret, label, wrapped):
+    data, _, tag = wrapped.partition('.')
+    data = bytes.fromhex(data)
+    if len(data) > 2048:
+        raise ValueError('wrapped data too long')
+    stream, mac = _once(secret, label, len(data))
+    if not hmac.compare_digest(hmac.new(mac, data, hashlib.sha256).hexdigest().encode(), tag.encode()):
+        raise ValueError('wrapped data was changed')
+    return bytes(a ^ b for a, b in zip(data, stream))
