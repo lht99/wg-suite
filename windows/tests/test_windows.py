@@ -207,6 +207,20 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(win_routes.networks('wg5', set()), ([], ['192.168.50.0/24'], []))
         self.assertEqual(calls, [('add', '192.168.50.0', 7, 24), ('delete', '192.168.50.0', 7, 24)])
 
+    def test_route_of_an_earlier_run_is_still_removed(self):
+        kept, calls, present = {}, [], {'11.11.11.0/25', '192.168.9.0/24'}
+        fake = SimpleNamespace(setting=kept.get, put=kept.__setitem__)
+        with patch.dict(sys.modules, store=fake), patch.object(win_adapters, 'indexes', lambda: {'wg5': 7}), patch.object(win_routes, 'table', lambda index: set(present)), \
+                patch.object(win_routes, 'netsh', lambda *a: calls.append(a) or True):
+            win_routes.NETWORKS.clear()
+            win_routes.networks('wg5', {'11.11.11.0/25', '10.1.0.0/16'})
+            self.assertEqual(kept, {'routes_made': ['10.1.0.0/16']})  # The others were there before.
+            present.add('10.1.0.0/16')
+            win_routes.NETWORKS.clear()  # The agent starts again.
+            self.assertEqual(win_routes.networks('wg5', set()), ([], ['10.1.0.0/16'], []))
+            self.assertEqual(kept, {'routes_made': []})
+        self.assertEqual([c[:2] for c in calls], [('add', '10.1.0.0'), ('delete', '10.1.0.0')])
+
     def test_reads_the_real_table(self):
         self.assertIsInstance(win_routes.table(-1), set)
 

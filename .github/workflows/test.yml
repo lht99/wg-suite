@@ -2,9 +2,36 @@ name: test
 on:
   push:
     branches: [main]
+  workflow_call:  # release.yml asks for all of this first.
 permissions:
   contents: read
 jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Names, scripts and the generated Windows part
+        run: |
+          pip install --quiet pyflakes
+          python -X utf8 -B tests/static.py
+  system:
+    # The real programs of the Controller, a gateway and a client together, with a pretended WireGuard: TESTING.md.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, side: nas}
+          - {os: windows-latest, side: windows}
+          - {os: windows-latest, side: nas client}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0  # The version before this one is taken from its tag.
+      - run: |
+          pip install --quiet "cryptography>=42,<47"
+          python -X utf8 -B tests/system/run.py ${{ matrix.side }}
   unit:
     runs-on: ubuntu-latest
     steps:

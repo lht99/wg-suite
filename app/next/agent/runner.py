@@ -22,11 +22,14 @@ import nas_agent_api
 import nas_telemetry
 from nas_link_activity import Bidirectional
 import nas_tabs
+import nas_backup
 import nas_chain
 import nas_database
+import nas_manual
 import nas_move
 import nas_address
 import nas_key
+import nas_password
 import nas_port
 import nas_routes
 import nas_switch
@@ -142,7 +145,7 @@ def controller_link(current):
             "endpoint": peer.get("endpoint", ""), "handshake": peer.get("latest_handshake", 0), "wg_ip": agent.cfg["wg_ip"]}
 
 def labels(export):
-    """Names that the administrator gave on the Controller. Before 87 it does not send them."""
+    """Names that the administrator gave on the Controller."""
     return {p["public_key"]: p["label"][:80] for p in export["peers"]
             if isinstance(p.get("label"), str) and p["label"].isprintable()}
 
@@ -230,6 +233,7 @@ from modules.wg_dump import dump, recent
 try:
     if INSTALLED_BY_WIZARD:
         nas_address.recover(agent)
+        nas_backup.adopt()
         nas_install.validate(store.setting("identity"))
     else:
         nas_install.startup(STATE, MODE, agent.cfg)
@@ -262,10 +266,19 @@ def managed_revocation_allowed():
 agent.managed_revocation_allowed = managed_revocation_allowed
 agent.udp_report = lambda: nas_port.report(agent) if INSTALLED_BY_WIZARD else None
 agent.address_report = lambda: nas_address.report(agent) if INSTALLED_BY_WIZARD else None
+agent.password_report = lambda: {**nas_password.report(), "restored": store.setting(nas_backup.DONE) or ""} if INSTALLED_BY_WIZARD else {}
 agent.wake_report = lambda: nas_wake.report() if INSTALLED_BY_WIZARD else None
 if INSTALLED_BY_WIZARD and MODE == "active":
     agent.signed_in = lambda answer, nonce: nas_key.signed_in(agent, answer, nonce, record_event)
-agent.other_problems = lambda: nas_routes.problems(agent.cfg["interface"], agent._LAST_DESIRED)
+agent.other_problems = lambda: nas_routes.problems(agent.cfg["interface"], agent._GIVEN)
+if INSTALLED_BY_WIZARD and MODE == "active":
+    agent.with_local = lambda desired: nas_manual.merge(desired, lambda: recent(agent.cfg["interface"], dump))
+    agent.own_networks = nas_manual.own
+    agent.manual_report = lambda: nas_manual.view(agent.cfg["interface"], agent._GIVEN, recent(agent.cfg["interface"], dump))
+
+def device_names():
+    with DIAG_LOCK:
+        return {key: p.get("label", "") for key, p in DIAG["peers"].items()}
 
 options = agent.registration_options()
 if options.get("enabled") is not True or options.get("role") not in ("gateway", "dual"):
@@ -350,7 +363,7 @@ def console_export():
                 DIAG["updated"] = int(time.time())
             if INSTALLED_BY_WIZARD:
                 remember(lambda: store.record_desired(desired))
-                for line in (nas_move.heard(result), nas_port.heard(result), nas_address.heard(agent, result), nas_wake.heard(result, own_tunnels(result)) if MODE == "active" else ""):
+                for line in (nas_move.heard(result), nas_port.heard(result), nas_address.heard(agent, result), nas_wake.heard(result, own_tunnels(result)), nas_password.heard(result, agent.cfg["registration"]["key"], store.setting("identity")["public_key"]), nas_password.wanted(result, agent.cfg["interface"]), nas_backup.heard(agent, result, store.setting("identity")["public_key"]) if MODE == "active" else ""):
                     if line:
                         record_event(line)
         except Exception:
@@ -488,6 +501,8 @@ def serve():
             expected = accept(self.headers)
             if self.path == "/settings/controller" and INSTALLED_BY_WIZARD:
                 return nas_switch.post(self, expected, SWITCH)
+            if self.path == "/settings/routes" and INSTALLED_BY_WIZARD:
+                return nas_manual.post(self, expected, agent, device_names, record_event, CONTROL_LOCK, PAUSE_FILE.exists, MODE == "active")
             if self.path == "/settings/log" and INSTALLED_BY_WIZARD:
                 return nas_database.post(self, expected, forget_old, record_event)
             if self.path == "/settings/reopen":
@@ -534,6 +549,8 @@ def serve():
                 return nas_interfaces.handle(self)
             if path == "/settings/controller" and INSTALLED_BY_WIZARD:
                 return nas_switch.respond(self, 200, SWITCH.view())
+            if path == "/settings/routes" and INSTALLED_BY_WIZARD:
+                return nas_manual.respond(self, 200, nas_manual.listing(agent, device_names(), PAUSE_FILE.exists()))
             if path == "/database" and INSTALLED_BY_WIZARD:
                 return console_send(self, 200, nas_database.page(console_snapshot()[1]))
             if self.path == "/console":
@@ -624,6 +641,11 @@ def active():
             result = run_sync()
             if result.get("status") in ("ok", "partial"):
                 nas_routes.tick(agent.cfg["interface"], agent._LAST_DESIRED, recent(agent.cfg["interface"], dump), agent.MANAGED_NETWORK, record_event)
+                if INSTALLED_BY_WIZARD:
+                    try:
+                        nas_backup.tick(agent)
+                    except Exception as exc:  # A copy must never stop the synchronization.
+                        print("BACKUP ERROR", type(exc).__name__, flush=True)
             return result
     interval = max(1, min(3600, int(agent.cfg.get("sync_interval", 2))))
     def tracked():

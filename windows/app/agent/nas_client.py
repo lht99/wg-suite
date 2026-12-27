@@ -20,6 +20,7 @@ import time
 
 import keep
 import nas_install
+import nas_password
 import nas_pair
 from nas_interfaces import READER
 import store
@@ -234,7 +235,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet}
+        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'page': nas_password.report()}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
@@ -303,6 +304,9 @@ class Client(threading.Thread):
                     self.state, self.message = 'lost', 'Chưa hỏi được VPS. Tunnel vẫn dùng cấu hình gần nhất.'
                 return
             self.heard = time.time()
+            for line in (nas_password.heard(answer, self.data['key']), nas_password.wanted(answer, self.label) if answer.get('state') == 'ok' else ''):
+                if line:
+                    self.log(line)
             self.version = str(answer.get('version') or '')[:64] if tunnel else ''
             self.take(answer)
 
@@ -315,7 +319,7 @@ class Client(threading.Thread):
         body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35)
         if not isinstance(reply, dict) or reply.get('status') != 'ok' or not isinstance(reply.get('version'), str) or reply.get('busy'):
-            return 600 if isinstance(reply, dict) and reply.get('message') == 'unsupported command' else 10  # A Controller before 111. The usual question goes on.
+            return 10  # The usual question goes on.
         if reply['version'] != known:
             self.wake.set()
             return 1  # Until the answer was taken; then the next question names it.
@@ -361,7 +365,7 @@ class Client(threading.Thread):
                 if self.message != said:
                     said = self.message
                     self.log(said)
-            self.wake.wait(EVERY if self.state in ('ok', 'starting') else 30 if self.state in ('error', 'paused', 'gone') else 10)
+            self.wake.wait(EVERY if self.state in ('ok', 'starting') else 30 if self.state in ('error', 'gone') else 10)
             self.wake.clear()
 
     def stop(self):
@@ -403,6 +407,12 @@ class Client(threading.Thread):
 def start(name):
     RUNNING[name] = Client(name)
     RUNNING[name].start()
+
+
+def hurry():
+    """Something changed on the web page: the Controllers hear it now instead of at the next question."""
+    for client in list(RUNNING.values()):
+        client.wake.set()
 
 
 def stop(name):

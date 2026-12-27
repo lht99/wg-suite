@@ -35,8 +35,8 @@ INTERFACE = os.environ.get('NAS_INTERFACE', '')  # Set when this port manages on
 PORT = int(os.environ.get('NAS_WEB_PORT', '44344'))
 IMPORT = Path('/import/config.json')
 TEST_VALID = 600
-EXTRA = ('export_protocol', 'sync_ack_enabled', 'manage_endpoints', 'refresh_stale_endpoints',
-         'endpoint_stale_after', 'rx_idle_after', 'peer_routes', 'allow_empty_export')
+EXTRA = ('sync_ack_enabled', 'manage_endpoints', 'refresh_stale_endpoints',
+         'endpoint_stale_after', 'rx_idle_after', 'allow_empty_export')
 LOCK = threading.RLock()
 OLD = None  # The earlier agent of this tunnel, if there is one.
 DRAFT = {}       # Imported or saved settings, including the key.

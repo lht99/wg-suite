@@ -13,6 +13,8 @@ import io
 
 import test_gateway_address as base
 from test_gateway_address import KEY, NEW, OLD, SECRET, issue
+import agent_backup
+import agent_password
 import care
 import daily_backup
 import device_limit
@@ -36,7 +38,7 @@ class CareTests(base.AddressTests):
     def setUp(self):
         super().setUp()
         connect = lambda: sqlite3.connect(self.path)
-        for module in (care, device_limit, diagnose, gateway_keys, identities, traffic, wake):
+        for module in (agent_backup, agent_password, care, device_limit, diagnose, gateway_keys, identities, traffic, wake):
             for name in ('db', 'db_readonly'):
                 if hasattr(module, name):
                     item = patch.object(module, name, connect)
@@ -53,6 +55,152 @@ class CareTests(base.AddressTests):
     def paused(self):
         with closing(sqlite3.connect(self.path)) as con:
             return self.key in issue.paused(con)
+
+    def test_new_password_for_an_agent(self):
+        """Made here, carried once in the list, and gone when the agent has it."""
+        import hashlib
+        import hmac
+        import pairing_crypto
+        reset = lambda: agent_password.reset(self.data, OLD, KEY)
+        with self.assertRaisesRegex(Invalid, '114'):
+            reset()
+        self.gateway['version'] = '114'
+        with self.assertRaises(Invalid):
+            agent_password.reset(self.data, self.ip, self.key)  # A phone has no such page.
+        agent_password._HEARD.clear()
+        def order(now=time.time):
+            with closing(sqlite3.connect(self.path)) as con:
+                return agent_password.order(con, KEY, now)
+        self.assertEqual(order(), {})
+        with patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY=SECRET):
+            (made, name), sent = reset(), order()['password']
+            secret = gateway_keys.own(KEY)
+        self.assertEqual((sent['id'], secret), (made['id'], hmac.new(SECRET.encode(), ('wg-gateway:' + KEY).encode(), hashlib.sha256).hexdigest()))
+        kept = json.loads(pairing_crypto.unwrap(secret, 'agent-password:' + sent['id'], sent['sealed']))
+        self.assertEqual(settings._derive(made['password'], kept['salt']), kept['hash'])
+        self.assertNotIn(made['password'].encode(), Path(self.path).read_bytes())
+        self.assertEqual(order(lambda: time.time() + 700), {})
+        self.assertEqual((agent_password.state(KEY, made['id']), agent_password.state(KEY, made['id'], lambda: time.time() + 700), agent_password.state(KEY, 'x')), ('waiting', 'late', 'replaced'))
+        for wrong in (None, 5, '', 'x' * 40, 'other'):
+            agent_password.heard(KEY, {'password': wrong, 'help': wrong, 'otp': False})
+        self.assertEqual(agent_password.state(KEY, made['id']), 'waiting')
+        agent_password.heard(KEY, {'password': made['id'], 'otp': False})
+        self.assertEqual((agent_password.state(KEY, made['id']), order()), ('done', {}))
+
+    def test_somebody_asks_at_the_agent(self):
+        agent_password._HEARD.clear()
+        self.gateway['version'] = '114'
+        say = lambda key, wanted: agent_password.heard(key, {'password': '', 'help': wanted, 'otp': False})
+        wanted = {'id': 'ab' * 8, 'code': '12345678'}
+
+        def order():
+            with closing(sqlite3.connect(self.path)) as con:
+                return agent_password.order(con, KEY)
+        waiting = lambda *a: [(w['wg_ip'], w['code']) for w in agent_password.waiting(self.data, *a)]
+        for wrong in ({}, 5, dict(wanted, code='1'), dict(wanted, id='zz'), dict(wanted, code='<b>45678')):
+            say(KEY, wrong)
+        self.assertEqual(waiting(), [])
+        with patch('builtins.print') as said:
+            for _ in range(3):
+                say(KEY, wanted)
+        self.assertEqual((waiting(), said.call_count, waiting(lambda: time.time() + 4000)), ([(OLD, '12345678')], 1, []))
+        say('unknown', wanted)
+        self.assertEqual(waiting(), [(OLD, '12345678')])  # Only machines that are known here.
+        agent_password.refuse(KEY)
+        self.assertEqual((waiting(), order()), ([], {'help_refused': wanted['id']}))
+        agent_password._HEARD.clear()  # The program starts again: still refused.
+        say(KEY, wanted)
+        self.assertEqual(waiting(), [])
+        say(KEY, None)
+        self.assertEqual(order(), {})
+        say(KEY, dict(wanted, id='cd' * 8))
+        self.assertEqual(waiting(), [(OLD, '12345678')])
+
+    def test_codes_of_a_phone_on_every_agent(self):
+        agent_password._HEARD.clear()
+        state = lambda **more: (lambda p: (p['on'], [m['otp'] for m in p['machines'] if m['wg_ip'] == OLD]))(agent_password.pages(dict(self.data, **more)))
+        self.assertEqual(state(), (False, [None]))
+        for wrong in (None, {}, {'otp': 1}, {'otp': 'x'}):
+            agent_password.heard(KEY, wrong)
+        self.assertEqual(state(agent_otp='x'), (False, [None]))
+        for on in (False, True, False):
+            agent_password.heard(KEY, {'otp': on})
+            self.assertEqual(state(agent_otp=True), (True, [on]))
+        needed, off = (agent_password.choose(dict(self.data, agent_otp=True, agent_otp_off={'id': 'x'}), a)[0] for a in ('require', 'off'))
+        policy = lambda data: agent_password.policy(data, KEY)
+        self.assertEqual(policy(needed), {'need_otp': True})  # Those who have codes keep them.
+        self.assertEqual((policy(off)['need_otp'], len(policy(off)['otp_off']['id'])), (False, 16))
+        self.assertEqual(policy(agent_password.choose(off, 'free')[0]), {'need_otp': False})
+        with self.assertRaises(Invalid):
+            agent_password.choose(self.data, 'x')
+        one = agent_password.choose(needed, 'reset', OLD, KEY)[0]
+        self.assertEqual((policy(one)['need_otp'], policy(one)['otp_off'], 'otp_off' in agent_password.policy(one, 'another')), (True, one['agent_otp_resets'][KEY], False))
+        late = dict(one, agent_otp_off={'id': 'y', 'at': one['agent_otp_resets'][KEY]['at'] + 5})
+        self.assertEqual(policy(late)['otp_off']['id'], 'y')  # The later of the two.
+        self.assertNotIn('agent_otp_resets', agent_password.choose(one, 'off')[0])
+        with self.assertRaises(Invalid):
+            agent_password.choose(self.data, 'reset', self.ip, self.key)  # A phone.
+
+    def test_the_web_page_finds_the_registration_key(self):
+        """It is another process than the one that agents talk to, and has the key only in the settings."""
+        with patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY=SECRET):
+            right = gateway_keys.own(KEY), gateway_keys.client_key(KEY)
+        with patch.dict(os.environ):
+            os.environ.pop('WG_AGENT_REGISTRATION_KEY', None)
+            with patch.object(gateway_keys.settings, 'read', lambda name: {'key': SECRET}):
+                self.assertEqual((gateway_keys.own(KEY), gateway_keys.client_key(KEY)), right)
+            with patch.object(gateway_keys.settings, 'read', lambda name: None), self.assertRaises(ValueError):
+                gateway_keys.own(KEY)  # Never made from nothing.
+
+    def test_copies_of_an_agent(self):
+        """Kept encrypted, five at most, and given to the agent that runs or to a machine that takes its place."""
+        import pairing_crypto
+        agent_backup._HEARD.clear()
+        content = {'private': 'secret-of-wireguard', 'manual_routes': [], 'log_days': 30, 'keepalive': 7}
+        with patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY=SECRET), patch.dict(reg._SESSIONS, {'t' * 40: (OLD, KEY, int(time.time()) + 100, SECRET)}, clear=True), patch.object(agent_backup, '_SESSIONS', reg._SESSIONS):
+            number = iter(range(1, 99))
+
+            def send(data, key=SECRET, **change):
+                nonce = '%032x' % (next(number) + 10 ** 9)
+                req = {'cmd': 'agent_backup_v1', 'gateway_ip': OLD, 'session_id': 't' * 40, 'timestamp': int(time.time()), 'nonce': nonce, 'sealed': pairing_crypto.wrap(key, 'agent-backup:' + nonce, json.dumps(data).encode()), **change}
+                req['signature'] = reg.sign_request(req, reg.session_key(SECRET, 't' * 40))
+                return agent_backup.receive(req)['status']
+            copies = lambda: next(m for m in agent_backup.view(self.data) if m['wg_ip'] == OLD)['copies']
+            self.assertEqual((send(content, 'another key'), send([]), send(content, sealed=5), send(content, sealed='zz.' + 'a' * 40000), send(content, session_id='no')), ('error',) * 5)
+            self.assertEqual(copies(), [])
+            self.assertEqual((send(content), send(content), len(copies())), ('ok', 'ok', 1))  # The same again only gets a new time.
+            for n in range(8):
+                send(dict(content, keepalive=n))
+            self.assertEqual(len(copies()), agent_backup.KEEP)
+            last = copies()[0]['id']
+            self.assertEqual(agent_backup.opened(last), (KEY, dict(content, keepalive=7)))
+            self.assertNotIn(b'secret-of-wireguard', Path(self.path).read_bytes())
+            self.gateway['endpoint'] = ''
+            with self.assertRaisesRegex(Invalid, 'mất kết nối'):
+                agent_backup.send_back(self.data, last)
+            with patch.object(issue, 'server', lambda data: {'public_key': 'VPS', 'endpoint': 'v:1'}):
+                ip, tunnel, key = agent_backup.for_new_machine(self.data, last)
+            self.assertEqual((ip, key, tunnel['restore'], tunnel['address'].split('/')[0]), (OLD, KEY, last, OLD))
+            self.gateway['endpoint'] = '203.0.113.9:1'
+            with self.assertRaisesRegex(Invalid, 'vẫn đang kết nối'):
+                agent_backup.for_new_machine(self.data, last)
+            for wrong in (999, None, 'x'):
+                with self.assertRaises(Invalid):
+                    agent_backup.send_back(self.data, wrong)
+            agent_backup.send_back(self.data, last)
+            with closing(sqlite3.connect(self.path)) as con:
+                sent = agent_backup.order(con, KEY)['restore']
+                self.assertEqual(agent_backup.order(con, KEY, lambda: time.time() + 700), {})
+            kept = json.loads(pairing_crypto.unwrap(gateway_keys.own(KEY), 'agent-restore:' + sent['id'], sent['sealed']))
+            self.assertEqual(kept, {'manual_routes': [], 'log_days': 30, 'keepalive': 7})  # Without the key.
+            agent_backup.heard(KEY, 'other')
+            agent_backup.heard(KEY, sent['id'])
+            with closing(sqlite3.connect(self.path)) as con:
+                self.assertEqual(agent_backup.order(con, KEY), {})
+            self.assertEqual(next(m for m in agent_backup.view(self.data) if m['wg_ip'] == OLD)['state'], 'Đã khôi phục')
+        with patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY='y' * 40):
+            with self.assertRaisesRegex(Invalid, 'khóa đăng ký'):
+                agent_backup.opened(last)
 
     def test_last_day(self):
         day = lambda n: time.strftime('%Y-%m-%d', time.gmtime(time.time() + 7 * 3600 + n * 86400))

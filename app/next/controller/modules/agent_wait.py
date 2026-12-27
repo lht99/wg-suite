@@ -7,12 +7,11 @@ extra request and nothing else.
 """
 from contextlib import closing
 import hashlib
-import hmac
 import json
 import sqlite3
 import time
 
-from modules.agent_registration import _SESSIONS, _claim_nonce, session_key, session_secret, sign_request, signed_list
+from modules.agent_registration import _SESSIONS, session_of, signed_list
 from modules.gateway_db import db_readonly
 from modules.gateway_manager import export_gateway
 
@@ -23,7 +22,7 @@ ERROR = {'status': 'error', 'message': 'session expired or invalid'}
 def version(gateway):
     export = export_gateway(gateway)
     peers = sorted(export['peers'], key=lambda p: p['wg_ip'])
-    return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp'), export.get('address'), export.get('wake')], sort_keys=True).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp'), export.get('address'), export.get('wake'), export.get('password'), export.get('help_refused'), export.get('need_otp'), export.get('otp_off'), export.get('restore')], sort_keys=True).encode()).hexdigest()[:32]
 
 
 def glance(con):
@@ -60,26 +59,6 @@ def hold(known, current, look=LOOK, sleep=time.sleep, clock=time.monotonic, glan
                     break
                 if clock() >= min(again, end):
                     break
-
-
-def session_of(req, purpose):
-    """The session key of a correctly signed, fresh request, or None."""
-    token, gateway = req.get('session_id'), req.get('gateway_ip')
-    session, now = _SESSIONS.get(token) if isinstance(token, str) else None, int(time.time())
-    secret = session_secret(token) if session else ''
-    if len(secret) < 32 or not session or session[0] != gateway or session[2] <= now:
-        return None
-    signature, stamp, nonce = req.get('signature'), req.get('timestamp'), req.get('nonce')
-    key = session_key(secret, token)
-    if not isinstance(signature, str) or not hmac.compare_digest(signature, sign_request(req, key)):
-        return None
-    if type(stamp) is not int or abs(now - stamp) > 60 or not isinstance(nonce, str) or len(nonce) != 32:
-        return None
-    try:
-        _claim_nonce(purpose + ':' + token + ':' + nonce, now)
-    except ValueError:
-        return None
-    return key
 
 
 def agent_wait(req, **timing):

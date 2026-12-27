@@ -24,11 +24,20 @@ STATES, SINCE = ('', 'moving', 'only'), 113
 
 
 def shared():
-    return os.environ.get('WG_AGENT_REGISTRATION_KEY', '')
+    """The registration key. The process that talks to agents has it in its environment, the web page only in the settings."""
+    key = os.environ.get('WG_AGENT_REGISTRATION_KEY') or (settings.read('settings.json') or {}).get('key') or ''
+    if len(key) < 32:
+        raise ValueError('registration disabled')
+    return key
 
 
 def own(public):
     return hmac.new(shared().encode(), ('wg-gateway:' + public).encode(), hashlib.sha256).hexdigest()
+
+
+def client_key(public):
+    """Of a computer that is only a client."""
+    return hmac.new(shared().encode(), ('wg-client:' + public).encode(), hashlib.sha256).hexdigest()
 
 
 def state():

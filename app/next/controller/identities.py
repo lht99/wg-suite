@@ -1,7 +1,6 @@
 """Machines whose WireGuard key changed. The old key is replaced only on request."""
 from contextlib import closing
 import json
-import sqlite3
 import time
 
 from modules.gateway_db import db, db_readonly

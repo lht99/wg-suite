@@ -1,11 +1,8 @@
 """Newer versions at GitHub and Docker Hub. No network."""
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
 import latest
-import launch
 import version
 
 NOW = version.number(version.VERSION)
@@ -62,16 +59,6 @@ class LatestTests(unittest.TestCase):
         self.assertFalse(latest.offer(str(NOW + 1), found(''))['vps_first'])  # Without Internet the Controller still tells.
         with patch.object(latest, 'VERSION', '%d-win' % NOW):
             self.assertTrue(latest.offer(str(NOW + 1), found(NOW))['windows'])
-
-    def test_fetched_programs_are_removed_and_nothing_else(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            for part in ('program/v101/app/a.py', 'source/wg-suite-v101.tgz', 'next/source/wg-suite-v102.tgz', 'next/source/mine.txt', 'wireguard/wgs0.conf'):
-                (root / part).parent.mkdir(parents=True, exist_ok=True)
-                (root / part).write_text('x')
-            launch.drop_fetched({root, root / 'next', root / ''})
-            self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()), ['next/source/mine.txt', 'wireguard/wgs0.conf'])
-            self.assertFalse((root / 'source').exists())
 
 
 if __name__ == '__main__':

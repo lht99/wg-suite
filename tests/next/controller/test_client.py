@@ -101,6 +101,26 @@ class ClientTests(unittest.TestCase):
         self.actions.clear()
         return client, given, waiting['public_key']
 
+    def test_new_password_from_the_controller(self):
+        import agent_password
+        import nas_password
+        client, ip, key = self.join()
+        with patch.object(agent_password, 'db', self.connect), patch.object(agent_password, 'db_readonly', self.connect):
+            agent_password._HEARD.clear()
+            write = lambda data: nas_client.nas_install.write_record(store.manager_path(), dict(data, version=1))
+            write({'auth': dict(store.hash_login('me', 'long password'), totp='ABC'), 'instances': []})
+            client.tick()
+            before = client.version
+            made, _ = agent_password.reset(DATA, ip, key)
+            self.assertNotEqual(client_config.described(key)['version'], before)  # The held question is answered.
+            client.tick()
+            self.assertEqual((agent_password.state(key, made['id']), nas_password.take(write), nas_password.take(write)), ('waiting', True, False))
+            auth = store.manager()['auth']
+            self.assertEqual((auth['username'], 'totp' in auth, store.Login(auth).check('me', made['password'])), ('me', False, True))
+            client.tick()
+            self.assertEqual(agent_password.state(key, made['id']), 'done')
+            self.assertNotIn('password', client_config.described(key))
+
     def test_joins_and_follows_every_change(self):
         client, ip, key = self.join(gateway='10.8.0.2', dns='1.1.1.1')
         self.assertIn('AllowedIPs = 10.8.0.2/32, 0.0.0.0/0', self.pc['wgs0'])
@@ -272,7 +292,7 @@ class ClientTests(unittest.TestCase):
             with patch.object(client_config, 'HELD', client_config.threading.BoundedSemaphore(1)):
                 client_config.HELD.acquire()
                 self.assertEqual((client.news(), client.wake.is_set()), (10, False))
-        for answer, pause in (({'status': 'error', 'message': 'unsupported command'}, 600), ({'status': 'error', 'message': 'timed out'}, 10), ([], 10), ({'status': 'ok'}, 10)):
+        for answer, pause in (({'status': 'error', 'message': 'unsupported command'}, 10), ({'status': 'error', 'message': 'timed out'}, 10), ([], 10), ({'status': 'ok'}, 10)):
             client.request = lambda *a, **k: answer
             self.assertEqual((client.news(), client.wake.is_set()), (pause, False))
         body = {'cmd': 'client_wait_v1', 'public_key': key, 'timestamp': int(nas_client.time.time()), 'nonce': 'c' * 32, 'version': ''}
@@ -288,7 +308,7 @@ class ClientTests(unittest.TestCase):
     def test_an_older_vps_is_refused(self):
         def old(request, host, port):
             return {k: v for k, v in self.call(request, host, port).items() if k != 'client'}
-        with self.assertRaisesRegex(ValueError, '94'):
+        with self.assertRaisesRegex(ValueError, 'Hãy nâng VPS'):
             nas_client.Join('h', 1, print, request=old).start()
 
     def test_wireguard_refuses_a_change(self):
@@ -349,6 +369,32 @@ class AppliedTests(unittest.TestCase):
         self.assertIn('KHÁC', self.lines[4])
         applied.watch('g', {}, new, 1200)  # The first report of an agent is not news.
         self.assertEqual(len(self.lines), 5)
+
+
+class ByHandTests(AppliedTests):
+    """What an agent says about the networks that were set on it."""
+    test_every_new_value_that_was_fetched = test_success_error_and_late = None
+
+    def test_news(self):
+        row = {'network': '192.168.5.0/24', 'peer': '10.8.0.2', 'state': 'on', 'wanted': '', 'detail': ''}
+        using = self.route('10.8.0.3/32')
+        report = lambda *rows: dict(using, manual=list(rows))
+        applied.watch('g', using, report(row), 1000)  # The first report of this version is not news, and the network is still missing.
+        self.assertEqual([l[:12] for l in self.lines], ['CHƯA ÁP DỤNG'])
+        self.lines.clear()
+        applied.watch('g', report(), report(row), 1001)
+        applied.watch('g', report(row), report(dict(row, state='same')), 1002)
+        applied.watch('g', report(row), report(dict(row, state='other', wanted='10.8.0.3')), 1003)
+        applied.watch('g', report(row), report(dict(row, state='blocked', detail='trùng {x}')), 1004)
+        applied.watch('g', report(row), report(), 1005)
+        said = [l for l in self.lines if 'CHƯA' not in l]
+        for line, words in zip(said, ('đang dùng route thủ công 192.168.5.0/24', 'ĐÃ CÓ RULE THỦ CÔNG', 'không chuyển cho 10.8.0.3', 'LỖI', 'đã xóa route thủ công'), strict=True):
+            self.assertIn(words, line)
+            line.format(gateway='g', peer='p')
+        self.lines.clear()
+        held = report(dict(row, state='other', wanted='10.8.0.3'))
+        applied.watch('g', held, held, 1200)
+        self.assertEqual(self.lines, [])  # The agent keeps it on purpose, so nothing is late.
 
 
 def threading_wait():

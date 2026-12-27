@@ -47,14 +47,11 @@ class Pairing:
         nonce = secrets.token_bytes(32)
         wg_ip, key = self.identity['wg_ip'], self.identity['public_key']
         answer = self.send('agent_enroll_start', wg_ip=wg_ip, public_key=key, commit=commitment(public, nonce),
-                           **({'want_peer': True} if self.want else {}), **({'want_client': True} if self.client else {}))
+                           **({'want_peer': True, 'can_restore': not self.client} if self.want else {}), **({'want_client': True} if self.client else {}))
         if answer.get('status') != 'ok':
-            text = self.explain(answer.get('message'))
-            if self.want and 'chưa hỗ trợ' in text:
-                text = 'VPS này chưa hỗ trợ cấp peer cho NAS. Cần WG Suite bản 75 trở lên trên VPS.'
-            raise ValueError(text)
+            raise ValueError(self.explain(answer.get('message')))
         if self.client and answer.get('client') is not True:
-            raise ValueError('VPS này chưa hỗ trợ chế độ client. Hãy nâng VPS lên bản 94 trở lên.')
+            raise ValueError('VPS này chưa hỗ trợ chế độ client. Hãy nâng VPS lên bản mới.')
         try:
             controller, controller_nonce = bytes.fromhex(answer['controller_key']), bytes.fromhex(answer['nonce'])
             identifier = answer['id']

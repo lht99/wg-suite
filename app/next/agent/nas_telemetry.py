@@ -142,10 +142,6 @@ def describe(event, data):
         if old and value:
             return f'THÀNH CÔNG: {who(dict(data, wg_ip=ip))} đổi địa chỉ từ {old} sang {value}.'
         return f'THÀNH CÔNG: {who(dict(data, wg_ip=ip))} nhận địa chỉ {value} từ Controller.' if value else f'{ip} đã nhận địa chỉ từ Controller.'
-    if event == 'ROUTE REPORT UNSUPPORTED':
-        return 'Controller chưa hỗ trợ nhận AllowedIPs; NAS gửi báo cáo kiểu cũ và thử lại sau 10 phút.'
-    if event == 'ROUTE REPORT ENABLED':
-        return 'Controller đã nhận AllowedIPs thực tế từ NAS.'
     if event in ('PLAN', 'SYNC OK'):
         counts = {k: v for k, v in data.items() if k in
                   ('add', 'update', 'remove', 'command_failures', 'unverified_peers', 'managed')

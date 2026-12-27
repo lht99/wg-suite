@@ -8,7 +8,6 @@ import base64
 import binascii
 import ipaddress
 import json
-import os
 import time
 import hashlib
 import hmac
@@ -33,7 +32,7 @@ cfg = store.load_config()
 set_debug(cfg.get("debug", False))
 rx_activity = RxActivity()
 SESSION = {"id": None, "key": None, "expires": 0}
-CONTROLLER = {"version": ""}  # What it said when this agent registered; empty before 87.
+CONTROLLER = {"version": ""}  # What it said when this agent registered.
 MANAGED_NETWORK = store.managed_network(cfg)
 
 
@@ -83,37 +82,31 @@ signed_in = None
 
 def register():
     options = registration_options()
-    if options.get("enabled", False):
-        payload = signed_request({
-            "cmd": "agent_register_v2", "wg_ip": cfg["wg_ip"],
-            "public_key": local_public_key(), "role": options["role"],
-            "peers": registration_peers(), "timestamp": int(time.time()),
-            "nonce": secrets.token_hex(16), "agent_version": VERSION, **({"want_own_key": True} if signed_in else {}),
-        }, options["key"])
-        result = request_controller(payload, cfg["controller"], cfg["port"])
-        session_id, expires = result.get("session_id"), result.get("session_expires")
-        if (result.get("status") != "ok" or not isinstance(session_id, str) or
-                len(session_id) < 32 or type(expires) is not int or expires <= int(time.time()) + 60):
-            SESSION.update(id=None, key=None, expires=0)
-            return {"status": "error", "message": str(result.get("message") or "authenticated registration failed")[:200]}
-        derived = hmac.new(options["key"].encode(),
-                           ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
-        SESSION.update(id=session_id, key=derived, expires=expires)
-        CONTROLLER["version"] = clean(result.get("controller_version")) or ""
-        if signed_in:
-            signed_in(result, payload["nonce"])
-            if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.
-                return register()
-        return {"status": "ok"}
-    return request_controller(
-        {"cmd": "gateway_register", "wg_ip": cfg["wg_ip"]},
-        cfg["controller"], cfg["port"],
-    )
-
+    payload = signed_request({
+        "cmd": "agent_register_v2", "wg_ip": cfg["wg_ip"],
+        "public_key": local_public_key(), "role": options["role"],
+        "peers": registration_peers(), "timestamp": int(time.time()),
+        "nonce": secrets.token_hex(16), "agent_version": VERSION, **({"want_own_key": True} if signed_in else {}),
+    }, options["key"])
+    result = request_controller(payload, cfg["controller"], cfg["port"])
+    session_id, expires = result.get("session_id"), result.get("session_expires")
+    if (result.get("status") != "ok" or not isinstance(session_id, str) or
+            len(session_id) < 32 or type(expires) is not int or expires <= int(time.time()) + 60):
+        SESSION.update(id=None, key=None, expires=0)
+        return {"status": "error", "message": str(result.get("message") or "authenticated registration failed")[:200]}
+    derived = hmac.new(options["key"].encode(),
+                       ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
+    SESSION.update(id=session_id, key=derived, expires=expires)
+    CONTROLLER["version"] = clean(result.get("controller_version")) or ""
+    if signed_in:
+        signed_in(result, payload["nonce"])
+        if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.
+            return register()
+    return {"status": "ok"}
 
 
 def verify_export_response(request, response, session_key):
-    """Verify the controller's authenticated agent_export_v2 response."""
+    """Verify the controller's authenticated answer to agent_export_v3."""
     if not isinstance(response, dict) or response.get("status") != "ok":
         return False
 
@@ -130,8 +123,7 @@ def verify_export_response(request, response, session_key):
     if not isinstance(auth, dict):
         return False
 
-    version = {"agent_export_v2": 2, "agent_export_v3": 3}.get(request.get("cmd"))
-    if version is None or type(auth.get("version")) is not int or auth["version"] != version:
+    if type(auth.get("version")) is not int or auth["version"] != 3:
         return False
 
     nonce = request.get("nonce")
@@ -163,7 +155,7 @@ def verify_export_response(request, response, session_key):
     payload.pop("response_auth", None)
 
     envelope = {
-        "protocol": "ops4-agent-export-response-v%d" % version,
+        "protocol": "ops4-agent-export-response-v3",
         "request_nonce": nonce,
         "request_timestamp": timestamp,
         "response": payload,
@@ -209,32 +201,24 @@ def take_pushed(request, export, session):
 
 def export_gateway():
     global _MADE
-    if registration_options().get("enabled", False):
-        if not SESSION["id"] or SESSION["expires"] <= int(time.time()):
-            return {"status": "error", "message": "session expired or invalid"}
-        ready = pushed()
-        if ready:
-            return ready
-        version = cfg.get("export_protocol", 2)
-        if type(version) is not int or version not in (2, 3):
-            return {"status": "error", "message": "invalid export protocol"}
-        payload = signed_request({
-            "cmd": "agent_export_v%d" % version, "gateway_ip": cfg["wg_ip"],
-            "session_id": SESSION["id"], "timestamp": int(time.time()),
-            "nonce": secrets.token_hex(16),
-        }, SESSION["key"])
-        result = request_controller(payload, cfg["controller"], cfg["port"])
-        if result.get("status") == "ok":
-            if not verify_export_response(payload, result, SESSION["key"]):
-                return {"status": "error", "message": "invalid export response authentication"}
-            _MADE = result["made"] if type(result.get("made")) is float else 0
-        if result.get("status") == "error" and result.get("message") == "session expired or invalid":
-            SESSION.update(id=None, key=None, expires=0)
-        return result
-    return request_controller(
-        {"cmd": "gateway_export", "gateway_ip": cfg["wg_ip"]},
-        cfg["controller"], cfg["port"],
-    )
+    if not SESSION["id"] or SESSION["expires"] <= int(time.time()):
+        return {"status": "error", "message": "session expired or invalid"}
+    ready = pushed()
+    if ready:
+        return ready
+    payload = signed_request({
+        "cmd": "agent_export_v3", "gateway_ip": cfg["wg_ip"],
+        "session_id": SESSION["id"], "timestamp": int(time.time()),
+        "nonce": secrets.token_hex(16),
+    }, SESSION["key"])
+    result = request_controller(payload, cfg["controller"], cfg["port"])
+    if result.get("status") == "ok":
+        if not verify_export_response(payload, result, SESSION["key"]):
+            return {"status": "error", "message": "invalid export response authentication"}
+        _MADE = result["made"] if type(result.get("made")) is float else 0
+    if result.get("status") == "error" and result.get("message") == "session expired or invalid":
+        SESSION.update(id=None, key=None, expires=0)
+    return result
 
 
 def _validate_public_key(value):
@@ -254,9 +238,6 @@ def build_desired(resp):
     peers = resp.get("peers")
     if not isinstance(peers, list):
         raise ValueError("gateway_export requires a peers list")
-    peer_routes = cfg.get("peer_routes", {})
-    if not isinstance(peer_routes, dict):
-        raise ValueError("peer_routes must be an object")
     keepalive = cfg.get("persistent_keepalive", 25)
     if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 0 <= keepalive <= 65535:
         raise ValueError("persistent_keepalive must be an integer from 0 to 65535")
@@ -282,24 +263,11 @@ def build_desired(resp):
         endpoint = peer.get("endpoint")
         if endpoint is not None and not isinstance(endpoint, str):
             raise ValueError("invalid endpoint in controller export")
-        allowed = []
-        if "allowed_ips" in peer:
-            # New Controller exports are authoritative. Do not merge local peer_routes:
-            # a route revoked in the Controller must not silently return on the NAS.
-            raw_allowed = peer.get("allowed_ips")
-            if not isinstance(raw_allowed, str) or len(raw_allowed) > 1024 or not raw_allowed.isascii():
-                raise ValueError("invalid allowed_ips in controller export")
-            raw_routes = raw_allowed.split(",")
-        else:
-            # Compatibility for older Controller versions that omit allowed_ips.
-            routes = peer_routes.get(wg_ip, [])
-            if not isinstance(routes, list):
-                raise ValueError("peer_routes values must be lists")
-            raw_routes = [wg_ip + "/32", *routes]
-
-        raw_routes = [wg_ip + "/32", *raw_routes]
-        for route in raw_routes:
-            if not isinstance(route, str) or not route.strip():
+        allowed, raw_allowed = [], peer.get("allowed_ips")
+        if not isinstance(raw_allowed, str) or len(raw_allowed) > 1024 or not raw_allowed.isascii():
+            raise ValueError("invalid allowed_ips in controller export")
+        for route in [wg_ip + "/32", *raw_allowed.split(",")]:
+            if not route.strip():
                 raise ValueError("peer AllowedIPs must be non-empty CIDR strings")
             try:
                 parsed = ipaddress.ip_network(route.strip(), strict=True)
@@ -367,6 +335,7 @@ def endpoint_policy():
 
 _MISSING_CONFIRMED = {}
 _LAST_DESIRED = None
+_GIVEN = None  # The list of the Controller, without what was set on this machine.
 # The container runner enables this only for the installed active interface.
 managed_revocation_allowed = lambda: False
 
@@ -380,8 +349,18 @@ def problems():
     return {ip: str(why)[:300] for ip, why in {**other_problems(), **found, **PROBLEMS}.items()}
 
 
+def with_local(desired):
+    """Set by the runner: adds the networks that were set on this machine."""
+    return desired
+
+
+def own_networks():
+    """Set by the runner: {public key: networks} that are not from the Controller."""
+    return {}
+
+
 def sync():
-    global _MISSING_CONFIRMED, _LAST_DESIRED
+    global _MISSING_CONFIRMED, _LAST_DESIRED, _GIVEN
     log("SYNC START", level="debug")
     try:
         export = export_gateway()
@@ -416,6 +395,7 @@ def sync():
     refresh_stale, stale_after, rx_after = endpoint_policy()
     # If `wg show` fails, dump() raises. No reconciliation is attempted.
     try:
+        _GIVEN, desired = desired, with_local(desired)
         # News from the Controller, such as a new address of a client, is compared with WireGuard as it is now.
         current = rx_activity.annotate(dump(cfg["interface"]) if desired != _LAST_DESIRED else recent(cfg["interface"], dump))
         _LAST_DESIRED = desired
@@ -517,6 +497,8 @@ def sync():
     missing = set(desired) - verified
     PROBLEMS.clear()
     PROBLEMS.update({desired[key]["wg_ip"]: ERRORS.get(key) or "WireGuard chưa nhận đúng giá trị" for key in missing if "wg_ip" in desired[key]})
+    if changed:
+        REPORT.set()
     if outcome["failed"] or missing:
         log("SYNC PARTIAL", {"command_failures": len(outcome["failed"]),
                              "unverified_peers": len(missing)})
@@ -548,14 +530,9 @@ def send_sync_ack(cfg, session_id, key, send):
         pass
 
 
-# Phase26 peer status reporter
-ROUTE_RETRY_SECONDS = 600
-_ROUTES_REJECTED_AT = None
-
-
 def observed_peers():
     """Managed peers as WireGuard runs them now, including their AllowedIPs."""
-    peers = []
+    peers, own = [], own_networks()  # The latter are said in `manual`, so that they do not look like a mistake.
     # dump() already reads the transfer counters; no extra wg call.
     for item in recent(cfg["interface"], dump).values():
         stamp = item.get("latest_handshake")
@@ -573,6 +550,7 @@ def observed_peers():
             continue
         peer = {"wg_ip": str(address), "handshake": stamp,
                 "rx_bytes": item["transfer_rx"], "tx_bytes": item["transfer_tx"]}
+        networks = [n for n in networks if str(n) not in own.get(item["public_key"], ())]
         routes = ",".join(sorted(set(map(str, networks))))
         if len(routes) <= 1024 and len(networks) <= 64:
             peer["allowed_ips"] = routes
@@ -604,48 +582,42 @@ def wake_report():
     return None
 
 
+def manual_report():
+    """Set by the runner."""
+    return None
+
+
+def password_report():
+    """Set by the runner."""
+    return {}
+
+
 def report_peer_status():
-    """Send peer status. A Controller without AllowedIPs support rejects unknown
-    fields, so repeat the report in the older format and try again later."""
-    global _ROUTES_REJECTED_AT
-    def send(peers):
-        request = signed_request({
-            "cmd": "agent_peer_status_v1", "state": "peer_status",
-            "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
-            "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers,
-            **({"problems": problems()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 94 else {}),
-            **({"relay": relays()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 103 else {}),
-            **({"udp": udp_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 106 else {}),
-            **({"address": address_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 107 else {}),
-            **({"wake": wake_report()} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 113 else {}),
-        }, SESSION["key"])
-        return request_controller(request, cfg["controller"], cfg["port"]).get("status") == "ok"
-    peers = observed_peers()
-    plain = [{k: v for k, v in p.items() if k != "allowed_ips"} for p in peers]
-    if _ROUTES_REJECTED_AT is not None and time.monotonic() - _ROUTES_REJECTED_AT < ROUTE_RETRY_SECONDS:
-        return send(plain)
-    if send(peers):
-        if _ROUTES_REJECTED_AT is not None:
-            log("ROUTE REPORT ENABLED")
-        _ROUTES_REJECTED_AT = None
-        return True
-    if plain == peers or not send(plain):
-        return False  # The failure is not about AllowedIPs, for example an expired session.
-    if _ROUTES_REJECTED_AT is None:
-        log("ROUTE REPORT UNSUPPORTED")
-    _ROUTES_REJECTED_AT = time.monotonic()
-    return True
+    """What WireGuard of this machine uses now, and what became of the orders of the Controller."""
+    version = CONTROLLER["version"]
+    request = signed_request({
+        "cmd": "agent_peer_status_v1", "state": "peer_status",
+        "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
+        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": observed_peers(),
+        "problems": problems(), "relay": relays(), "udp": udp_report(), "address": address_report(), "wake": wake_report(),
+        **({"manual": manual_report(), **password_report()} if version.isdigit() and int(version) >= 114 else {}),  # 113 leaves it out.
+    }, SESSION["key"])
+    return request_controller(request, cfg["controller"], cfg["port"]).get("status") == "ok"
+
+
+REPORT = threading.Event()  # Something changed on this machine: tell the Controller now instead of at the next round.
 
 
 def phase25_peer_status_loop():
     while True:
+        REPORT.clear()
         try:
             if (cfg.get("registration", {}).get("role") in ("gateway", "dual")
                     and SESSION.get("expires", 0) > int(time.time())):
                 report_peer_status()
         except Exception:
             pass
-        time.sleep(2)
+        REPORT.wait(2)
 
 WAKE = threading.Event()  # The Controller has news: sync now instead of at the next interval.
 
@@ -658,12 +630,11 @@ def wait_for_news(known, request=request_controller):
     question = signed_request({
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-        **({"full": True} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 111 else {}),
+        "full": True,
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)
     if answer.get("status") != "ok" or not isinstance(answer.get("version"), str):
-        # A Controller before 82 does not know this; the normal interval goes on working.
-        return None, 600 if answer.get("message") == "unsupported command" else 5
+        return None, 5  # The normal interval goes on working.
     if answer["version"] != known:
         take_pushed(question, answer.get("export"), session)
         WAKE.set()

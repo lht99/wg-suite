@@ -4,13 +4,41 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 
 *A web-managed WireGuard controller (VPS) with gateway agents (NAS, Windows). The interface is in Vietnamese.*
 
-## Có gì
+<!-- Ảnh giới thiệu: đặt file vào docs/images/ đúng tên bên dưới, rồi bỏ dấu chú thích ở dòng đó.
+![Tổng quan Controller](docs/images/controller.png)
+![Danh sách thiết bị](docs/images/devices.png)
+![Trang agent](docs/images/agent.png)
+![Laptop chỉ làm client](docs/images/client.png)
+-->
 
-- Tạo thiết bị bằng mã QR hoặc file config, chia sẻ bằng link, tạm khóa, xóa.
-- NAS và máy Windows làm gateway: thiết bị vào mạng LAN và ra Internet qua chúng, kết nối thẳng (UDP hole punching) khi có thể.
-- Máy Windows chỉ làm client: tự thêm peer và tự cập nhật theo Controller.
-- AllowedIPs, quyền theo từng gateway, và trạng thái agent đang dùng giá trị nào.
-- Sao lưu, chuyển Controller sang VPS khác, cập nhật Windows bằng một nút.
+## Tính năng và cách dùng
+
+Trên web của VPS (**Controller**):
+
+| Muốn | Bấm ở đâu |
+|---|---|
+| Thêm điện thoại, máy tính bằng QR hoặc file | **Thiết bị → Thêm thiết bị** |
+| Sửa, đổi IP, tạm khóa, hạn dùng, chia sẻ link | **Thiết bị**, nút trên dòng của máy hoặc **Khác** |
+| Cho một dải mạng đi qua một máy | **Thiết bị → Quyền**, sửa AllowedIPs; dòng bên dưới ghi agent đã áp dụng chưa |
+| Thêm NAS, máy Windows làm gateway | Gửi yêu cầu từ agent, so mã ở **Gateway → Chờ duyệt** |
+| Laptop Windows tự cập nhật, không cần QR | **Gateway → Tạo gói Windows**, loại chỉ làm client |
+| Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
+| Tìm lỗi, xem lưu lượng | **Thiết bị → Khác → Chẩn đoán**, **Lưu lượng** |
+| Đặt lại mật khẩu, OTP của agent | **Thiết bị → Khác → Mật khẩu, OTP agent** |
+| Bắt buộc hoặc tắt OTP trên mọi agent | **Gateway → Đăng nhập hai lớp trên agent** |
+| Khôi phục agent, thay máy hỏng | **Gateway → Sao lưu agent** |
+| Sao lưu hoặc chuyển sang VPS khác | **Cài đặt → Sao lưu và chuyển VPS** |
+
+Trên trang của **agent** (NAS, Windows):
+
+| Muốn | Bấm ở đâu |
+|---|---|
+| Đi tới một IP hoặc dải mạng qua một máy khác, không chờ Controller | Tab **Cài đặt → Route thủ công** |
+| Bật hoặc tắt OTP, đổi mật khẩu | **Tất cả interface → Tài khoản** |
+| Quên mật khẩu, mất điện thoại | Trang đăng nhập → **Gửi yêu cầu hỗ trợ**, rồi duyệt trên Controller |
+| Đổi port, keepalive, địa chỉ VPS | **Tất cả interface → Port, keepalive và địa chỉ VPS** |
+
+Thay đổi trên Controller tới agent gần như ngay lập tức. Hướng dẫn đầy đủ nằm trong trang **Hướng dẫn** của Controller và agent.
 
 ## Cài trên VPS
 
@@ -19,7 +47,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:113
+    image: lht99/wg-suite:114
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped
@@ -57,7 +85,7 @@ Trên web của VPS: **Gateway → Tạo gói Windows**. Máy cần có [WireGua
 Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ báo cho bạn; không có gì được cài khi bạn chưa bấm. Nâng VPS trước.
 
 - **VPS, NAS**: đổi số bản ở dòng `image:`, kéo lại image, giữ nguyên thư mục `state`.
-- **Windows**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan của agent. Riêng bản 104 không có nút này: trên web của VPS bấm **Gateway → Tạo gói Windows**, giải nén rồi chạy `Install.cmd`. Khóa và cài đặt được giữ.
+- **Windows**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan của agent. Khóa và cài đặt được giữ.
 
 Thư mục `state` chứa khóa riêng và tài khoản. Hãy giữ kín và sao lưu.
 
@@ -74,7 +102,7 @@ Phần Windows trong `windows/app/agent` và `app/windows` được tạo từ `
 
 Phát hành: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
 
-Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
+Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 
 ## Giấy phép
 

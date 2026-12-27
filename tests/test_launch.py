@@ -16,7 +16,7 @@ class LaunchTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.state = Path(tmp.name)
-        for item in (patch.object(suite, 'ROOT', self.state), patch.object(suite, 'hybrid', lambda: True), patch.object(launch, 'CONFIG', self.state / 'mounted.json'),
+        for item in (patch.object(suite, 'ROOT', self.state), patch.object(launch, 'CONFIG', self.state / 'mounted.json'),
                      patch.object(launch, 'lan_address', lambda: '127.0.0.1'), patch.object(launch, 'usable', lambda a: a != '192.0.2.9')):
             item.start()
             self.addCleanup(item.stop)
@@ -68,7 +68,7 @@ class LaunchTests(unittest.TestCase):
         suite.RESTART.clear()
         self.addCleanup(suite.RESTART.clear)
         stack = {'WG_MODE': 'controller', 'WEB_PORT': '1111'}
-        with patch.object(suite, 'hybrid', lambda: False), patch.dict('os.environ', stack):
+        with patch.dict('os.environ', stack):
             self.assertEqual(self.start(**stack)[0], 'controller')
             (self.state / 'settings.json').write_text('{}')
             with self.assertRaises(suite.Refused):
@@ -98,44 +98,12 @@ class LaunchTests(unittest.TestCase):
             launch.plan({'WG_MODE': 'controller'})
         self.assertFalse((self.state / 'suite.json').exists())
 
-    def test_old_data_runs_the_current_edition_and_new_data_the_next(self):
-        self.start(WG_MODE='controller')
-        self.assertEqual(suite.read()['edition'], 'next')
-        (self.state / 'suite.json').unlink()
+    def test_data_of_an_earlier_package_is_used_in_place(self):
         (self.state / 'settings.json').write_text('{}')
-        environment = self.start(VPS_WEB_PORT='1')[1]
-        self.assertEqual((suite.read()['edition'], Path(environment['WG_STATE_DIR'])), ('current', self.state))
-
-    def test_package_without_the_old_edition_uses_the_data_in_place(self):
-        (self.state / 'settings.json').write_text('{}')
-        self.start(VPS_WEB_PORT='1')
-        with patch.object(suite, 'hybrid', lambda: False):
-            environment = self.start()[1]
-        self.assertEqual((suite.read()['edition'], Path(environment['WG_STATE_DIR'])), ('next', self.state))
-
-    def test_switch_copies_again_and_a_failing_edition_falls_back(self):
-        (self.state / 'settings.json').write_text('old')
-        self.start(VPS_WEB_PORT='1')
-        suite.make_copy()
-        (self.state / 'settings.json').write_text('changed later')
-        suite.write(dict(suite.read(), edition='next', folder='v2', copy_again=True, trial=suite.STARTS))
-        for _ in range(suite.STARTS):
-            environment = self.start()[1]
-            self.assertEqual(Path(environment['WG_STATE_DIR']), self.state / 'v2')
-            self.assertEqual((self.state / 'v2/settings.json').read_text(), 'changed later')
-            (self.state / 'settings.json').write_text('only copied once')
-        environment = self.start()[1]
-        self.assertEqual((suite.read()['edition'], Path(environment['WG_STATE_DIR'])), ('current', self.state))
-        self.assertIn('failed', suite.read())
-
-    def test_failed_copy_keeps_the_current_edition(self):
-        (self.state / 'settings.json').write_text('{}')
-        self.start(VPS_WEB_PORT='1')
-        suite.write(dict(suite.read(), edition='next', folder='v2', copy_again=True, trial=3))
-        with patch.object(suite, 'make_copy', side_effect=OSError):
-            self.start()
-        self.assertEqual(suite.read()['edition'], 'current')
-        self.assertNotIn('trial', suite.read())
+        suite.write({'version': 1, 'mode': 'controller', 'settings': {}, 'edition': 'current', 'folder': ''})
+        self.assertEqual(Path(self.start()[1]['WG_STATE_DIR']), self.state)
+        suite.write({'version': 1, 'mode': 'controller', 'settings': {}, 'edition': 'next', 'folder': 'v2'})
+        self.assertEqual(Path(self.start()[1]['WG_STATE_DIR']), self.state / 'v2')
 
     def test_restart_gets_the_stack_variables_back(self):
         environment = self.start(WG_MODE='agent')[1]

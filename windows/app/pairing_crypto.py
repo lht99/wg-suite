@@ -72,7 +72,7 @@ def seal(private, peer, digest, secret):
 def unseal(private, peer, digest, sealed):
     data, _, tag = sealed.partition('.')
     data = bytes.fromhex(data)
-    if len(data) > 2048:
+    if len(data) > 32768:  # With a copy of an earlier machine it is some kilobytes.
         raise ValueError('sealed data too long')
     stream, mac = _keys(private, peer, digest, len(data))
     if not hmac.compare_digest(hmac.new(mac, data, hashlib.sha256).hexdigest(), tag):
@@ -95,10 +95,10 @@ def wrap(secret, label, data):
     return data.hex() + '.' + hmac.new(mac, data, hashlib.sha256).hexdigest()
 
 
-def unwrap(secret, label, wrapped):
+def unwrap(secret, label, wrapped, limit=2048):
     data, _, tag = wrapped.partition('.')
     data = bytes.fromhex(data)
-    if len(data) > 2048:
+    if len(data) > limit:
         raise ValueError('wrapped data too long')
     stream, mac = _once(secret, label, len(data))
     if not hmac.compare_digest(hmac.new(mac, data, hashlib.sha256).hexdigest().encode(), tag.encode()):

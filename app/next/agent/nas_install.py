@@ -1,10 +1,8 @@
 """Stage and approve a WireGuard interface selection without changing host routes."""
 import base64
-import hashlib
 import hmac
 import ipaddress
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from nas_console import CSRF, send
 from nas_interfaces import READER, valid_name
+import suite
 
 PENDING = 'interface-pending.json'
 ACTIVE = 'interface-active.json'
@@ -51,7 +50,7 @@ def write_record(path, data):
                                          prefix='.interface-', delete=False) as f:
             temp = Path(f.name)
             f.write(json.dumps(data, sort_keys=True) + '\n')
-        os.replace(temp, path)
+        suite.put_in_place(temp, path)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)

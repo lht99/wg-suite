@@ -32,7 +32,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 .gate .actions{margin-top:4px}.gate .actions button.main{width:100%;min-height:50px;font-size:16px;font-weight:600;justify-content:center;border-radius:11px}.gate .actions span:empty{display:none}.gate #error{position:static;margin:0 0 14px}
 .gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
 </style></head><body><main>
-<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="help" hidden><a href="/guide" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" style="color:#91c5ff">Giới thiệu</a></p><div id="error" role="alert" hidden></div>
+<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="links" hidden><a href="/guide" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" style="color:#91c5ff">Giới thiệu</a></p><div id="error" role="alert" hidden></div>
 <section data-step="account" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>Tạo tài khoản quản trị</b><small class="where" data-where="Agent trên NAS"></small></div></div>
 <p>Nhập mã 8 số trong log của container để xác nhận bạn là chủ máy. Chỉ cần làm một lần.</p>
 <p class="wrongSide">Trang này dành cho NAS. Nếu máy này là VPS, tạo tài khoản xong hãy chọn <b>Đổi chế độ</b> ở cuối trang.</p>
@@ -48,7 +48,10 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div class="actions"><span></span><button class="main" id="create">Tạo tài khoản</button></div></section>
 <section data-step="login" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>NAS Agent</b><small class="where" data-where="NAS"></small></div></div><label>Tên đăng nhập<input id="loginName" autocomplete="username"></label>
 <label>Mật khẩu<input id="loginPassword" type="password" autocomplete="current-password"></label>
-<div class="actions"><span></span><button class="main" id="login">Đăng nhập</button></div></section>
+<label id="loginCodeBox" hidden>Mã 6 số trên điện thoại<input id="loginCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+<div id="loginSetUp" hidden></div>
+<div class="actions"><span></span><button class="main" id="login">Đăng nhập</button></div>
+<details id="helpBox" style="margin-top:16px"><summary>Quên mật khẩu hoặc mất điện thoại?</summary><p id="helpText" role="status">Gửi yêu cầu lên Controller. Người quản lý duyệt ở đó và nhận mật khẩu mới.</p><p id="helpCode" hidden style="font-size:34px;letter-spacing:.1em;color:#e4eaf4;text-align:center;margin:4px 0 14px"></p><button id="help">Gửi yêu cầu hỗ trợ</button></details></section>
 <section data-step="interfaces" id="managedBox" hidden style="margin-bottom:16px"><h2>Đang quản lý</h2><div class="stack" id="managed"></div></section>
 <section data-step="interfaces" hidden style="margin-bottom:16px"><div class="head"><h2>Kết nối với VPS</h2><button id="scan">Quét lại</button></div>
 <div class="stack ways"><label class="option"><input type="radio" name="way" value="use"><span><b>Dùng interface có sẵn</b><small>Đã tạo bằng WGDashboard hoặc wg-quick. IP và khóa giữ nguyên.</small></span></label>
@@ -67,7 +70,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div class="actions"><button id="joinBack">Quay lại</button></div></section>
 <section data-step="interfaces" hidden><h2>Tài khoản</h2><details id="passwordBox"><summary>Đổi mật khẩu</summary><label>Mật khẩu hiện tại<input id="oldPassword" type="password" autocomplete="current-password"></label>
 <div class="half"><label>Mật khẩu mới<input id="newPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự, không dấu. Các trình duyệt khác phải đăng nhập lại.</small></label><label>Nhập lại mật khẩu mới<input id="newAgain" type="password" autocomplete="new-password"></label></div>
-<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
+<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><details id="phone"><summary id="phoneTitle">Đăng nhập hai lớp</summary><div id="phoneBox"></div></details><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
 <section id="suite" hidden style="margin-top:16px"></section>
 </main><script nonce="__NONCE__">
 "use strict";
@@ -82,7 +85,7 @@ function gate(name) {
   const on = name === "account" || name === "login"; document.body.classList.toggle("gate", on);
   if (on) document.querySelector(`[data-step=${name}] .actions`).before($("error")); else errorHome.after($("error"));
 }
-const FIELDS = [[/^Mã|Sai mã/, "code"], [/^Hai lần/, "again"], [/^Tên đăng nhập hoặc|quá nhiều/, "loginPassword"], [/^Tên đăng nhập/, "username"], [/^Mật khẩu/, "password"]];
+const FIELDS = [[/mã 6 số|Sai mã quá nhiều lần. Hãy thử/i, "loginCode"], [/^Mã|Sai mã/, "code"], [/^Hai lần/, "again"], [/^Tên đăng nhập hoặc|quá nhiều/, "loginPassword"], [/^Tên đăng nhập/, "username"], [/^Mật khẩu/, "password"]];
 function mark(message) {
   for (const n of document.querySelectorAll("[aria-invalid]")) n.removeAttribute("aria-invalid");
   const id = message && document.body.classList.contains("gate") && FIELDS.find(([rule]) => rule.test(message))?.[1], field = id && $(id);
@@ -99,7 +102,7 @@ async function call(path, body) {
   let r;
   try { r = await fetch("/api/" + path, body === undefined ? {} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)}); }
   catch { throw new Error("Mất liên lạc với NAS. Kiểm tra container còn chạy."); }
-  const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
+  const data = await r.json(); if ((data.need_code || data.set_up) && path === "login") $("loginCodeBox").hidden = false; if (data.set_up) { $("loginSetUp").replaceChildren(...picture(data.set_up)); $("loginSetUp").hidden = false; $("loginCodeBox").before($("loginSetUp")); } if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
 }
 async function busy(button, label, action) {
   const text = button.textContent; button.disabled = true; button.textContent = label; fail("");
@@ -119,8 +122,8 @@ async function load() {
     if ($("code").value) $("codeHelp").open = false;
   }
   if (data.step !== "interfaces") return document.querySelector(`[data-step=${data.step}] input`).focus();
-  $("help").hidden = false; $("subtitle").textContent = "Quản lý đồng bộ WireGuard · phiên bản " + data.version;
-  $("forwardWarn").hidden = data.forwarding !== false;
+  $("links").hidden = false; $("subtitle").textContent = "Quản lý đồng bộ WireGuard · phiên bản " + data.version;
+  $("forwardWarn").hidden = data.forwarding !== false; if (phoneShown !== `${data.two_factor}${data.otp_required}`) phone(data.two_factor, data.otp_required);
   if (!$("joinUdp").value) $("joinUdp").value = data.udp_port;
   if (data.suggested && !$("joinHost").value) { $("joinHost").value = data.suggested.controller; $("joinPort").value = data.suggested.port; }
   $("wayClientBox").hidden = !data.client_mode; replaceable = data.interfaces.filter(i => i.own && (i.port || i.client));
@@ -178,7 +181,26 @@ async function load() {
   way();
   if (!data.interfaces.length) $("list").append(el("p", "Chưa thấy interface WireGuard nào. Trong WGDashboard trên NAS, bật interface có sẵn rồi bấm Quét lại, hoặc chọn Tạo interface mới."));
 }
-let replaceable = [];
+let replaceable = [], phoneShown = null;
+// Codes of an authenticator app, off until somebody switches it on.
+function picture(d) {
+  const ns = "http://www.w3.org/2000/svg", make = (tag, values) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(values)) n.setAttribute(k, v); return n; };
+  const image = make("svg", {viewBox: `0 0 ${d.qr.side} ${d.qr.side}`, role: "img", "aria-label": "Mã QR cho ứng dụng xác thực"}), by = el("details"); image.style.cssText = "display:block;width:min(100%,240px);margin:0 auto 12px";
+  image.append(make("rect", {width: d.qr.side, height: d.qr.side, fill: "#fff"}), make("path", {d: d.qr.path})); by.append(el("summary", "Không quét được? Nhập khóa này vào ứng dụng"), copyRow(d.secret));
+  return [el("p", "Quét mã này bằng ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator, Microsoft Authenticator hoặc Aegis."), image, by];
+}
+function phone(on, must) {
+  const field = (label, type) => { const row = el("label", label), input = el("input"); input.type = type; input.autocomplete = type === "password" ? "current-password" : "one-time-code"; if (type === "text") { input.inputMode = "numeric"; input.maxLength = 7; } row.append(input); row.input = input; return row; };
+  const act = (label, cls, wait, run) => { const b = el("button", label, cls); b.type = "button"; b.onclick = () => busy(b, wait, run); return b; }, line = (...b) => { const n = el("div", "", "actions"); n.append(...b); return n; };
+  const password = field("Mật khẩu hiện tại", "password"), code = field("Mã 6 số trên điện thoại", "text"), send = body => call("two-factor", body); phoneShown = `${on}${must}`; $("phoneTitle").textContent = "Đăng nhập hai lớp: " + (on ? "đang bật" : "đang tắt");
+  if (on && must) return $("phoneBox").replaceChildren(el("p", "Controller đang yêu cầu đăng nhập hai lớp cho mọi agent nên không tắt ở đây được. Mất điện thoại thì đặt lại mật khẩu agent từ Controller."));
+  if (on) return $("phoneBox").replaceChildren(el("p", "Mỗi lần đăng nhập cần mật khẩu và mã 6 số trên điện thoại."), password, code, line(act("Tắt", "", "Đang tắt…", async () => { await send({action: "off", password: password.input.value, code: code.input.value}); phone(false); })));
+  $("phoneBox").replaceChildren(el("p", "Không bắt buộc. Khi bật, người biết mật khẩu cũng không vào được nếu không có điện thoại của bạn."), password, line(act("Hiện mã QR", "main", "Đang tạo…", async () => {
+    const d = await send({action: "start", password: password.input.value});
+    $("phoneBox").replaceChildren(...picture(d), code, line(act("Hủy", "quiet", "…", async () => phone(false)), act("Bật", "main", "Đang bật…", async () => { await send({action: "on", code: code.input.value}); phone(true); })),
+      el("p", "Mất điện thoại: trên Controller bấm Thiết bị → Khác → Mật khẩu, OTP agent. Đăng nhập hai lớp cũng được tắt.")); code.input.focus();
+  })));
+}
 const wayNow = () => document.querySelector("[name=way]:checked").value;
 function way() {
   const now = wayNow(), before = $("replace").value; $("wayNew").hidden = now === "use"; $("wayUse").hidden = now !== "use"; $("gatewayOptions").hidden = now === "client";
@@ -214,7 +236,14 @@ $("create").onclick = () => busy($("create"), "Đang tạo…", async () => {
   if ($("password").value !== $("again").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
   await call("account", {code: $("code").value, username: $("username").value, password: $("password").value}); await load();
 });
-$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value}); $("loginPassword").value = ""; await load(); });
+$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value, code: $("loginCode").value}); $("loginPassword").value = $("loginCode").value = ""; $("loginCodeBox").hidden = $("loginSetUp").hidden = true; await load(); });
+$("help").onclick = () => busy($("help"), "Đang chờ duyệt…", async () => {
+  const r = await call("help", {}), end = {done: "Đã được duyệt. Đăng nhập bằng mật khẩu mới đang hiện trên Controller.", refused: "Controller đã từ chối yêu cầu này.", late: "Yêu cầu đã hết hạn. Hãy gửi lại."};
+  $("helpText").textContent = "Đã gửi. Trên web Controller, vào Gateway → Chờ duyệt, so mã dưới đây rồi duyệt. Yêu cầu có hiệu lực 1 giờ."; $("helpCode").textContent = r.code.slice(0, 4) + " " + r.code.slice(4); $("helpCode").hidden = false;
+  let state = "waiting"; const open = () => !$("login").closest("section").hidden;
+  while (state === "waiting" && open()) { await new Promise(x => setTimeout(x, 2000)); try { state = (await call("help", {id: r.id})).state; } catch { /* try again */ } }
+  if (end[state]) $("helpText").textContent = end[state]; $("helpCode").hidden = true; $("loginCodeBox").hidden = true;
+});
 async function waitJoin(r) {
   show("join"); const waiting = () => !document.querySelector("[data-step=join]").hidden;
   $("joinText").textContent = `Đã gửi yêu cầu tới ${r.controller}:${r.port}. Yêu cầu có hiệu lực trong 1 giờ.`; $("joinCode").textContent = r.code;
@@ -235,7 +264,7 @@ $("changePassword").onclick = () => busy($("changePassword"), "Đang đổi…",
   for (const id of ["oldPassword", "newPassword", "newAgain"]) $(id).value = ""; $("passwordBox").open = false; fail("");
 });
 $("logout").onclick = () => busy($("logout"), "Đang thoát…", async () => { await call("logout", {}); await load(); });
-for (const [field, button] of [["again", "create"], ["loginPassword", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
+for (const [field, button] of [["again", "create"], ["loginPassword", "login"], ["loginCode", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
 const code = location.hash.match(/^#ma=(\d{8})$/); if (code) { $("code").value = code[1]; history.replaceState(null, "", location.pathname); }
 load().then(async () => {
   if (!document.querySelector("[data-step=interfaces]").hidden) { const r = await call("join"); if (r.state === "pending") return waitJoin(r); }

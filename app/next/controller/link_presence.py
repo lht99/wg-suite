@@ -1,6 +1,5 @@
 """Read-only bidirectional presence estimates from consecutive snapshots."""
 import threading
-import time
 
 MIN_BYTES = 128
 

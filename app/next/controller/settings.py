@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 
+from suite import put_in_place
 import totp
 from wgenv import STATE
 
@@ -25,16 +26,6 @@ class Invalid(ValueError):
 def write(name, data):
     """Replace a private file completely or not at all."""
     write_private(STATE / name, data)
-
-
-def put_in_place(temporary, path):
-    """Replace a file at once. Linux never refuses this; Windows does while another process is reading the file."""
-    for _ in range(100 if os.name == 'nt' else 0):
-        try:
-            return os.replace(temporary, path)
-        except PermissionError:
-            time.sleep(0.01)
-    os.replace(temporary, path)
 
 
 def write_private(path, data):
@@ -82,7 +73,7 @@ class NeedCode(Invalid):
     more = {'need_code': True}
 
 
-_USED = {'step': 0}  # Of the last code, so that nobody can use it a second time.
+_USED = {'secret': '', 'step': 0}  # Of the last code of this secret, so that nobody can use it a second time.
 
 
 def second(secret, given):
@@ -91,6 +82,8 @@ def second(secret, given):
         raise NeedCode('Nhập mã 6 số trong ứng dụng xác thực trên điện thoại.')
     if _FAILED.get('(code)', (0, 0))[0] >= 5:
         raise NeedCode('Sai mã quá nhiều lần. Hãy thử lại sau 5 phút.')
+    if _USED['secret'] != secret:  # Another phone: its codes are new, also in the same half minute.
+        _USED.update(secret=secret, step=0)
     step = totp.matching(secret, given, _USED['step'])
     if not step:
         _FAILED['(code)'] = (_FAILED.get('(code)', (0, 0))[0] + 1, time.monotonic() + 300)

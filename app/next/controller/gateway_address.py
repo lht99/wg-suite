@@ -5,7 +5,6 @@ earlier one. Everything changes in one step when the agent signs in from the new
 through goes back to the earlier address and says why; then nothing has changed here.
 """
 from contextlib import closing
-import ipaddress
 import json
 import secrets
 import sqlite3
@@ -18,7 +17,6 @@ import peer_issue
 from peer_removal import tables
 import settings
 from settings import Invalid
-import version
 from wgenv import DATA
 
 TABLE = '''CREATE TABLE IF NOT EXISTS gateway_addresses (public_key TEXT PRIMARY KEY, id TEXT NOT NULL, old_ip TEXT NOT NULL,
@@ -53,8 +51,6 @@ def why_not(gateway, said):
     """Why the agent of this machine cannot do it, or ''."""
     if said.get(gateway['wg_ip']):
         return ''
-    if version.number(gateway.get('version')) < 107:
-        return 'Agent của máy này đang ở bản %s. Nâng lên bản 107 trở lên rồi đổi IP tại đây.' % ((gateway.get('version') or '').replace('-win', '') or 'chưa rõ')
     if gateway['wg_ip'] not in said:
         return 'Agent của máy này chưa báo về. Đợi vài giây rồi tải lại trang.'
     return 'Interface trên máy đó không do agent tạo nên agent không đổi IP được. Hãy đổi ở chương trình đã tạo ra nó.'
@@ -162,13 +158,6 @@ def arrived(ip, key):
             con.rollback()
             raise
     LEFT.append(old)
-    try:
-        file = DATA / 'gateway_cli_keys.json'
-        keys = json.loads(file.read_text(encoding='utf-8'))
-        if old in keys:
-            settings.write_private(file, renamed(keys, old, ip))
-    except (OSError, ValueError):
-        pass  # Only where keys for the command line were made.
     told(ip, 'THÀNH CÔNG: gateway {name} đã đổi IP từ %s sang %s' % (old, ip))
     return True
 

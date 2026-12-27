@@ -53,6 +53,24 @@
       ...(d.state === "moving" ? [d.ready ? line(go("Ngừng nhận khóa chung", "only", "Ngừng nhận khóa đăng ký chung?\n\nMáy mới phải vào bằng cách gửi yêu cầu và được duyệt ở đây. Nhập tay khóa đăng ký sẽ không dùng được nữa.")) : el("p", "Khi mọi gateway đều có khóa riêng, ở đây có nút ngừng nhận khóa chung.", "hint")] : []));
   }
 
+  function agentCodes(d) {
+    const rows = d.machines.map(m => {
+      const row = el("div"), again = act("Đặt lại OTP", "", "Đang gửi…", async () => { if (!confirm(`Đặt lại OTP trên agent ${m.label || m.wg_ip}?\n\nDùng khi mất điện thoại. Mã đang dùng bị xóa, mật khẩu giữ nguyên.` + (d.on ? " Lần đăng nhập tới phải quét mã QR mới." : ""))) return; await call("agent-otp", {action: "reset", wg_ip: m.wg_ip, public_key: m.public_key}); await draw(true); done("Đã gửi yêu cầu đặt lại OTP."); }); row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;margin:0 0 10px";
+      row.append(el("span", `${m.otp ? "✓" : "…"} ${m.label ? m.label + " · " : ""}${m.wg_ip}: ${m.otp ? "đang bật" : m.otp === false ? d.on ? "chưa thiết lập, sẽ phải quét QR ở lần đăng nhập tới" : "đang tắt" : "chưa báo, cần agent bản 114 đang kết nối"}`, m.otp ? "ok" : d.on ? "warn" : ""), ...(m.otp ? [again] : [])); return row; });
+    $("agentOtpBox").replaceChildren(el("p", d.on ? "✓ Mọi agent phải dùng mã 6 số trên điện thoại khi đăng nhập. Không tắt được trên agent." : "Đang để mỗi agent tự chọn. Khi bắt buộc, agent nào chưa có phải quét QR ở lần đăng nhập tới; agent đã bật thì giữ nguyên mã đang dùng. Đồng bộ và VPN không bị ảnh hưởng.", d.on ? "ok" : ""), ...rows,
+      line(act("Tắt trên mọi agent", "", "Đang gửi…", async () => { if (!confirm("Tắt đăng nhập hai lớp trên mọi agent?\n\nSau đó chỉ cần mật khẩu để vào trang agent. Mật khẩu không đổi. Agent đang mất kết nối sẽ tắt khi kết nối lại." + (d.on ? " Yêu cầu bắt buộc cũng được bỏ." : ""))) return; await call("agent-otp", {action: "off"}); await draw(true); done("Đã gửi yêu cầu tắt. Xem từng máy ở danh sách bên trên."); }),
+        act(d.on ? "Thôi bắt buộc" : "Bắt buộc cho mọi agent", d.on ? "" : "main", "Đang lưu…", async () => { await call("agent-otp", {action: d.on ? "free" : "require"}); await draw(true); done(d.on ? "Các agent tự chọn bật hoặc tắt." : "Đã yêu cầu mọi agent bật đăng nhập hai lớp."); })));
+  }
+
+  function agentCopies(list) {
+    $("agentBackupBox").replaceChildren(...list.map(b => {
+      const row = el("div", undefined, "request nasRow"), info = el("div"), side = el("div"), copy = el("select"), name = b.label || b.wg_ip; copy.style.cssText = style + ";width:auto;max-width:100%"; copy.setAttribute("aria-label", "Bản sao lưu của " + name);
+      copy.append(...b.copies.map(c => new Option(when(c.at), c.id))); info.append(el("b", b.label ? `${b.label} · ${b.wg_ip}` : b.wg_ip), el("small", b.copies.length ? `Bản gần nhất: ${when(b.copies[0].at)}` : "Chưa có bản nào. Cần agent bản 114 và interface do agent tạo.", b.copies.length ? "" : "warn"), ...(b.state ? [el("small", b.state, b.state.startsWith("Agent") ? "warn" : "ok")] : []));
+      const back = act("Khôi phục cài đặt", "", "Đang gửi…", async () => { if (!confirm(`Đưa route thủ công, keepalive và thời hạn nhật ký của ${name} về bản ${copy.selectedOptions[0].text}?\n\nThay đổi làm sau bản đó sẽ mất. Khóa, IP và port không đổi.`)) return; await call("agent-restore", {id: Number(copy.value)}); await draw(true); done("Đã gửi bản sao lưu tới agent."); }); back.disabled = !b.connected;
+      side.style.cssText = "display:flex;flex-wrap:wrap;gap:10px;align-items:center"; if (b.copies.length) side.append(copy, back); row.append(info, side); return row;
+    }), el("p", "Hỏng hoặc thay máy: cài agent trên máy mới, chọn Tạo interface mới và gửi yêu cầu. Ở phần Chờ duyệt bên trên, chọn bản sao lưu của máy cũ rồi duyệt.", "hint"));
+  }
+
   function logs(days) {
     const row = pick("Giữ nhật ký trong", DAYS, days);
     $("logBox").replaceChildren(row, line(act("Lưu", "main", "Đang lưu…", async () => {
@@ -78,9 +96,9 @@
     const d = await call("extras"), text = JSON.stringify(d); if (!force && text === shown) return;
     const before = shown ? JSON.parse(shown) : {}, changed = name => force || JSON.stringify(d[name]) !== JSON.stringify(before[name]); shown = text;
     if (changed("backup")) backups(d.backup); if (changed("two_factor")) phone(d.two_factor); if (changed("keys")) keys(d.keys); if (changed("log_days")) logs(d.log_days);
-    if (changed("wake")) computers(d.wake);
+    if (changed("wake")) computers(d.wake); if (changed("agent_otp")) agentCodes(d.agent_otp); if (changed("agent_backups")) agentCopies(d.agent_backups);
   }
-  const typing = () => document.activeElement?.closest("#dailyBox,#phoneBox,#logBox,#wakeBox,#ownKeysBox");
+  const typing = () => document.activeElement?.closest("#agentBackupBox,#dailyBox,#phoneBox,#logBox,#wakeBox,#ownKeysBox");
   setInterval(() => { if (step !== "done" || document.hidden || typing() && Date.now() > watching) return; draw(false).catch(() => {}); }, 5000);
   const first = setInterval(() => { if (step === "done") { clearInterval(first); draw(true).catch(e => fail(e.message)); } }, 100);
 })();

@@ -20,9 +20,12 @@ import nas_client
 import nas_install
 import nas_join
 import nas_pair
+import nas_password
 from nas_interfaces import READER
+import qr
 import store
 import suite
+import totp
 import version
 import wg_forward
 import wg_tunnel
@@ -39,7 +42,19 @@ JOIN = None  # Open request of a NAS without an interface.
 
 
 class Invalid(ValueError):
-    pass
+    more = {}
+
+
+class SetUp(Invalid):
+    """The password is right, and the Controller wants a code, but no phone was set up yet."""
+    def __init__(self, shown):
+        super().__init__('Controller yêu cầu đăng nhập hai lớp. Quét mã QR rồi nhập mã 6 số để tiếp tục.')
+        self.more = {'set_up': shown}
+
+
+class NeedCode(Invalid):
+    """The password is right; the code of the phone is missing."""
+    more = {'need_code': True}
 
 
 def new_code():
@@ -438,8 +453,8 @@ ACTIONS = {'/api/add': add, '/api/remove': remove, '/api/join': join, '/api/dele
 
 
 DONE = {'/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client', '/api/relay': 'đổi việc nối các máy',
-        '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/password': 'đổi mật khẩu', '/api/suite/mode': 'đổi chế độ', '/api/suite/switch': 'chuyển bản', '/api/suite/back': 'quay về bản cũ',
-        '/api/suite/clean': 'dọn dữ liệu cũ', '/api/suite/prepare': 'sao chép dữ liệu', '/api/suite/test': 'chạy thử bản mới'}
+        '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/password': 'đổi mật khẩu', '/api/two-factor': 'đổi đăng nhập hai lớp', '/api/help': 'gửi yêu cầu hỗ trợ', '/api/suite/mode': 'đổi chế độ',
+        '/api/suite/clean': 'dọn dữ liệu cũ'}
 FIELDS = (('interface', ''), ('action', ''), ('controller', 'VPS'), ('port', 'port'), ('mode', 'chế độ'), ('replace', 'thay cho'), ('listen_port', 'UDP'), ('keepalive', 'keepalive'), ('vps', 'VPS'))
 
 
@@ -450,6 +465,102 @@ def detail(form):
 def good_password(password):
     if not 10 <= len(password) <= 128 or not password.isascii() or not password.isprintable():
         raise Invalid('Mật khẩu phải từ 10 đến 128 ký tự, không dấu.')
+
+
+PHONE = {'secret': '', 'step': 0, 'wrong': 0, 'until': 0}  # The step of the last code of this secret, so that it counts once, and the wrong ones.
+PENDING = {}  # The secret that is shown now, until a code proves that the phone has it.
+
+
+def second(secret, given):
+    """The code of the authenticator app, after the password was right."""
+    with LOCK:
+        if not str(given or '').strip():
+            raise NeedCode('Nhập mã 6 số trong ứng dụng xác thực trên điện thoại.')
+        if PHONE['until'] < time.monotonic():
+            PHONE['wrong'] = 0
+        if PHONE['secret'] != secret:  # Another phone: its codes are new, also in the same half minute.
+            PHONE.update(secret=secret, step=0)
+        if PHONE['wrong'] >= 5:
+            raise NeedCode('Sai mã quá nhiều lần. Hãy thử lại sau 5 phút.')
+        step = totp.matching(secret, given, PHONE['step'])
+        if not step:
+            PHONE.update(wrong=PHONE['wrong'] + 1, until=time.monotonic() + 300)
+            raise NeedCode('Mã 6 số không đúng hoặc đã dùng rồi. Đợi mã mới rồi nhập lại.')
+        PHONE.update(step=step, wrong=0)
+
+
+def show_secret(auth):
+    """The secret for a phone, the same one until it is used or fifteen minutes are over."""
+    if not PENDING or PENDING['until'] < time.monotonic():
+        PENDING.update(secret=totp.new_secret(), until=time.monotonic() + 900)
+    side, path = qr.path(totp.address(PENDING['secret'], auth['username'], BIND, 'WG Agent'))
+    return {'secret': PENDING['secret'], 'qr': {'side': side, 'path': path}}
+
+
+def prove(code):
+    """The phone has the secret: from now on it is asked for."""
+    if not PENDING or PENDING['until'] < time.monotonic():
+        raise Invalid('Mã QR đã hết hạn. Hãy làm lại từ đầu.')
+    second(PENDING['secret'], code)
+    data = store.manager()
+    write(dict(data, auth=dict(data['auth'], totp=PENDING['secret'], totp_since=int(time.time()))))
+    PENDING.clear()
+    nas_client.hurry()
+
+
+def sign_in(form, source):
+    with LOCK:
+        check_password(str(form.get('username', '')), str(form.get('password', '')), source)
+        auth = store.manager()['auth']
+        if auth.get('totp'):
+            second(auth['totp'], form.get('code'))
+        elif store.otp_required():
+            if not form.get('code'):
+                raise SetUp(show_secret(auth))
+            prove(form['code'])
+            suite.tell('bật đăng nhập hai lớp theo yêu cầu của Controller')
+
+
+def ask_help(form):
+    """Ask the administrator of the Controller for a new password, or hear what became of that."""
+    with LOCK:
+        if form.get('id'):
+            return {'state': nas_password.answered(form['id'])}
+        if not (store.manager() or {}).get('instances') and not nas_client.names():
+            raise Invalid('Máy này chưa kết nối với Controller nào. Hãy dùng lệnh lấy lại mật khẩu trong trang Hướng dẫn.')
+        new = not nas_password.asked()
+        request = nas_password.ask()
+    if new:
+        suite.tell('gửi yêu cầu đặt lại mật khẩu lên Controller, mã ' + request['code'])
+        nas_client.hurry()
+    return dict(request, state='waiting')
+
+
+def two_factor(form, source):
+    """start: show a new secret; on: use it; off: password and code."""
+    action = form.get('action')
+    with LOCK:
+        data = store.manager()
+        auth = data['auth']
+        if action in ('start', 'off'):
+            check_password(auth['username'], str(form.get('password') or ''), source)
+        if action == 'start':
+            if auth.get('totp'):
+                raise Invalid('Đăng nhập hai lớp đang bật rồi.')
+            return show_secret(auth)
+        if action == 'on':
+            prove(form.get('code'))
+        elif action == 'off':
+            if store.otp_required():
+                raise Invalid('Controller đang yêu cầu đăng nhập hai lớp cho mọi agent nên không tắt ở đây được.')
+            if auth.get('totp'):
+                second(auth['totp'], form.get('code'))
+            write(dict(data, auth=nas_password.without_codes(auth)))
+        else:
+            raise Invalid('Yêu cầu không hợp lệ.')
+    suite.tell('%s đăng nhập hai lớp' % ('bật' if action == 'on' else 'tắt'))
+    nas_client.hurry()
+    return {'two_factor': action == 'on'}
 
 
 def check_password(username, password, source):
@@ -466,7 +577,8 @@ def change_password(form, source):
         data, password = store.manager(), str(form.get('password') or '')
         check_password(data['auth']['username'], str(form.get('old') or ''), source)
         good_password(password)
-        write(dict(data, auth=store.hash_login(data['auth']['username'], password)))
+        kept = {k: v for k, v in data['auth'].items() if k in ('totp', 'totp_since')}
+        write(dict(data, auth=dict(store.hash_login(data['auth']['username'], password), **kept)))
 
 
 def create_account(form):
@@ -543,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with LOCK:
                     taken = {i['port'] for i in store.manager()['instances']} | {PORT}
-                    return self.reply(200, {'step': 'interfaces', 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
+                    return self.reply(200, {'step': 'interfaces', 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
             except (Invalid, ValueError, OSError, subprocess.SubprocessError):
                 return self.reply(500, {'error': 'Không quét được WireGuard. Kiểm tra container có quyền NET_ADMIN và mạng host.'})
         self.reply(404, {'error': 'Không tìm thấy'})
@@ -571,14 +683,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/login':
                 if store.manager() is None:
                     raise Invalid('Chưa có tài khoản. Hãy tải lại trang.')
-                check_password(str(form.get('username', '')), str(form.get('password', '')), self.client_address[0])
+                sign_in(form, self.client_address[0])
                 return self.reply(200, {'ok': True}, headers=self.cookie())
+            if self.path == '/api/help':  # For somebody who cannot sign in.
+                return self.reply(200, ask_help(form))
             if not self.signed_in():
                 return self.reply(401, {'error': 'Hãy đăng nhập lại.'})
             if self.path == '/api/password':
                 change_password(form, self.client_address[0])
                 suite.tell(DONE[self.path])
                 return self.reply(200, {'ok': True}, headers=self.cookie())
+            if self.path == '/api/two-factor':
+                return self.reply(200, two_factor(form, self.client_address[0]))
             if self.path == '/api/logout':
                 return self.reply(200, {'ok': True}, headers=[('Set-Cookie', store.COOKIE + '=; Path=/; Max-Age=0')])
             if self.path in suite.ACTIONS:
@@ -596,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {'error': 'Không tìm thấy'})
         except (Invalid, suite.Refused) as exc:
             suite.tell(DONE.get(self.path, self.path), detail(form) if isinstance(form, dict) else '', exc)
-            self.reply(400, {'error': str(exc)})
+            self.reply(400, {'error': str(exc), **getattr(exc, 'more', {})})
         except ValueError:
             self.reply(400, {'error': 'Dữ liệu không hợp lệ'})
         except Exception as exc:
@@ -624,8 +740,6 @@ def serve():
     for item in (data or {}).get('instances', ()):
         start(item['interface'], item['port'])
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    running = lambda: all(c.process is not None and c.process.poll() is None for c in list(CHILDREN.values()))
-    suite.watch(running, STOPPING)
     print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
     return server
 
@@ -637,6 +751,17 @@ if __name__ == '__main__':
     waited = 0
     while not STOPPING.wait(1):
         waited += 1
+        try:
+            with LOCK:
+                if nas_password.take(write):
+                    print('THÀNH CÔNG: đã đặt lại mật khẩu trang này theo yêu cầu của Controller, đăng nhập hai lớp đã tắt', flush=True)
+                    nas_client.hurry()
+                if nas_password.switch_off(write):
+                    print('THÀNH CÔNG: đã tắt đăng nhập hai lớp theo yêu cầu của Controller', flush=True)
+                    nas_client.hurry()
+        except (OSError, ValueError, KeyError) as exc:
+            if waited % 60 == 1:
+                print('LỖI: chưa làm được yêu cầu của Controller về đăng nhập: ' + type(exc).__name__, flush=True)
         if waited % 10 == 0:
             restore()
         if waited % 300 == 0 and store.manager() is None:

@@ -29,6 +29,6 @@ def matching(secret, given, after=0, now=time.time):
     return next((s for s in (step, step - 1, step + 1) if s > after and hmac.compare_digest(code(secret, s), given)), 0)
 
 
-def address(secret, account, place):
+def address(secret, account, place, page='WG Controller'):
     """What the app reads from the QR code."""
-    return 'otpauth://totp/%s?secret=%s&issuer=%s' % (quote('WG Controller:%s@%s' % (account, place)), secret, quote('WG Controller'))
+    return 'otpauth://totp/%s?secret=%s&issuer=%s' % (quote('%s:%s@%s' % (page, account, place)), secret, quote(page))

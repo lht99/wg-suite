@@ -16,6 +16,7 @@ import threading
 from link_presence import Presence, poll as poll_presence
 import version
 from wgenv import NETWORK
+from modules.applied import expected
 from urllib.parse import parse_qs, urlsplit
 
 MAX_BODY = 4096
@@ -102,21 +103,23 @@ def in_words(operation, target, before, after):
     return "%s: %s" % (WORDS.get(operation, operation), " · ".join(filter(None, [target, "%s → %s" % (was, now) if was and now and was != now else now or was])))
 
 
-def route_state(configured, updated, reported, problem, now):
-    """What an agent uses for one peer beside what was saved: match, waiting, different, absent, old or unknown."""
+def route_state(configured, updated, reported, problem, now, peer="", manual=()):
+    """What an agent uses for one peer beside what was saved: match, manual, waiting, different, absent, old or unknown.
+    `manual` are the networks that were set on the machine of the agent; it keeps those."""
+    saved, configured = configured, expected(configured, peer, manual)
     if not reported:
         state = "unknown"
     elif not reported["seen_at"] or now - reported["seen_at"] > 30:
         state = "old"
     elif reported["present"] and same_routes(configured, reported["allowed_ips"]) and not problem:
-        state = "match"
+        state = "match" if saved == configured else "manual"
     elif reported["present"] and same_routes(configured, reported["allowed_ips"]):
         state = "problem"  # WireGuard has it, but this machine cannot send there.
     elif type(updated) is int and 0 <= now - updated <= 60 and not problem:
         state = "waiting"
     else:
         state = "different" if reported["present"] else "absent"
-    return {"state": state, "configured": configured, "using": reported["allowed_ips"] if reported else None,
+    return {"state": state, "configured": saved, "manual": [m for m in manual if peer in (m["peer"], m["wanted"])], "using": reported["allowed_ips"] if reported else None,
             "present": bool(reported and reported["present"]), "seen_at": reported["seen_at"] if reported else None, "problem": problem or ""}
 
 
@@ -527,7 +530,7 @@ class Store:
             peer["online"] = traffic
             peer["connected"] = traffic is True or handshake_recent
         reports = ack.get("reports", {})
-        clean, gateway_peer_status, routes, problems = {}, [], {}, {}
+        clean, gateway_peer_status, routes, problems, manual = {}, [], {}, {}, {}
         # Open the database only when there is a peer report to filter.
         observations = []
         if isinstance(reports, dict):
@@ -544,6 +547,7 @@ class Store:
                 updated = number(record.get("peer_reported_at"))
                 clean[gateway_ip] = number(record.get("last_sync_ok"))
                 routes[gateway_ip] = reported_routes(record)
+                manual[gateway_ip] = record["manual"] if isinstance(record.get("manual"), list) else []
                 said = record.get("problems")
                 problems[gateway_ip] = {str(k): str(v)[:300] for k, v in said.items()} if isinstance(said, dict) else {}
                 observed = record.get("peers", [])
@@ -593,7 +597,7 @@ class Store:
                         "online_peers": sorted(online), "peers": details})
         return {"runtime_updated_at": number(runtime.get("updated_at")), "peers": peers[:256],
                 "ack_updated_at": number(ack.get("updated_at")), "reports": clean,
-                "gateway_peer_status": gateway_peer_status, "reported_routes": routes, "problems": problems}
+                "gateway_peer_status": gateway_peer_status, "reported_routes": routes, "problems": problems, "manual": manual}
 
     def health(self):
         """Return independent observation ages; missing data stays unknown."""
@@ -684,7 +688,7 @@ class Store:
         for gateway, peer, allowed_ips, updated in configured:
             if peer in presence:
                 presence[peer].setdefault("routes", {})[gateway] = route_state(allowed_ips or peer + "/32", updated, runtime["reported_routes"].get(gateway, {}).get(peer),
-                                                                                 runtime["problems"].get(gateway, {}).get(peer), now)
+                                                                                 runtime["problems"].get(gateway, {}).get(peer), now, peer, runtime["manual"].get(gateway, []))
             reported_age = age(peer_reports.get(gateway, {}).get("reported_at"))
             actual = runtime["reported_routes"].get(gateway, {}).get(peer)
             # A gateway needs a sync and a report before a recent edit can show up.
@@ -695,6 +699,7 @@ class Store:
                 wanted = valid_allowed_ips(allowed_ips, peer) if allowed_ips else peer + "/32"
             except Problem:
                 continue
+            wanted = expected(wanted, peer, runtime["manual"].get(gateway))
             if not same_routes(wanted, actual["allowed_ips"]):
                 mismatches.append({"gateway": gateway, "peer": peer, "configured": wanted, "reported": actual["allowed_ips"]})
         return {"observed_at": now, "runtime_age_seconds": runtime_age, "route_mismatches": mismatches,
@@ -995,8 +1000,8 @@ class Store:
         runtime, sync = self.runtime_status(), self.sync_status()
         for link in links:
             reported = runtime["reported_routes"].get(link["gateway"], {}).get(link["peer"])
-            link["applied"] = route_state(link["allowed_ips"], link.pop("updated"), reported, runtime["problems"].get(link["gateway"], {}).get(link["peer"]), int(time.time()))
-            link["reported"] = reported and {**reported, "matches": same_routes(reported["allowed_ips"], link["allowed_ips"])}
+            link["applied"] = route_state(link["allowed_ips"], link.pop("updated"), reported, runtime["problems"].get(link["gateway"], {}).get(link["peer"]), int(time.time()), link["peer"], runtime["manual"].get(link["gateway"], []))
+            link["reported"] = reported and {**reported, "matches": same_routes(reported["allowed_ips"], expected(link["allowed_ips"], link["peer"], runtime["manual"].get(link["gateway"])))}
         return {"peer": identity, "registry": {"active": bool(row[0]), "last_seen": row[1]} if row else None,
                 "runtime": next((p for p in runtime["peers"] if p["wg_ip"] == peer), None),
                 "runtime_updated_at": runtime["runtime_updated_at"],

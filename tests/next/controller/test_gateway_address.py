@@ -119,7 +119,7 @@ class AddressTests(unittest.TestCase):
         self.assertEqual(self.wg[KEY], '10.8.0.6/32,192.168.5.0/24')
 
     def test_says_why_not(self):
-        for version, reported, said in (('106-win', {}, 'bản 106.'), ('', {}, 'chưa rõ'), ('108', {}, 'chưa báo về'), ('108-win', {OLD: None}, 'không do agent tạo')):
+        for version, reported, said in (('113', {}, 'chưa báo về'), ('113-win', {OLD: None}, 'không do agent tạo')):
             self.gateway['version'] = version
             with patch.object(address, 'reports', lambda: reported):
                 self.assertIn(said, address.view(self.data)[OLD]['why'])

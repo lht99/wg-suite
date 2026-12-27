@@ -29,11 +29,6 @@
   }
   const part = (title, text, ...nodes) => { const d = el("div"); d.style.margin = "0 0 18px"; d.append(el("h3", title), el("p", text), ...nodes); return d; };
   const actions = (...b) => { const d = el("div", undefined, "actions"); d.style.justifyContent = "flex-start"; d.append(...b); return d; };
-  function results(test) {
-    const ul = el("ul"); ul.style.cssText = "list-style:none;margin:0 0 12px;padding:0";
-    for (const s of test.steps) { const li = el("li"); li.style.padding = "5px 0"; li.append(el("b", (s.ok ? "✓ " : "✕ ") + s.name, s.ok ? "ok" : "bad"), el("div", s.text)); ul.append(li); }
-    return ul;
-  }
   // This machine was set up as the wrong side, or changes its job.
   function modePart(d, second) {
     if (!d.other_mode) return [];
@@ -55,27 +50,9 @@
   function draw(d) {
     box.hidden = !d.enabled && !d.other_mode; if (box.hidden) return;
     if (!d.enabled) return box.replaceChildren(...modePart(d));
-    const nodes = [el("h2", d.edition === "current" ? "Chuẩn bị chuyển sang 74" : "Đang chạy bản " + d.version)], message = el("p"); message.dataset.note = ""; message.hidden = true; message.setAttribute("role", "status");
-    if (d.failed) nodes.push(el("p", d.failed, "bad"));
-    if (d.edition === "current") {
-      nodes.push(el("p", "Bản đang dùng vẫn chạy bình thường cho tới khi bạn bấm Chuyển."), message);
-      const copy = button(d.copied_at ? "Sao chép lại" : "Sao chép dữ liệu", "Đang sao chép…", d.copied_at ? "" : "main", () => call("/prepare", {}));
-      copy.disabled = !d.installed;
-      nodes.push(part("1. Sao chép dữ liệu", !d.installed ? "Cài xong bản đang chạy rồi mới chuẩn bị được." : d.copied_at ? "Đã sao chép lúc " + when(d.copied_at) + "." : "Tài khoản, cài đặt và database được sao chép sang chỗ riêng. Bản gốc giữ nguyên.", actions(copy)));
-      const test = button(d.test ? "Chạy thử lại" : "Chạy thử", "Đang chạy thử…", d.copied_at && !d.ready ? "main" : "", () => call("/test", {})); test.disabled = !d.copied_at;
-      nodes.push(part("2. Chạy thử bản mới", d.test ? (d.test.ok ? "Đạt lúc " : "Chưa đạt lúc ") + when(d.test.at) + "." : "Bản mới chạy trên bản sao, chỉ đọc và không sửa WireGuard.", ...(d.test ? [results(d.test)] : []), actions(test)));
-      const go = button("Chuyển sang 74", "Đang chuyển…", d.ready ? "main" : "", () => confirm("Chuyển sang bản 74?\n\nĐồng bộ dừng vài giây. Dữ liệu được sao chép lại lần cuối trước khi chuyển.") ? restart("/switch", "Đang chuyển, trang sẽ tự tải lại…") : null); go.disabled = !d.ready;
-      nodes.push(part("3. Chuyển", d.ready ? "Nếu bản mới không khởi động được, bản cũ tự chạy lại." : "Mở sau khi chạy thử đạt, có hiệu lực 30 phút.", actions(go)));
-      nodes.push(part("4. Dọn bản cũ", "Mở sau khi bản 74 chạy ổn định."));
-    } else {
-      nodes.push(el("p", d.trial ? "Đang theo dõi bản mới trong 30 giây đầu…" : "Bản mới chạy ổn định."), message);
-      if (d.leftovers.length) {
-        const names = d.leftovers.map(x => x.name), ul = el("ul"); d.leftovers.forEach(x => ul.append(el("li", `${x.name} · ${bytes(x.size)}`)));
-        const old = d.back ? " Sau đó không quay về bản cũ được nữa." : "";
-        nodes.push(part("Dọn bản cũ", "Các mục này trong /state không còn được dùng. Xóa là mất hẳn." + old, ul, actions(button("Xóa dữ liệu bản cũ", "Đang xóa…", "", () => confirm("Xóa hẳn: " + names.join(", ") + "?" + old) ? call("/clean", {names}) : null))));
-      }
-      if (d.back) nodes.push(part("Quay về bản cũ", "Dùng lại dữ liệu trước lúc chuyển. Thay đổi làm trên bản 74 sẽ không có ở bản cũ.", actions(button("Quay về bản cũ", "Đang quay về…", "quiet", () => confirm("Quay về bản cũ?\n\nThay đổi làm từ lúc chuyển sang 74 sẽ không có ở bản cũ.") ? restart("/back", "Đang quay về, trang sẽ tự tải lại…") : null))));
-    }
+    const message = el("p"), names = d.leftovers.map(x => x.name), ul = el("ul"); message.dataset.note = ""; message.hidden = true; message.setAttribute("role", "status");
+    d.leftovers.forEach(x => ul.append(el("li", `${x.name} · ${bytes(x.size)}`)));
+    const nodes = [el("h2", "Dữ liệu cũ"), message, part("Dọn dữ liệu cũ", "Các mục này trong /state không còn được dùng. Xóa là mất hẳn.", ul, actions(button("Xóa dữ liệu cũ", "Đang xóa…", "", () => confirm("Xóa hẳn: " + names.join(", ") + "?") ? call("/clean", {names}) : null)))];
     box.replaceChildren(...nodes, ...modePart(d, true));
   }
   async function load() {

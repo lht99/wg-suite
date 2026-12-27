@@ -5,6 +5,7 @@ import hmac
 from urllib.parse import parse_qs, urlsplit
 
 import nas_console
+import nas_manual
 import nas_switch
 import nas_traffic_view as view
 import store
@@ -14,9 +15,9 @@ def moment(value):
     return datetime.fromtimestamp(value, timezone(timedelta(hours=7))).strftime('%Y-%m-%d %H:%M:%S')
 
 
-def device(saved, live, mode):
+def device(saved, live, mode, mine=()):
     """One device: what the Controller gave beside what WireGuard uses now, in the words of the overview."""
-    given, using = view.networks(saved['allowed_ips'], saved['wg_ip']), view.networks(live.get('allowed_ips'), saved['wg_ip'])
+    given, using = view.networks(saved['allowed_ips'], saved['wg_ip']), view.networks(','.join(n for n in str(live.get('allowed_ips') or '').split(',') if n not in mine), saved['wg_ip'])
     if not live:
         state = 'Chờ áp dụng' if mode == 'active' else 'Chỉ theo dõi'
     else:
@@ -38,6 +39,7 @@ def page(live=()):
         return ('<div class="scroll"><table><thead><tr>' + ''.join('<th>%s</th>' % escape(h) for h in headers) +
                 '</tr></thead><tbody>' + ''.join('<tr>' + ''.join('<td>%s</td>' % escape(str(c)) for c in row) + '</tr>'
                                                  for row in rows) + '</tbody></table></div>')
+    own = nas_manual.own()
     peers.sort(key=lambda p: tuple(map(int, p['wg_ip'].split('.'))))
     return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>Cài đặt</title><style>' + nas_console.CSS + '</style></head><body><main><header><h1>Cài đặt</h1></header>'
@@ -49,9 +51,9 @@ def page(live=()):
             + stat('Đồng bộ mỗi', '%s giây' % config['sync_interval'])
             + stat('Keepalive tới thiết bị', '%s giây' % config.get('persistent_keepalive', 25))
             + stat('Lưu lúc', moment(store.setting('installed_at'))) + '</div>'
-            '<small>Bấm Sửa cài đặt sẽ tạm dừng đồng bộ cho tới khi bạn lưu hoặc hủy. Thiết bị hiện có vẫn hoạt động. Port WireGuard và keepalive đổi ở trang Tất cả interface.</small></section>' + nas_switch.panel().replace('%', '%%') +
+            '<small>Bấm Sửa cài đặt sẽ tạm dừng đồng bộ cho tới khi bạn lưu hoặc hủy. Thiết bị hiện có vẫn hoạt động. Port WireGuard và keepalive đổi ở trang Tất cả interface.</small></section>' + nas_manual.panel() + nas_switch.panel().replace('%', '%%') +
             '<div id="live"><section class="panel"><div class="head"><h2>Thiết bị từ Controller (%d)</h2></div>' % len(peers)
-            + table(('Thiết bị', 'AllowedIPs', 'Nhận từ Controller', 'Địa chỉ kết nối', 'Trạng thái', 'Đổi lần cuối'), [device(p, now.get(p['public_key'], {}), mode) for p in peers],
+            + table(('Thiết bị', 'AllowedIPs', 'Nhận từ Controller', 'Địa chỉ kết nối', 'Trạng thái', 'Đổi lần cuối'), [device(p, now.get(p['public_key'], {}), mode, own.get(p['public_key'], ())) for p in peers],
                     'Controller chưa cấp quyền cho thiết bị nào trên gateway này.')
             + '<small>“Nhận từ Controller” là các dải mà thiết bị đi qua máy này, theo config của nó.</small></section></div>'
             '<section class="panel"><div class="head"><h2>Nhật ký</h2></div><form method="post" action="/settings/log" class="head tools" style="justify-content:flex-start">'

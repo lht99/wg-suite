@@ -172,8 +172,6 @@ def page(handler, cfg, state, mode, message=''):
     report = nas_gateway_check.inspect(cfg, state)
     managed = {}
     legacy_ok = any(c['name'] == 'iptables-legacy' and c['ok'] for c in report['checks'])
-    basic_ok = all(any(c['name'] == name and c['ok'] for c in report['checks'])
-                   for name in ('wireguard_identity', 'ipv4_forward', 'default_egress', 'wireguard_routes'))
     legacy_mode = False
     try:
         managed = status(state)
@@ -195,18 +193,7 @@ def page(handler, cfg, state, mode, message=''):
         if legacy_mode:
             review = {'backend': 'iptables legacy', 'message':
                       'Đọc được firewall hiện có. Policy riêng của DSM cần đối chiếu đường đi thực tế.'}
-    rows = ''.join('<tr><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-        escape(c['name']), ('Đã đọc · có policy riêng' if c['name'] == 'policy_rules'
-            and c['ok'] and c['detail'].get('review_required') else
-            'Không dùng / không hỗ trợ' if c['name'] == 'iptables-nft' and legacy_ok and not c['ok'] else
-            '✓' if c['ok'] else 'Cần kiểm tra'),
-        escape(str(c['detail']))) for c in report['checks'])
     enabled = mode == 'active' and os.environ.get('NAS_GATEWAY_MANAGEMENT') == '1'
-    banner = ('<p class="pass">✓ Đã kiểm tra bảng agent và điều kiện cơ bản</p>' if ready else
-              '<p>Chưa xác minh được cấu hình gateway do agent quản lý.</p>')
-    if legacy_mode and basic_ok:
-        banner = ('<p class="pass">✓ Đã đọc gateway và firewall legacy. Route và forwarding cơ bản đạt.</p>'
-                  '<p>DSM có policy riêng. Kiểm tra Internet từ client để xác nhận lưu lượng đầu cuối.</p>')
     controls = '<p>Bật NAS_GATEWAY_MANAGEMENT=1 khi muốn quản lý bảng riêng.</p>'
     if enabled:
         if managed.get('managed'):

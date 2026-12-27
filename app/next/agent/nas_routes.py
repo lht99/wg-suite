@@ -75,6 +75,11 @@ def apply(name, wanted):
     return added, removed, failed
 
 
+def refusals(name):
+    """{network: why it has no route}"""
+    return _SAID.get(name, {})
+
+
 def problems(name, desired):
     """{VPN address: words} for the networks without a route."""
     bad = _SAID.get(name, {})

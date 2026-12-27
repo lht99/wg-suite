@@ -52,3 +52,52 @@ function showLimit(p, until) {
   save.type = never.type = "button"; save.onclick = () => input.value ? send(input.value) : input.focus(); never.onclick = () => send(""); actions.append(save, never); quick.style.margin = actions.style.margin = "12px 0"; input.style.cssText = "font-size:16px;padding:8px";
   machineDialog("Hạn dùng của " + machineTitle(p), [make("p", "muted", "Hết ngày này thiết bị tự bị tạm khóa. Quyền và config được giữ; đặt ngày mới là dùng lại được, không cần quét QR lại."), input, quick, actions]);
 }
+
+// A new password for the page of an agent. It is shown here once and kept nowhere.
+function showAgentPassword(p) {
+  const title = "Mật khẩu và OTP của agent " + machineTitle(p), go = make("button", "primary", "Đặt lại mật khẩu"), problem = make("p"); problem.style.color = "#ff9c9c"; problem.setAttribute("role", "alert"); go.type = "button";
+  go.onclick = async () => {
+    go.disabled = true; problem.textContent = "";
+    try {
+      const d = await vps("agent-password", {action: "reset", wg_ip: p.wg_ip, public_key: p.public_key}), word = make("p", "", d.password), told = make("p", "muted", "Đang gửi tới agent…"), copy = make("button", "", "Sao chép");
+      word.style.cssText = "font:600 20px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all"; told.setAttribute("role", "status"); copy.type = "button"; copy.onclick = async () => { try { await navigator.clipboard.writeText(d.password); copy.textContent = "Đã chép"; } catch { getSelection().selectAllChildren(word); } };
+      machineDialog(title, [make("p", "", "Mật khẩu mới, chỉ hiện một lần:"), word, copy, told, make("p", "muted", "Tên đăng nhập giữ nguyên. Đăng nhập hai lớp của agent được tắt và các trình duyệt đang mở phải đăng nhập lại.")]);
+      while (told.isConnected && document.getElementById("configDialog").open) {
+        await new Promise(r => setTimeout(r, 1500));
+        const s = await vps("agent-password", {action: "state", public_key: p.public_key, order: d.id}).then(r => r.state, () => "waiting"); if (s === "waiting") continue;
+        told.textContent = s === "done" ? "✓ Agent đã nhận. Dùng được mật khẩu mới." : s === "replaced" ? "Đã có yêu cầu khác thay thế, mật khẩu này không dùng được." : "Agent chưa nhận sau 10 phút nên yêu cầu đã hết hạn. Mật khẩu cũ vẫn dùng. Agent phải đang kết nối và từ bản 114.";
+        told.style.color = s === "done" ? "#8dd9b5" : "#ff9c9c"; return;
+      }
+    } catch (e) { problem.textContent = e.message; go.disabled = false; }
+  };
+  const phone = make("button", "", "Chỉ đặt lại OTP"); phone.type = "button";
+  phone.onclick = () => run(async () => { phone.disabled = true; try { await vps("agent-otp", {action: "reset", wg_ip: p.wg_ip, public_key: p.public_key}); document.getElementById("configDialog").close(); notice("Đã gửi yêu cầu đặt lại OTP. Mật khẩu giữ nguyên."); } finally { phone.disabled = false; } });
+  machineDialog(title, [make("p", "muted", "Dùng khi quên mật khẩu trang agent của máy này. VPS tạo một mật khẩu mới và gửi tới agent. Máy phải đang kết nối."), problem, go, make("p", "muted", "Mất điện thoại nhưng vẫn nhớ mật khẩu thì chỉ cần đặt lại OTP."), phone]);
+}
+
+// Switch on a computer in the LAN of this gateway: asks which one.
+async function showWake(p) {
+  const title = "Bật máy qua " + machineTitle(p); machineDialog(title, [make("p", "muted", "Đang tải…")]);
+  const field = (label, hint) => { const row = make("label", "", label), input = make("input"); input.placeholder = hint; input.spellcheck = false; input.style.cssText = "display:block;width:100%;font-size:16px;padding:8px;margin:4px 0 12px"; row.append(input); row.input = input; return row; };
+  const name = field("Tên máy", "Ví dụ PC phòng làm việc"), mac = field("Địa chỉ MAC của card mạng dây", "AA:BB:CC:DD:EE:FF"), add = make("button", "", "Thêm máy"), more = make("details"), list = make("div"), told = make("p"); let until = 0, shown = "";
+  name.input.maxLength = 60; add.type = "button"; told.setAttribute("role", "status"); told.style.color = "#ff9c9c";
+  const send = async (button, form) => { button.disabled = true; told.textContent = ""; try { draw(await vps("wake", form)); return true; } catch (e) { told.textContent = e.message; } finally { button.disabled = false; } };
+  function draw(d) {
+    const text = JSON.stringify(d); if (text === shown) return; shown = text;
+    const own = d.machines.filter(m => m.gateway === p.wg_ip), why = d.gateways.find(g => g.wg_ip === p.wg_ip)?.why;
+    list.replaceChildren(...(why ? [make("p", "", why)] : []), ...own.map(m => {
+      const row = make("div"), info = make("div"), go = make("button", "primary", "Bật"), off = make("button", "", "Xóa"), state = make("small", "", m.state); row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid #314158"; info.style.cssText = "flex:1 1 180px;min-width:0;overflow-wrap:anywhere"; state.style.cssText = `display:block;color:${m.state.startsWith("LỖI") || m.state.startsWith("Gateway") ? "#ff9c9c" : "#8dd9b5"}`;
+      info.append(make("b", "", m.name), make("div", "muted", m.mac), state); go.type = off.type = "button"; go.disabled = Boolean(m.why); go.setAttribute("aria-label", "Bật " + m.name); off.setAttribute("aria-label", "Xóa " + m.name);
+      go.onclick = () => { until = Date.now() + 70000; send(go, {action: "send", id: m.id}); }; off.onclick = () => confirm(`Xóa ${m.name} khỏi danh sách?`) && send(off, {action: "remove", id: m.id}); row.append(info, go, off); return row;
+    }), ...(own.length ? [] : [make("p", "muted", "Chưa có máy nào trong mạng LAN của gateway này. Thêm máy bên dưới.")]));
+    if (!own.length) more.open = true;
+  }
+  add.onclick = async () => { if (await send(add, {action: "add", name: name.input.value, mac: mac.input.value, gateway: p.wg_ip})) name.input.value = mac.input.value = ""; };
+  more.append(make("summary", "", "Thêm máy"), name, mac, make("p", "muted", "Máy phải cắm dây mạng và đã bật Wake-on-LAN trong BIOS và card mạng. Xem địa chỉ MAC trên Windows bằng lệnh getmac."), add);
+  const first = await vps("extras"); draw(first.wake);
+  machineDialog(title, [make("p", "muted", "Chọn máy cần bật. Gateway chỉ báo đã phát tín hiệu, không biết máy đã khởi động hay chưa."), list, told, more]);
+  while (list.isConnected && document.getElementById("configDialog").open) {
+    await new Promise(r => setTimeout(r, 1500));
+    if (Date.now() < until && list.isConnected && !document.hidden) await vps("extras").then(d => draw(d.wake), () => {});
+  }
+}

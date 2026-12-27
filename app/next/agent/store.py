@@ -78,6 +78,16 @@ def session_ok(cookies, session):
     return hmac.compare_digest(mark.encode(), _session_mark(session, end).encode())
 
 
+def otp_flag(name):
+    """There while the Controller of this interface wants a code of a phone at every sign-in to this web page."""
+    return ROOT / name / 'need-otp'
+
+
+def otp_required():
+    """By the Controller of any interface that is still in use, gateway or client."""
+    return any(path.parent.name in {i['interface'] for i in (manager() or {}).get('instances', ())} or (path.parent / 'client.json').exists() for path in ROOT.glob('*/need-otp'))
+
+
 def connect():
     con = sqlite3.connect(path(), timeout=5)
     con.execute('PRAGMA secure_delete=ON')  # A key that was replaced does not stay in a free part of the file.
@@ -354,7 +364,7 @@ class Login:
             if self.accepted is not None and hmac.compare_digest(header.encode(), self.accepted.encode()):
                 return self.accepted
             try:
-                if not header.startswith('Basic ') or len(header) > 1024 or self.guesses.full():
+                if not header.startswith('Basic ') or len(header) > 1024 or self.auth.get('totp') or otp_required() or self.guesses.full():  # A header has no code of a phone.
                     raise ValueError
                 username, _, password = base64.b64decode(header[6:], validate=True).decode().partition(':')
                 if self._matches(username, password):

@@ -7,7 +7,8 @@ Controller encrypted for that agent only, and only after approval.
 
 A machine without a WireGuard interface sends want_peer and no address. The address is
 chosen at approval and travels in the same encrypted answer. With want_client it only uses the VPN:
-it gets a key for its own configuration instead of the registration key.
+it gets a key for its own configuration instead of the registration key. With can_restore it may take the place of an
+earlier gateway: the administrator chooses a copy of that one, which travels in the encrypted answer.
 """
 import base64
 import ipaddress
@@ -19,8 +20,8 @@ import threading
 import time
 from contextlib import closing
 
+import agent_backup
 import gateway_keys
-from modules.client_config import client_key
 from modules.gateway_db import db_readonly
 from pairing_crypto import code, commitment, new_key, seal, transcript
 from wgenv import DATA, NETWORK as WG_NETWORK
@@ -38,6 +39,7 @@ def _db():
                 ' code TEXT, state TEXT, created INTEGER)')
     con.execute('CREATE TABLE IF NOT EXISTS enroll_tunnel(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
     con.execute('CREATE TABLE IF NOT EXISTS enroll_client(id TEXT PRIMARY KEY)')  # The web page is another process.
+    con.execute('CREATE TABLE IF NOT EXISTS enroll_restore(id TEXT PRIMARY KEY)')
     return con
 
 
@@ -59,6 +61,7 @@ def handle(req, source):
                 _PRIVATE.pop(row['id'], None)
             con.execute('DELETE FROM enroll WHERE created<?', (old,))
             con.execute('DELETE FROM enroll_client WHERE id NOT IN (SELECT id FROM enroll)')
+            con.execute('DELETE FROM enroll_restore WHERE id NOT IN (SELECT id FROM enroll)')
             con.execute('DELETE FROM enroll_tunnel WHERE id NOT IN (SELECT id FROM enroll)')
             return action(con, req, source)
     except (KeyError, ValueError, TypeError) as exc:
@@ -89,6 +92,8 @@ def _start(con, req, source):
                 (identifier, str(address), key, source, '', 'new', int(time.time())))
     if client:
         con.execute('INSERT INTO enroll_client VALUES(?)', (identifier,))
+    if want and req.get('can_restore') is True:
+        con.execute('INSERT INTO enroll_restore VALUES(?)', (identifier,))
     return {'status': 'ok', 'id': identifier, 'controller_key': public.hex(), 'nonce': nonce.hex(), 'client': client}
 
 
@@ -129,7 +134,9 @@ def _status(con, req, source):
         secret = gateway_keys.for_new(row['public_key'])
         if keys['want']:
             tunnel = con.execute('SELECT data FROM enroll_tunnel WHERE id=?', (row['id'],)).fetchone()
-            secret = json.dumps({'key': client_key(row['public_key']) if keys['client'] else secret, 'tunnel': json.loads(tunnel['data'])})
+            tunnel = json.loads(tunnel['data'])
+            copy = tunnel.pop('restore', None)
+            secret = json.dumps({'key': gateway_keys.client_key(row['public_key']) if keys['client'] else secret, 'tunnel': tunnel, **({'restore': agent_backup.opened(copy)[1]} if copy else {})})
         # Repeatable until it expires, in case the answer is lost on the way.
         answer['role'] = _role(row['wg_ip'], row['public_key'])
         answer['sealed'] = seal(keys['private'], keys['agent'], keys['digest'], secret.encode())
@@ -140,23 +147,25 @@ def _status(con, req, source):
 
 def pending():
     with closing(_db()) as con:
-        clients = {r['id'] for r in con.execute('SELECT id FROM enroll_client')}
-        return [dict(r, client=r['id'] in clients) for r in con.execute(
+        clients, able = ({r['id'] for r in con.execute('SELECT id FROM ' + t)} for t in ('enroll_client', 'enroll_restore'))
+        return [dict(r, client=r['id'] in clients, can_restore=r['id'] in able) for r in con.execute(
             "SELECT id,wg_ip,public_key,source,code,created FROM enroll WHERE state='pending' AND created>=? ORDER BY created",
             (int(time.time()) - TTL,))]
 
 
-def assign(identifier, ip, tunnel):
-    """Give the chosen address to a request that came without one."""
+def assign(identifier, ip, tunnel, key=None):
+    """Give the chosen address to a request that came without one, and the key of the machine whose place it takes."""
     with closing(_db()) as con, con:
         if con.execute("UPDATE enroll SET wg_ip=? WHERE id=? AND state='pending' AND wg_ip=''", (ip, identifier)).rowcount != 1:
             raise ValueError('Yêu cầu đã hết hạn hoặc đã được xử lý.')
+        if key:
+            con.execute('UPDATE enroll SET public_key=? WHERE id=?', (key, identifier))
         con.execute('INSERT OR REPLACE INTO enroll_tunnel VALUES(?,?)', (identifier, json.dumps(tunnel)))
 
 
-def unassign(identifier):
+def unassign(identifier, key):
     with closing(_db()) as con, con:
-        con.execute("UPDATE enroll SET wg_ip='' WHERE id=? AND state='pending'", (identifier,))
+        con.execute("UPDATE enroll SET wg_ip='',public_key=? WHERE id=? AND state='pending'", (key, identifier))
         con.execute('DELETE FROM enroll_tunnel WHERE id=?', (identifier,))
 
 

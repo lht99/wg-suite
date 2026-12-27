@@ -63,6 +63,26 @@ def _claim_nonce(key, now, error="replayed session request"):
         _SEEN[key] = now + 120
 
 
+def session_of(req, purpose):
+    """The session key of a correctly signed, fresh request, or None."""
+    token, gateway = req.get('session_id'), req.get('gateway_ip')
+    session, now = _SESSIONS.get(token) if isinstance(token, str) else None, int(time.time())
+    secret = session_secret(token) if session else ''
+    if len(secret) < 32 or not session or session[0] != gateway or session[2] <= now:
+        return None
+    signature, stamp, nonce = req.get('signature'), req.get('timestamp'), req.get('nonce')
+    key = session_key(secret, token)
+    if not isinstance(signature, str) or not hmac.compare_digest(signature, sign_request(req, key)):
+        return None
+    if type(stamp) is not int or abs(now - stamp) > 60 or not isinstance(nonce, str) or len(nonce) != 32:
+        return None
+    try:
+        _claim_nonce(purpose + ':' + token + ':' + nonce, now)
+    except ValueError:
+        return None
+    return key
+
+
 def _authenticate(req):
     """Returns the key that signed this request."""
     import gateway_keys
@@ -173,15 +193,6 @@ def agent_register(req):
                 sealed = gateway_keys.handed(own_key, req["nonce"])
                 if sealed:
                     result["own_key"] = sealed
-            if role == "gateway" and req.get("request_gateway_cli_key") is True:
-                try:
-                    from modules.gateway_peer_cli import seal_gateway_key
-                    sealed = seal_gateway_key(own_ip, own_key, req["nonce"])
-                    if sealed:
-                        result["gateway_cli_enrollment"] = sealed
-                except (ImportError, OSError, RuntimeError, ValueError):
-                    # Credential enrollment is optional for peer synchronization.
-                    result["gateway_cli_enrollment_error"] = "Gateway key enrollment unavailable"
             return result
         except Exception:
             con.rollback()

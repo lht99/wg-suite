@@ -29,8 +29,8 @@ function applyPeerFilters() {
     }
     const using = row.querySelector("[data-using]");
     if (using) {
-      const lines = Object.entries(p.routes || {}).filter(([, a]) => a.state !== "match" || a.configured !== row.dataset.peer + "/32"), sends = through.get(row.dataset.key), key = JSON.stringify([sends?.gateway, sends?.through]) + JSON.stringify(lines.map(([ip, a]) => [nameOf(ip), a.state, a.using, a.problem]));
-      if (using.dataset.key !== key) { using.dataset.key = key; using.replaceChildren(...lines.map(([ip, a]) => { const [words, cls] = APPLIED[a.state], line = make("small", cls ? "state-" + cls : "", `Trên ${nameOf(ip)}: ${a.present ? networks(a.using, row.dataset.peer) : "—"} ${words}`); line.title = `${nameOf(ip)} · đã lưu: ${networks(a.configured, row.dataset.peer)}${a.problem ? " · " + a.problem : ""}`; return line; }), ...(sends ? [make("small", "", `Đi qua ${nameOf(sends.gateway)}: ${networks(sends.through)}`)] : [])); }
+      const lines = Object.entries(p.routes || {}).filter(([, a]) => a.state !== "match" || a.configured !== row.dataset.peer + "/32" || a.manual?.length), sends = through.get(row.dataset.key), key = JSON.stringify([sends?.gateway, sends?.through]) + JSON.stringify(lines.map(([ip, a]) => [nameOf(ip), a.state, a.using, a.problem, a.manual]));
+      if (using.dataset.key !== key) { using.dataset.key = key; using.replaceChildren(...lines.map(([ip, a]) => { const [words, cls] = APPLIED[a.state], line = make("small", cls ? "state-" + cls : "", `Trên ${nameOf(ip)}: ${a.present ? networks(a.using, row.dataset.peer) : "—"} ${words}${a.manual?.length ? " · " + byHand({...a, peer: row.dataset.peer}).join(" · ") : ""}`); line.title = `${nameOf(ip)} · đã lưu: ${networks(a.configured, row.dataset.peer)}${a.problem ? " · " + a.problem : ""}`; return line; }), ...(sends ? [make("small", "", `Đi qua ${nameOf(sends.gateway)}: ${networks(sends.through)}`)] : [])); }
     }
     row.hidden = Boolean((text && !row.dataset.search.includes(text)) || (gateway && row.dataset.peer !== gateway && !p.gateways.includes(gateway)) || (state && p.state !== state));
     total++; if (!row.hidden) visible++;
@@ -255,11 +255,19 @@ function closePeerDialog() {
 // Every page writes networks the same way: the address of the device first, then the rest in order.
 const networks = (value, ip) => (Array.isArray(value) ? [...value] : String(value || "").split(",")).map(n => n.trim()).filter(Boolean).sort((a, b) => (a !== ip + "/32") - (b !== ip + "/32") || (a < b ? -1 : 1)).join(", ");
 // What an agent uses for one device, beside what was saved here.
-const APPLIED = {match: ["✓ khớp", "ok"], waiting: ["đang chờ agent áp dụng", "old"], different: ["KHÁC cấu hình đã lưu", "bad"], absent: ["agent chưa thêm thiết bị này", "bad"], old: ["agent đang mất kết nối", "old"], problem: ["có lỗi", "bad"], unknown: ["agent chưa báo", ""]};
+const APPLIED = {match: ["✓ khớp", "ok"], manual: ["đã có rule thủ công trên agent", "old"], waiting: ["đang chờ agent áp dụng", "old"], different: ["KHÁC cấu hình đã lưu", "bad"], absent: ["agent chưa thêm thiết bị này", "bad"], old: ["agent đang mất kết nối", "old"], problem: ["có lỗi", "bad"], unknown: ["agent chưa báo", ""]};
+// Networks that were set on the machine of the agent itself.
+function byHand(a) {
+  return (a.manual || []).map(m => m.wanted === a.peer ? `${m.network}: đã có rule thủ công qua ${nameOf(m.peer)}, agent giữ rule đó${m.detail ? " (" + m.detail + ")" : ""}`
+    : m.state === "same" ? `${m.network}: agent đã có sẵn rule thủ công giống vậy`
+    : m.state === "other" ? `Route thủ công ${m.network}, giữ thay cho ${nameOf(m.wanted)}${m.detail ? " (" + m.detail + ")" : ""}`
+    : m.state === "blocked" ? `Route thủ công ${m.network} chưa dùng được: ${m.detail}`
+    : `Route thủ công ${m.network}${m.state === "waiting" ? " đang chờ áp dụng" : m.detail ? " (" + m.detail + ")" : ""}`);
+}
 function appliedText(a) {
   const [words] = APPLIED[a.state], using = a.using && a.present ? networks(a.using, a.peer) : "";
   if (a.state === "old") return `Lần cuối agent dùng: ${using || "không có"} · ${formatTime(a.seen_at)} · ${words}`;
-  return [using && `Agent đang dùng: ${using}`, words, a.problem].filter(Boolean).join(" · ");
+  return [using && `Agent đang dùng: ${using}`, words, a.problem, ...byHand(a)].filter(Boolean).join(" · ");
 }
 function showReported(node, a) {
   setText(node, a ? appliedText(a) : "Gateway chưa báo AllowedIPs thực tế."); node.className = "reportedRoutes" + (a && APPLIED[a.state][1] ? " state-" + APPLIED[a.state][1] : "");
@@ -443,18 +451,34 @@ async function savePeer() {
   }
   const message = current.pending || current.rows.every(r => !routes.includes(r) && r.box?.checked === r.initial || !r.box && !routes.includes(r))
     ? "Đã lưu." : "Đã lưu. Gateway sẽ áp dụng ở lần đồng bộ tiếp theo.";
-  try { await loadPeerDialog(ip, message); } catch (e) { peerNotice(message + " Chưa tải lại được: " + e.message, true); }
+  try { await loadPeerDialog(ip, message); if (routes.length) followSaved(routes.map(r => r.gateway + " " + r.peer)); } catch (e) { peerNotice(message + " Chưa tải lại được: " + e.message, true); }
 }
 // While the window is open, refresh only what gateways report. Edits stay untouched.
 async function refreshReported() {
   const current = editor;
-  if (!current || current.saving || !$("peerDialog").open || !current.rows.length) return;
+  if (!current || current.saving || !$("peerDialog").open || !current.rows.length) return [];
   try {
     const {data} = await api(`/peers/${current.ip}/detail`);
-    if (editor !== current) return;
+    if (editor !== current) return [];
     for (const r of current.rows)
       { const found = data.links.find(l => l.gateway === r.gateway && l.peer === r.peer)?.applied; showReported(r.reported, found && {...found, peer: r.peer}); }
+    return data.links;
   } catch { /* The next refresh tries again. */ }
+  return [];
+}
+// After a save: say what became of it as soon as the gateways have answered.
+async function followSaved(keys) {
+  const current = editor;
+  for (let i = 0; i < 15; i++) {
+    await new Promise(done => setTimeout(done, 1000));
+    const links = await refreshReported();
+    if (editor !== current || !current) return;
+    const found = links.filter(l => keys.includes(l.gateway + " " + l.peer) && l.applied);
+    if (!found.length || found.some(l => l.applied.state === "waiting")) continue;
+    const text = found.map(l => { const {state, problem} = l.applied, hand = byHand({...l.applied, peer: l.peer}); return `${nameOf(l.gateway)}: ${state === "match" ? "đã áp dụng" : state === "manual" ? "đã có rule thủ công" : problem || APPLIED[state][0]}${hand.length ? " · " + hand.join(" · ") : ""}`; });
+    peerNotice(text.join(" | "), found.some(l => !["match", "manual"].includes(l.applied.state)));
+    return;
+  }
 }
 $("peerSave").onclick = () => run(savePeer);
 $("peerClose").onclick = closePeerDialog;
@@ -688,6 +712,9 @@ async function refresh() {
     if (p.role !== "pending") {
       const move = make("button", "", "Đổi IP"); move.onclick = () => run(() => changeAddress(p)); (opened.has(p.public_key) ? more : actions).appendChild(move);
     }
+    if (p.active && ["gateway", "dual"].includes(p.role)) {
+      const wake = make("button", "", "Bật máy (WoL)"); wake.title = "Bật một máy tính đang tắt trong mạng LAN của gateway này"; wake.onclick = () => run(() => showWake(p)); actions.appendChild(wake);
+    }
     const detail = make("button", opened.has(p.public_key) ? "nasOnly" : "", "Quyền"); detail.title = "Nhãn, quyền trên từng NAS và AllowedIPs"; detail.onclick = () => run(() => showPeerDetail(p.wg_ip)); actions.appendChild(detail);
     if (p.role === "pending") {
       const del = document.createElement("button"); del.textContent = "Xóa chờ"; del.className = "danger";
@@ -706,6 +733,9 @@ async function refresh() {
         if (!stopped && !confirm(`Tạm khóa ${p.label || p.wg_ip}?\n\nThiết bị mất kết nối ngay. IP và config được giữ, mở khóa là dùng lại được.`)) return;
         await vps("pause-peer", {wg_ip: p.wg_ip, public_key: p.public_key, pause: !stopped}); await refresh(); notice(stopped ? "Đã mở khóa." : "Đã tạm khóa.");
       }); (stopped ? actions : more).appendChild(lock);
+    }
+    if (managed.has(p.public_key) || ["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).version) {
+      const word = make("button", "", "Mật khẩu, OTP agent"); word.onclick = () => showAgentPassword(p); more.append(word);
     }
     if (p.role !== "pending") {
       const check = make("button", "", "Chẩn đoán"), use = make("button", "", "Lưu lượng"); check.onclick = () => run(() => showDiagnosis(p)); use.onclick = () => run(() => showTraffic(p)); more.append(check, use);

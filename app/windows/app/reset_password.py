@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import secrets
 import sys
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import suite
@@ -33,6 +32,12 @@ def derive(password, salt):
     return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1).hex()
 
 
+def new_password():
+    """(password, salt, hash)"""
+    password, salt = '-'.join(''.join(secrets.choice(LETTERS) for _ in range(5)) for _ in range(3)), secrets.token_hex(16)
+    return password, salt, derive(password, salt)
+
+
 def replace(path, data):
     """At once or not at all, with the rights of the earlier file."""
     temporary = path.with_name('.%s.reset' % path.name)
@@ -41,13 +46,7 @@ def replace(path, data):
         json.dump(data, file, ensure_ascii=False, indent=1)
         file.flush()
         os.fsync(file.fileno())
-    for attempt in range(100):
-        try:
-            return os.replace(temporary, path)
-        except PermissionError:  # Windows, while the agent reads it.
-            if attempt == 99:
-                raise
-            time.sleep(0.02)
+    suite.put_in_place(temporary, path)
 
 
 def main():
@@ -61,9 +60,8 @@ def main():
         raise SystemExit('Không đủ quyền đọc dữ liệu. Trên Windows hãy mở PowerShell bằng Run as administrator.')
     except (ValueError, KeyError, TypeError):
         raise SystemExit('Tệp %s bị hỏng nên không đổi gì.' % path.name)
-    password = '-'.join(''.join(secrets.choice(LETTERS) for _ in range(5)) for _ in range(3))
-    salt = secrets.token_hex(16)
-    replace(path, dict(data, auth={'username': name, 'salt': salt, 'hash': derive(password, salt)}))
+    password, salt, mark = new_password()
+    replace(path, dict(data, auth={'username': name, 'salt': salt, 'hash': mark}))
     print('Đã đặt mật khẩu mới cho trang %s.' % page)
     print('  Tên đăng nhập: %s' % name)
     print('  Mật khẩu:      %s' % password)

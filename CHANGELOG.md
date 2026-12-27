@@ -1,5 +1,17 @@
 # Thay đổi
 
+## 114
+
+- **Route thủ công trên agent**: cho một IP hoặc dải mạng đi qua một máy trong VPN, có hiệu lực ngay, không cần Controller. Tab Cài đặt của agent. Khi Controller giao cùng dải, agent báo lại: đã áp dụng, **đã có rule thủ công**, hoặc lý do chưa dùng được.
+- **Đăng nhập hai lớp cho trang agent**, không bắt buộc, mặc định tắt. Controller bắt buộc được cho mọi agent, tắt trên mọi agent, hoặc đặt lại OTP cho từng máy.
+- **Đặt lại mật khẩu agent từ Controller**. Quên mật khẩu thì gửi yêu cầu ngay ở trang đăng nhập của agent, so mã rồi duyệt trên Controller.
+- **Sao lưu agent trên Controller**: mỗi gateway tự gửi bản sao lưu đã mã hóa. Khôi phục cài đặt bằng một nút; máy mới thay máy cũ giữ nguyên IP, khóa, port và route thủ công, thiết bị khác không phải quét lại QR.
+- **Bật máy (WoL)** ngay trong danh sách thiết bị, ở dòng của gateway.
+- Nhanh hơn: agent báo kết quả về Controller ngay khi có thay đổi, trước đây tối đa 2 giây. Trang Gateway chạy ít lệnh `wg` hơn mỗi lần làm mới.
+- Hướng dẫn gọn hơn: bảng “muốn gì, bấm ở đâu” ở đầu trang Hướng dẫn và README.
+- Sửa: trên Windows, route tới dải mạng do agent tạo trước lần khởi động lại nay vẫn được gỡ khi không cần nữa.
+- Bỏ phần hỗ trợ máy chạy bản cũ hơn 113, cách chuyển từ bản 73 sang 74 và lệnh quản lý peer cũ. **Mọi máy phải đang ở bản 113 trước khi nâng.**
+
 ## 113
 
 - **Lấy lại mật khẩu**: một lệnh trên VPS, NAS hoặc Windows in ra mật khẩu mới. Xem ở trang đăng nhập và Hướng dẫn.

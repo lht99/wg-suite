@@ -2,12 +2,12 @@
 """OPS4 peer registry writer. Run only after daemon migration."""
 
 import argparse
-import ipaddress
 import sqlite3
 import time
 
 import peer_removal
-from peer_registry_v2 import DB, read_managed, wg_field
+from peer_registry_v2 import read_managed, wg_field
+from wgenv import DB
 
 
 def apply():

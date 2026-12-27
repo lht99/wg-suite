@@ -87,7 +87,7 @@ class EnrollTests(unittest.TestCase):
         enroll.assign(waiting['id'], '100.100.100.9', {'address': '100.100.100.9/24'})
         with self.assertRaises(ValueError):
             enroll.assign(waiting['id'], '100.100.100.10', {})
-        enroll.unassign(waiting['id'])
+        enroll.unassign(waiting['id'], KEY)
         enroll.assign(waiting['id'], '100.100.100.9', {'address': '100.100.100.9/24'})
         enroll.decide(waiting['id'], True, self.gateways)
         self.until(lambda: got)

@@ -161,6 +161,26 @@ class StoreTests(unittest.TestCase):
         for broken in (None, [], {"x": 1}, {self.peer: {"allowed_ips": "junk"}}, {"bad": other[self.peer]}):
             self.assertIsNone(report(broken)[0])
 
+    def test_a_rule_set_by_hand_on_the_agent_is_no_mistake(self):
+        import json, time
+        now = int(time.time())
+        _, rev = self.store.get_link(self.gw, self.peer)
+        _, rev = self.store.set_link(self.gw, self.peer, True, '"' + rev + '"')
+        self.store.set_link(self.gw, self.peer, True, '"' + rev + '"', "11.11.11.11/32")
+        con = sqlite3.connect(self.store.path)
+        con.execute("UPDATE gateway_peers SET updated=?", (now - 300,)); con.commit(); con.close()
+        def look(manual, using):
+            (self.store.path.parent / "controller-agent-acks.json").write_text(json.dumps({"version": 2, "updated_at": now, "reports": {self.gw: {"peer_reported_at": now, "peers": [], "manual": manual,
+                "routes": {self.peer: {"present": True, "seen_at": now, "changed_at": now, "allowed_ips": using}}}}}))
+            link = next(l for l in self.store.peer_detail(self.peer)["links"] if l["gateway"] == self.gw)
+            return link["applied"]["state"], len(link["applied"]["manual"]), link["reported"]["matches"], len(self.store.health()["route_mismatches"])
+        row = {"network": "11.11.11.11/32", "peer": "100.100.100.3", "state": "other", "wanted": self.peer, "detail": ""}
+        host = self.peer + "/32"
+        self.assertEqual(look([row], host), ("manual", 1, True, 0))
+        self.assertEqual(look([], host), ("different", 0, False, 1))
+        self.assertEqual(look([{**row, "peer": self.peer, "state": "same", "wanted": ""}], "11.11.11.11/32," + host), ("match", 1, True, 0))
+        self.assertEqual(look([{**row, "wanted": "100.100.100.77"}], host), ("different", 0, False, 1))
+
     def test_protect_gateway_and_invalid_input(self):
         _, rev = self.store.get_link(self.gw, "100.100.100.3")
         with self.assertRaises(api.Problem) as cm:

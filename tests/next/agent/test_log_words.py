@@ -57,7 +57,7 @@ class LogTests(unittest.TestCase):
         self.assertEqual([g[0] for g in got], ['TCP ERROR'])
         self.assertFalse(any(Path(logger.__file__).resolve().parents[1].glob('agent.log')))
 
-    def test_reasons_go_to_a_controller_that_understands_them(self):
+    def test_reasons_go_to_the_controller(self):
         agent = load_agent()
         agent.PROBLEMS['10.9.9.3'] = 'lý do'
         agent.other_problems = lambda: {'10.9.9.4': 'dải x'}
@@ -68,10 +68,8 @@ class LogTests(unittest.TestCase):
         agent.observed_peers = lambda: []
         agent.cfg.update(controller='c', port=1)
         agent.SESSION.update(id='s', key='k')
-        for version in ('93', '94'):
-            agent.CONTROLLER['version'] = version
-            agent.report_peer_status()
-        self.assertEqual(['problems' in s for s in sent], [False, True])
+        agent.report_peer_status()
+        self.assertEqual(sent[0]['problems'], agent.problems())
 
 
 if __name__ == '__main__':

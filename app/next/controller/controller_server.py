@@ -9,6 +9,7 @@ import socketserver
 import threading
 import time
 
+import agent_backup
 import agent_enroll
 import gateway_address
 from logger import log
@@ -20,13 +21,12 @@ from modules.agent_update import agent_update
 from modules.agent_wait import agent_wait
 from modules.client_config import client_config, client_wait
 from modules.gateway_db import init_db
-from modules.gateway_peer_cli import handle_gateway_peer_cli
 from modules.sync_diagnostics import SyncDiagnostics
 
 LIMIT, DEADLINE, MAX_OPEN, MAX_PER_SOURCE = 262144, 10, 200, 8
 COMMANDS = {
     'agent_register_v2': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
-    'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack, 'gateway_peer_cli_v1': handle_gateway_peer_cli,
+    'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
 }
 STATS, STATS_LOCK = SyncDiagnostics(log), threading.Lock()
 

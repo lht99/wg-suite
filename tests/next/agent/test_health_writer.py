@@ -23,7 +23,7 @@ class HealthTests(unittest.TestCase):
     def test_failed_write_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
             writer = HealthWriter(tmp)
-            with patch('health_writer.os.replace', side_effect=OSError):
+            with patch('health_writer.suite.put_in_place', side_effect=OSError):
                 with self.assertRaises(OSError):
                     writer.write({'status': 'ok'})
             self.assertTrue(writer.write({'status': 'ok'}))

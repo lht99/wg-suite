@@ -1,7 +1,7 @@
 """First join of a NAS that has no WireGuard interface: ask the VPS for a peer, then make the interface.
 
-The WireGuard private key is made here and never leaves this machine. Address, VPS key and
-registration key arrive encrypted after the administrator compared the code and approved.
+The WireGuard private key is made here, unless the administrator lets this machine take the place of an earlier one.
+Then the key of that one, like address, VPS key and registration key, arrives encrypted after the code was compared.
 """
 import ipaddress
 import json
@@ -9,6 +9,7 @@ import re
 import time
 
 import keep
+import nas_backup
 import nas_install
 import nas_pair
 from nas_interfaces import READER
@@ -31,7 +32,8 @@ def checked(answer):
     if not isinstance(answer['key'], str) or len(answer['key']) < 32:
         raise ValueError('registration key')
     return {'address': str(address), 'vps': str(vps), 'port': tunnel['port'], 'key': answer['key'],
-            'peer': {'public_key': tunnel['public_key'], 'endpoint': tunnel['endpoint'], 'allowed_ips': '%s/32' % vps}}
+            'peer': {'public_key': tunnel['public_key'], 'endpoint': tunnel['endpoint'], 'allowed_ips': '%s/32' % vps},
+            'restore': nas_backup.whole(answer['restore']) if 'restore' in answer else None}
 
 
 class Join:
@@ -53,10 +55,15 @@ class Join:
             got = checked(json.loads(text))
         except (KeyError, TypeError, ValueError):
             raise ValueError('VPS trả về cấu hình không hợp lệ.') from None
-        undo = self.free()
+        undo, copy = self.free(), got['restore']
         try:
-            name = wg_tunnel.create(store.ROOT, got['address'], self.private, self.listen_port, peers=[got['peer']],
-                                    forward=self.forward)
+            if copy:
+                port = copy['listen_port'] if wg_tunnel.udp_free(copy['listen_port']) else self.listen_port
+                name = wg_tunnel.create(store.ROOT, got['address'], copy['private'], port, peers=[got['peer']], forward=copy['forward'])
+                self.keepalive = copy['keepalive']
+            else:
+                name = wg_tunnel.create(store.ROOT, got['address'], self.private, self.listen_port, peers=[got['peer']],
+                                        forward=self.forward)
         except BaseException:
             undo()
             raise
@@ -68,6 +75,13 @@ class Join:
         address = str(ipaddress.ip_interface(got['address']).ip)
         nas_install.write_record(folder / DRAFT, keep.pack({'controller': got['vps'], 'port': got['port'], 'interface': name, 'wg_ip': address, 'persistent_keepalive': self.keepalive,
                                                   'registration': {'key': got['key'], 'role': 'gateway'}}))
-        print('Đã tạo interface %s · %s' % (name, got['address']), flush=True)
+        if copy:
+            nas_install.write_record(folder / nas_backup.KEPT, {'version': 1, 'settings': copy['settings']})
+            if copy['relay']:
+                try:
+                    wg_tunnel.set_relay(store.ROOT, name, True)
+                except wg_tunnel.Failed as exc:
+                    print('LỖI: chưa bật lại được việc nối các máy qua máy này: %s' % exc, flush=True)
+        print('Đã tạo interface %s · %s%s' % (name, got['address'], ' từ bản sao lưu' if copy else ''), flush=True)
         self.result = {'interface': name, 'wg_ip': address}
         self.result = dict(self.result, page=self.manage(name))

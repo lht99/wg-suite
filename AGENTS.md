@@ -39,12 +39,14 @@ tests/, windows/tests/   Kiểm thử
 - `controller_server.py`: cổng TCP cho agent. Bảng `COMMANDS` là toàn bộ lệnh được nhận.
 - `wg_sync.py`: đọc WireGuard vào database, dựng lại những gì trang web đã tạo sau khi máy khởi động lại.
 
-**Ba tiến trình không chung bộ nhớ.** Trạng thái cần chia sẻ phải nằm trong database hoặc file.
+**Ba tiến trình không chung bộ nhớ, và không chung biến môi trường.** Trạng thái cần chia sẻ phải nằm trong database hoặc file. Khóa đăng ký chỉ lấy qua `gateway_keys.shared()`.
 
 | Muốn sửa | Xem |
 |---|---|
 | Tạo, đổi, khóa thiết bị; config; đổi IP | `peer_issue.py`; xóa hẳn: `peer_removal.py`; link chia sẻ: `peer_share.py` |
-| Quyền theo gateway, API `/admin/v1/` | `admin_api.py`, `peer_permissions_v2.py` |
+| Quyền theo gateway, API `/admin/v1/` | `admin_api.py` |
+| Mật khẩu, OTP và yêu cầu hỗ trợ của agent | `agent_password.py` |
+| Bản sao lưu của agent, máy mới thay máy cũ | `agent_backup.py` |
 | Duyệt máy mới | `agent_enroll.py` (agent: `nas_pair.py`, `nas_join.py`) |
 | Đăng ký, danh sách có chữ ký | `modules/agent_registration.py`, `modules/gateway_manager.py` |
 | Đồng bộ tức thì | `modules/agent_wait.py` |
@@ -55,7 +57,7 @@ tests/, windows/tests/   Kiểm thử
 | Bật máy từ xa | `wake.py` (agent: `nas_wake.py`) |
 | Việc tự chạy: hết hạn thiết bị, sao lưu ngày, cắt nhật ký, báo config trùng | `care.py`, `device_limit.py`, `daily_backup.py`, `shared_config.py` |
 | Lưu lượng theo ngày, chẩn đoán | `traffic.py`, `diagnose.py`; trang: `machine.js` |
-| Đăng nhập hai lớp, quên mật khẩu | `totp.py`, `settings.py`; `app/common/reset_password.py` |
+| Đăng nhập hai lớp, quên mật khẩu | `settings.py`; dùng chung với agent: `app/common/totp.py`, `qr.py`, `reset_password.py` |
 | Agent đang dùng giá trị nào, nhật ký | `modules/applied.py`, `modules/agent_sync_ack.py` |
 | Trang chính | `ui.html`, `ui.js`, `rules.js`, `peerconfig.js`, `enroll.js` |
 | Trang cài đặt và quản lý | `setup.html`; các mục thêm từ bản 113: `extras.js`; dữ liệu gửi kèm trang: `first.js` và `FIRST` trong `main.py` |
@@ -75,7 +77,7 @@ tests/, windows/tests/   Kiểm thử
 
 ## Đồng bộ hoạt động thế nào
 
-1. Agent ký `agent_register_v2` bằng khóa riêng, hoặc khóa đăng ký chung ở bản cũ (HMAC-SHA256, có thời gian và nonce), nhận mã phiên dài một giờ. Khóa phiên được hai bên tự tính, không gửi đi.
+1. Agent ký `agent_register_v2` bằng khóa riêng, hoặc khóa đăng ký chung khi Controller chưa chuyển (HMAC-SHA256, có thời gian và nonce), nhận mã phiên dài một giờ. Khóa phiên được hai bên tự tính, không gửi đi.
 2. Agent hỏi `agent_export_v3` và nhận danh sách peer có chữ ký, gắn với đúng câu hỏi đó.
 3. Agent giữ một câu hỏi mở `agent_wait_v1`. Controller trả lời ngay khi danh sách đổi, từ bản 111 kèm luôn danh sách. Vòng hỏi định kỳ vẫn chạy để dự phòng.
 4. Agent lập kế hoạch (`planner.py`), áp dụng (`wg_apply.py`), rồi báo lại giá trị thật.
@@ -88,7 +90,7 @@ Dữ liệu ngoài tunnel được ký nhưng không mã hóa, trừ khóa gửi
 
 - **Agent chỉ xóa peer mà nó đã thêm**, hoặc peer bị xóa hẳn trên Controller. Danh sách rỗng hay sai chữ ký không được làm mất peer.
 - **Không động vào interface, rule firewall hay route mà chương trình không tạo.**
-- **Tương thích hai chiều.** VPS, NAS và Windows được nâng cấp vào lúc khác nhau. Trường mới là tùy chọn; máy bản cũ phải chạy như trước. Không đổi nghĩa lệnh cũ, hãy thêm lệnh mới.
+- **Tương thích hai chiều.** VPS, NAS và Windows được nâng cấp vào lúc khác nhau. Bản mới phải chạy được với bản ngay trước nó (114 với 113; cũ hơn không cần). Trường mới là tùy chọn. Không đổi nghĩa lệnh cũ, hãy thêm lệnh mới. Dữ liệu cũ trên đĩa thì luôn phải đọc được.
 - **Không ghi khóa, mật khẩu, token hay link chia sẻ** vào log, thông báo lỗi hoặc câu trả lời API. Mã cài đặt in trong log lúc cài là ngoại lệ có chủ ý.
 - File bí mật ghi qua `settings.write_private`, `keep` hoặc hàm có sẵn: thay nguyên file, chỉ chủ đọc được.
 - File cài đặt bị hỏng thì dừng, không coi là chưa có, vì khi đó ai cũng tạo được tài khoản quản trị.
@@ -129,6 +131,8 @@ sudo bash tests/relay_netns.sh                                # Linux: WireGuard
 - WireGuard giả trong test không chứng minh được mạng thật. Nói rõ phần nào chưa thử trên máy thật.
 - Không chạy `Install.cmd` hay `Install.ps1` trên máy đang làm việc để thử.
 
+Danh sách kịch bản phải thử trước khi phát hành, và cách chạy cả hệ thống bằng WireGuard giả: [TESTING.md](TESTING.md). Thêm tính năng thì thêm dòng ở đó.
+
 ## Phát hành
 
 Chỉ làm khi chủ dự án yêu cầu.
@@ -145,5 +149,5 @@ Người dùng nâng VPS trước, sau đó tới NAS và Windows.
 
 - Đổi IP VPN của chính VPS.
 - Mã hóa câu trả lời khi laptop hỏi VPS qua địa chỉ công khai; hiện chỉ có chữ ký.
-- Đăng nhập hai lớp cho trang agent; hiện chỉ có ở Controller.
+- Route thủ công cho máy chỉ làm client; hiện chọn dải trên Controller.
 - Thông báo ra ngoài, ví dụ Telegram.

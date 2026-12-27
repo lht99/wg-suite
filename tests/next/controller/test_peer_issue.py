@@ -98,6 +98,15 @@ class IssueTests(unittest.TestCase):
             with self.assertRaises(Invalid):
                 issue.create(DATA, {'label': 'b', 'listen': bad})
 
+    def test_one_look_for_a_whole_answer(self):
+        calls = []
+        with patch.object(issue, '_gateways', lambda data: calls.append(1) or [{'label': 'NAS'}]):
+            with issue.one_look():
+                issue.gateways(DATA)[0]['label'] = 'changed'  # Nobody else sees that.
+                self.assertEqual((issue.gateways(DATA), len(calls)), ([{'label': 'NAS'}], 1))
+            issue.gateways(DATA)
+            self.assertEqual(len(calls), 2)
+
     def test_port_of_a_gateway_is_ordered_here(self):
         import gateway_port
         from modules import gateway_manager

@@ -4,12 +4,13 @@ They are added to the running interface with `wg set` and written to no configur
 restart of the interface drops them; keep() puts them back. Peers made elsewhere (WGDashboard,
 wg-quick) are not listed here and are never changed.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 import ipaddress
 import json
 import re
 import secrets
 import sqlite3
+import threading
 import time
 
 import host
@@ -255,7 +256,31 @@ def name(ip, key, label):
     return label
 
 
+_LOOK = threading.local()
+
+
+@contextmanager
+def one_look():
+    """One answer of the settings page is made of several parts that all ask for the gateways. Inside this they are read
+    once, so that `wg` is not started again for each part."""
+    _LOOK.found = {}
+    try:
+        yield
+    finally:
+        del _LOOK.found
+
+
 def gateways(data):
+    """NAS machines a client can connect to directly, see _gateways. Everybody gets a list of their own."""
+    found = getattr(_LOOK, 'found', None)
+    if found is None:
+        return _gateways(data)
+    if data['interface'] not in found:
+        found[data['interface']] = _gateways(data)
+    return [dict(g) for g in found[data['interface']]]
+
+
+def _gateways(data):
     """NAS machines a client can connect to directly, with the public endpoint this VPS sees for them.
 
     WireGuard uses one socket for all peers, so the endpoint seen here is also where the NAS can be
@@ -614,12 +639,16 @@ def show(data, ip, key):
     return render(data, ip, label, private, kept, members(ip, key, active), active)
 
 
+def tunnel_of(data, ip):
+    """What a gateway needs for its interface."""
+    return dict(server(data), address='%s/%d' % (ip, ipaddress.ip_network(data['network']).prefixlen), vps_ip=data['address'], port=data['port'])
+
+
 def for_agent(data, key, wanted=''):
     """Peer for a gateway that has no interface yet. The agent made the key; only the public part came here."""
-    vps = server(data)
+    server(data)  # First: without it nothing is made.
     ip = issue(data, key, 'agent', '', wanted)
-    prefix = ipaddress.ip_network(data['network']).prefixlen
-    return ip, dict(vps, address='%s/%d' % (ip, prefix), vps_ip=data['address'], port=data['port'])
+    return ip, tunnel_of(data, ip)
 
 
 def for_client(data, key, form):

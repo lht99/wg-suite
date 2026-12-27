@@ -73,5 +73,5 @@ class JoinTests(unittest.TestCase):
 
     def test_older_controller_is_explained(self):
         join = nas_join.Join('1.2.3.4', 9001, None, request=lambda *a: {'status': 'error', 'message': 'Expected 4 octets'})
-        with self.assertRaisesRegex(ValueError, 'bản 75'):
+        with self.assertRaisesRegex(ValueError, 'chưa hỗ trợ'):
             join.start()

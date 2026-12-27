@@ -39,9 +39,9 @@ class Controller(socketserver.StreamRequestHandler):
                       'peers': [{'wg_ip': '100.100.100.5', 'public_key': 'B' * 42 + 'A=',
                                  'allowed_ips': '100.100.100.5/32,10.9.0.0/24'}]}
             envelope = agent.signed_request({
-                'protocol': 'ops4-agent-export-response-v2', 'request_nonce': request['nonce'],
+                'protocol': 'ops4-agent-export-response-v3', 'request_nonce': request['nonce'],
                 'request_timestamp': request['timestamp'], 'response': dict(answer)}, agent.SESSION['key'])
-            answer['response_auth'] = {'version': 2, 'request_nonce': request['nonce'],
+            answer['response_auth'] = {'version': 3, 'request_nonce': request['nonce'],
                                        'request_timestamp': request['timestamp'], 'mac': envelope['signature']}
         self.wfile.write((json.dumps(answer) + '\n').encode())
 
@@ -147,7 +147,7 @@ class SetupTests(unittest.TestCase):
     def test_import_never_returns_the_key(self):
         self.unlock()
         config = {'controller': '127.0.0.1', 'port': self.controller, 'interface': 'wg5', 'wg_ip': '100.100.100.100',
-                  'debug': True, 'export_protocol': 2, 'registration': {'enabled': True, 'key': SECRET, 'role': 'gateway'}}
+                  'debug': True, 'registration': {'enabled': True, 'key': SECRET, 'role': 'gateway'}}
         (self.state / 'config.json').write_text(json.dumps(config))
         for body in (b'', json.dumps(config).encode()):
             status, answer = self.call('/install/import', body)

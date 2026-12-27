@@ -8,6 +8,7 @@ import ctypes
 from ctypes import wintypes
 import ipaddress
 import socket
+import sqlite3
 import struct
 import subprocess
 
@@ -107,9 +108,24 @@ def ensure(name, network):
 NETWORKS = {}  # interface -> networks whose route was made here
 
 
+def remembered(made=None):
+    """Kept with the settings of the interface: a route outlives this program, and must still be removed after a restart."""
+    try:
+        import store
+        if made is None:
+            return set(store.setting('routes_made') or [])
+        store.put('routes_made', sorted(made))
+    except (ImportError, OSError, ValueError, sqlite3.Error):
+        pass
+    return set()
+
+
 def networks(name, wanted):
     """Used in place of nas_routes.apply: (added, removed, failed)."""
-    index, mine = win_adapters.indexes()[name], NETWORKS.setdefault(name, set())
+    if name not in NETWORKS:
+        NETWORKS[name] = remembered()
+    index, mine = win_adapters.indexes()[name], NETWORKS[name]
+    before = set(mine)
     if not wanted and not mine:
         return [], [], []
     present, added, removed, failed = table(index), [], [], []
@@ -127,4 +143,6 @@ def networks(name, wanted):
             removed.append(net)
         else:
             failed.append(net)
+    if mine != before:
+        remembered(mine)
     return added, removed, failed

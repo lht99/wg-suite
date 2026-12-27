@@ -8,13 +8,10 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'common'))
@@ -47,32 +44,6 @@ def read_record():
         return suite.read()
     except ValueError:
         raise SystemExit('Tệp suite.json trong thư mục dữ liệu bị hỏng. Khôi phục tệp này hoặc xóa nó rồi khai báo lại stack.')
-
-
-def choose_edition(record, old_data):
-    """Which program runs, and in which folder. Copies the data when the user has just switched."""
-    if not suite.hybrid():
-        if record.get('edition') != 'next':  # An earlier package: use its data where it is.
-            record.update(edition='next', folder='')
-        record.pop('trial', None)
-    elif 'edition' not in record:
-        record.update(edition='current' if old_data else 'next', folder='')
-    if record['edition'] == 'next' and record.pop('copy_again', False):
-        try:
-            record['copied'] = suite.make_copy()
-            record['copied_at'] = int(time.time())
-        except (OSError, ValueError, sqlite3.Error) as exc:
-            print('Không sao chép được dữ liệu, giữ bản cũ: ' + type(exc).__name__, flush=True)
-            suite.to_current(record)
-            record['failed'] = 'Chưa chuyển được vì sao chép dữ liệu bị lỗi (%s). Bản cũ đang chạy.' % type(exc).__name__
-    if record['edition'] == 'next' and 'trial' in record:
-        if record['trial'] <= 0:
-            suite.to_current(record)
-            record['failed'] = 'Bản 74 không chạy ổn định nên bản cũ đã tự chạy lại. Xem log container.'
-            print(record['failed'], flush=True)
-        else:
-            record['trial'] -= 1
-    return record
 
 
 def choose_mode(record, environ):
@@ -148,7 +119,6 @@ def plan(environ):
     """(mode, environment of the program, record to save)."""
     record = read_record()
     mode = choose_mode(record, environ)
-    old_data = bool(evidence())
     given = {}
     for name, names in NAMES[mode].items():
         value = next((environ[n].strip() for n in names if environ.get(n, '').strip()), '')
@@ -175,7 +145,9 @@ def plan(environ):
     result['PYTHONPATH'] = os.pathsep.join(filter(None, (str(HERE / 'common'), environ.get('PYTHONPATH'))))
     result['WG_SUITE_ORIGINAL'] = json.dumps({n: environ.get(n) for names in NAMES[mode].values() for n in names})
     result.update({NAMES[mode][name][1]: str(value) for name, value in running.items() if name in NAMES[mode]})
-    record = choose_edition(dict(record, version=1, mode=mode, settings=values), old_data)
+    record = dict(record, version=1, mode=mode, settings=values)
+    if record.get('edition') != 'next':  # From a package before 80: its data is used where it is.
+        record.update(edition='next', folder='')
     home = str(suite.ROOT / record['folder'])
     if mode == 'controller':
         result['WG_STATE_DIR'] = home
@@ -194,18 +166,6 @@ def stop_other_mode(folder):
         print('Không tắt được hết interface của chế độ cũ: ' + type(exc).__name__, flush=True)
 
 
-def drop_fetched(folders):
-    """Versions 87 to 103 could fetch a newer program. Those copies are not used any more; they hold no settings."""
-    for folder in folders:
-        shutil.rmtree(folder / 'program', ignore_errors=True)
-        for path in (folder / 'source').glob('wg-suite-v*.tgz'):
-            path.unlink(missing_ok=True)
-        try:
-            (folder / 'source').rmdir()  # Only when nothing else is in it.
-        except OSError:
-            pass
-
-
 def main():
     try:
         mode, environment, record = plan(dict(os.environ))
@@ -215,13 +175,12 @@ def main():
         before, record['program'] = record.get('program'), version.VERSION  # 'version' is the form of this record.
         if record != read_record():
             suite.write(record)
-        drop_fetched({suite.ROOT, suite.ROOT / record['folder']})
         added = {k: v for k, v in environment.items() if os.environ.get(k) != v}
-        program = HERE / record['edition'] / mode
+        program = HERE / 'next' / mode
         RUNNING.write_text(json.dumps({'program': str(program), 'environment': added}))
     except OSError as exc:
         raise SystemExit('Không ghi được thư mục dữ liệu /state: ' + type(exc).__name__)
-    print('WG Suite bản %s · chế độ %s%s' % (version.VERSION, mode, ' · kế thừa' if record['edition'] != 'next' else ''), flush=True)
+    print('WG Suite bản %s · chế độ %s' % (version.VERSION, mode), flush=True)
     if before and before != version.VERSION:
         print('Đã cập nhật từ bản %s lên bản %s' % (before, version.VERSION) if version.newer(version.VERSION, before) else 'Đã đổi từ bản %s về bản %s' % (before, version.VERSION), flush=True)
     sys.stdout.flush()

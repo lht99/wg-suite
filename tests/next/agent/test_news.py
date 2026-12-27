@@ -61,12 +61,11 @@ class NewsTests(unittest.TestCase):
             return dict(payload, response_auth={'version': 3, 'request_nonce': req['nonce'], 'request_timestamp': req['timestamp'], 'mac': mac})
         fetched, wanted = [], []
 
-        def news(made, version='111', **wrong):
+        def news(made, **wrong):
             def request(req, host, port, timeout):
                 wanted.append(req.get('full'))
                 return {'status': 'ok', 'version': 'N', 'export': signed(req, made, **wrong)}
-            with patch.dict(agent.CONTROLLER, version=version):
-                agent.wait_for_news('A', request)
+            agent.wait_for_news('A', request)
 
         def fetch(req, host, port, timeout=10):
             fetched.append(1)
@@ -83,8 +82,7 @@ class NewsTests(unittest.TestCase):
             news(60.0)
             with patch.dict(agent.SESSION, id='other'):
                 self.assertEqual((agent.export_gateway()['made'], len(fetched)), (50.0, 4))
-            news(70.0, version='110')
-            self.assertEqual(wanted, [True] * 4 + [None])
+            self.assertEqual(wanted, [True] * 4)
 
     def test_answers(self):
         import store
@@ -101,7 +99,7 @@ class NewsTests(unittest.TestCase):
         with patch.dict(agent.SESSION, id='s', key='k' * 64, expires=NOW * 2), patch.dict(agent.cfg, controller='c', port=1, wg_ip='10.8.0.1'):
             self.assertEqual(ask({'status': 'ok', 'version': 'B'}), (('B', 0.05), True))
             self.assertEqual(ask({'status': 'ok', 'version': 'A'}), (('A', 0.05), False))
-            self.assertEqual(ask({'status': 'error', 'message': 'unsupported command'}), ((None, 600), False))
+            self.assertEqual(ask({'status': 'error', 'message': 'unsupported command'}), ((None, 5), False))
             self.assertEqual(ask({'status': 'error', 'message': 'timed out'}), ((None, 5), False))
             self.assertEqual(ask({}, None), ((None, 5), False))
             self.assertEqual(asked[0], ('agent_wait_v1', 'A', True, True))

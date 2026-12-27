@@ -5,7 +5,6 @@ still not in use after a minute each become one line. Nothing here changes a pee
 """
 from contextlib import closing
 import sqlite3
-import time
 
 import version
 
@@ -64,6 +63,29 @@ def same(left, right):
     return {p.strip() for p in left.split(',')} == {p.strip() for p in right.split(',')}
 
 
+def expected(value, peer, manual):
+    """What an agent can be using: without the networks that a rule set by hand on that machine keeps with another peer."""
+    held = {m['network'] for m in manual or () if m['state'] == 'other' and m['wanted'] == peer}
+    return ','.join(n for n in value.split(',') if n.strip() not in held) if held else value
+
+
+MANUAL = {'on': 'agent {gateway} đang dùng route thủ công %s qua {peer}', 'same': 'ĐÃ CÓ RULE THỦ CÔNG: agent {gateway} đã có sẵn %s qua {peer}',
+          'other': 'ĐÃ CÓ RULE THỦ CÔNG: agent {gateway} giữ %s qua {peer}, không chuyển cho %s', 'blocked': 'LỖI: route thủ công %s qua {peer} trên agent {gateway} chưa dùng được: %s',
+          'gone': 'LỖI: route thủ công %s trên agent {gateway} đi qua {peer}, nhưng máy này không còn trong danh sách của nó'}
+
+
+def by_hand(gateway, before, after):
+    """News about the networks that were set on the machine itself."""
+    was = {m['network']: m for m in before or ()}
+    for m in after or ():
+        old = was.pop(m['network'], None)
+        if m['state'] in MANUAL and (old is None or any(old[k] != m[k] for k in ('peer', 'state', 'wanted', 'detail'))):
+            words = (m['network'],) + ((m['wanted'] + (' (%s)' % m['detail'] if m['detail'] else ''),) if m['state'] == 'other' else (m['detail'],) if m['state'] == 'blocked' else ())
+            note(gateway, m['peer'], MANUAL[m['state']] % tuple(w.replace('{', '(').replace('}', ')') for w in words))
+    for m in was.values():
+        note(gateway, m['peer'], 'agent {gateway} đã xóa route thủ công %s qua {peer}' % m['network'])
+
+
 def watch(gateway, old, record, now):
     """Compare two reports of one gateway. `problems` is {peer: reason} as the agent gave it."""
     before, after = old.get('routes') or {}, record.get('routes') or {}
@@ -71,11 +93,13 @@ def watch(gateway, old, record, now):
         not before.get(ip, {}).get('present') or before[ip]['allowed_ips'] != r['allowed_ips'])]
     gone = [ip for ip, r in after.items() if not r['present'] and before.get(ip, {}).get('present')]
     was, bad = old.get('problems') or {}, record.get('problems') or {}
+    if 'manual' in old and old['manual'] != record.get('manual'):
+        by_hand(gateway, old['manual'], record.get('manual'))
     due = now - _LOOKED.get(gateway, 0) >= LOOK
-    if not (changed or gone or was != bad or due):
+    if not (changed or gone or was != bad or due or old.get('manual') != record.get('manual')):
         return
     _LOOKED[gateway] = now
-    wanted = saved(gateway)
+    wanted = {ip: (expected(value, ip, record.get('manual')), at) for ip, (value, at) in saved(gateway).items()}
     for ip in changed:
         value, config = after[ip]['allowed_ips'], wanted.get(ip)
         end = '' if config is None else ', khớp cấu hình' if same(value, config[0]) else ', KHÁC cấu hình đã lưu (%s)' % words(config[0])

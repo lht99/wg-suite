@@ -8,23 +8,17 @@ from contextlib import closing
 import hashlib
 import hmac
 import json
-import os
 import threading
 import time
 
+import agent_password
+from gateway_keys import client_key
 import mover
 from modules import agent_wait
 from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
 import settings
-
-
-def client_key(public):
-    secret = os.environ.get('WG_AGENT_REGISTRATION_KEY', '')
-    if len(secret) < 32:
-        raise ValueError('registration disabled')
-    return hmac.new(secret.encode(), ('wg-client:' + public).encode(), hashlib.sha256).hexdigest()
 
 
 _INTERNET = {}  # public key -> what that computer said about its way to the Internet
@@ -61,9 +55,10 @@ def state(public):
             return {'state': 'gone'}
         if public in peer_issue.paused(con):
             return {'state': 'paused'}
+        password = agent_password.order(con, public)
     data = settings.read('settings.json')
     config = peer_issue.for_machine(data, row['wg_ip'], public)
-    return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config}
+    return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config, **agent_password.policy(data, public), **password}
 
 
 def described(public):
@@ -117,6 +112,10 @@ def client_config(req):
     if who is None:
         return REFUSED
     public, key = who
+    try:
+        agent_password.heard(public, req.get('page'))
+    except Exception as exc:  # The next question says it again.
+        print('CLIENT PASSWORD ERROR', type(exc).__name__, flush=True)
     answer, nonce = described(public), req['nonce']
     try:
         tell(public, answer, req)

@@ -132,6 +132,8 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><h3>Đăng nhập hai lớp</h3><div id="phoneBox"></div></section>
 <section data-view="system" data-step="done" id="sysLog" hidden><h2>Nhật ký</h2><p>Dòng cũ hơn thời hạn này tự bị xóa. Xem nhật ký ở mục Nhật ký trên thanh menu.</p><div id="logBox"></div></section>
 <section data-view="system" data-step="done" id="sysKeys" hidden><h2>Khóa riêng cho từng gateway</h2><div id="ownKeysBox"></div></section>
+<section data-view="agents" data-step="done" id="agentBackupPanel" hidden><h2>Sao lưu agent</h2><p>Mỗi gateway tự gửi bản sao lưu khi cài đặt thay đổi và mỗi ngày một lần. Giữ 5 bản gần nhất, đã mã hóa.</p><div id="agentBackupBox"></div></section>
+<section data-view="agents" data-step="done" id="agentOtpPanel" hidden><h2>Đăng nhập hai lớp trên agent</h2><div id="agentOtpBox"></div></section>
 <section data-view="agents" data-step="done" id="wakePanel" hidden><h2>Bật máy từ xa</h2><p>Gateway gửi tín hiệu Wake-on-LAN tới máy tính đang tắt trong mạng LAN của nó.</p><div id="wakeBox"></div></section>
 <section data-view="system" data-step="done" id="sysRelease" hidden><h2>Phiên bản</h2><p id="releaseText"></p><p id="releaseOffer"></p><div id="releaseReady"></div><div class="actions"><button id="releaseCheck">Kiểm tra bản mới</button></div></section>
 <div data-step="install done" data-view="system" hidden><section id="connection"><h2 id="connectionTitle">3. Kết nối</h2>
@@ -289,11 +291,13 @@ async function overview(fill) {
   document.querySelector(`[name=web][value=${d.web.public ? "public" : "local"}]`).checked = true; webChanged();
 }
 let last = "";
+let resetting = false;  // A password that is shown once must not be replaced by the next look.
 async function requests() {
+  if (resetting) return;
   const d = await call("requests"), text = JSON.stringify(d); if (text === last) return; last = text;
   if (d.requests.some(r => r.client)) await issued();  // Its gateways are offered below.
   const nodes = d.requests.map(r => {
-    if (r.state === "want") return r.client ? newClient(r) : newMachine(r);
+    if (r.state === "want") return r.client ? newClient(r) : newMachine(r, d.backups);
     const box = el("div", undefined, "request"), info = el("dl"), actions = el("div", undefined, "actions"), no = el("button", "Từ chối", "quiet"), yes = el("button", "Mã khớp, duyệt", "main");
     const matched = r.peer === true && r.state !== "conflict";
     if (matched) box.append(el("p", `✓ Khớp peer ${r.wg_ip} đã cấp trên ${r.interface}` + (r.source === r.wg_ip ? ", gửi qua đúng tunnel của peer đó." : "."), "ok"));
@@ -321,6 +325,17 @@ async function requests() {
     b.onclick = () => replaceKey(b, c.wg_ip, c.old_key, c.public_key); const actions = el("div", undefined, "actions"); actions.append(b);
     box.append(el("h3", "Máy đã đổi public key"), el("p", "Máy này tạm ngừng đồng bộ cho tới khi bạn xác nhận, các máy khác vẫn chạy. Quyền hiện có của IP này sẽ thuộc về key mới."), info, actions); nodes.push(box);
   }
+  nodes.push(...d.help.map(h => {
+    const row = el("div", undefined, "request"), info = el("div"), told = el("p"), name = h.label ? `${h.label} · ${h.wg_ip}` : h.wg_ip, yes = el("button", "Duyệt, đặt mật khẩu mới", "main"), no = el("button", "Từ chối"), side = el("div", undefined, "actions"); told.setAttribute("role", "status");
+    info.append(el("b", `${name} xin đặt lại mật khẩu trang agent`), el("p", "Chỉ duyệt khi mã này giống mã trên trang đăng nhập của agent:"), el("p", `${h.code.slice(0, 4)} ${h.code.slice(4)}`, "code")); side.append(no, yes); row.append(info, side, told);
+    no.onclick = () => busy(no, "Đang lưu…", async () => { await call("agent-password", {action: "refuse", wg_ip: h.wg_ip, public_key: h.public_key}); last = ""; await requests(); done("Đã từ chối yêu cầu."); });
+    yes.onclick = () => busy(yes, "Đang gửi…", async () => {
+      const r = await call("agent-password", {action: "reset", wg_ip: h.wg_ip, public_key: h.public_key}); resetting = true; side.remove(); info.replaceChildren(el("b", `Mật khẩu mới của ${name}, chỉ hiện một lần`), copyRow(r.password)); told.textContent = "Đang gửi tới agent…";
+      const close = el("button", "Đã ghi lại"); close.onclick = () => { resetting = false; last = ""; requests().catch(() => {}); }; row.append(close);
+      for (let s = "waiting"; s === "waiting" && resetting;) { await new Promise(x => setTimeout(x, 1500)); s = await call("agent-password", {action: "state", public_key: h.public_key, order: r.id}).then(a => a.state, () => "waiting"); if (s !== "waiting") told.textContent = s === "done" ? "✓ Agent đã nhận. Tên đăng nhập giữ nguyên, đăng nhập hai lớp đã tắt." : "Agent chưa nhận nên mật khẩu này không dùng được. Mật khẩu cũ vẫn dùng."; }
+    });
+    return row;
+  }));
   $("requests").replaceChildren(...nodes, ...(nodes.length ? [] : [el("p", "Chưa có yêu cầu. Trên NAS, nhập IP và port bên dưới rồi bấm “Gửi yêu cầu tới VPS”.")]));
 }
 // A computer that only uses the VPN: it gets its peers from here and follows every change.
@@ -341,14 +356,17 @@ function newClient(r) {
   yes.onclick = () => answer(yes, true); no.onclick = () => answer(no, false); actions.append(no, yes); box.append(actions); return box;
 }
 // A machine that has no interface yet: approving also gives it a peer.
-function newMachine(r) {
+function newMachine(r, backups) {
   const box = el("div", undefined, "request"), info = el("dl"), actions = el("div", undefined, "actions"), no = el("button", "Từ chối", "quiet"), yes = el("button", "Mã khớp, cấp IP và duyệt", "main");
   const named = el("label", "Tên máy"), title = el("input"); title.maxLength = 60; title.placeholder = "Ví dụ NAS nhà, PC văn phòng"; named.append(title);
   const label = el("label", "IP cấp cho máy này"), ip = el("input"), grant = el("label", undefined, "check"), tick = el("input");
   list(info, [["Loại", "Máy chưa có interface, xin cấp IP"], ["Public key", el("code", r.public_key)], ["Gửi từ", r.source], ["Sẽ thêm vào", `${r.interface} · dải ${r.network}`]]);
   ip.value = r.free; label.append(ip); tick.type = "checkbox"; tick.checked = true; grant.append(tick, el("span", "Cấp mọi thiết bị hiện có và thiết bị mới cho gateway này"));
   box.append(el("div", r.code, "code"), el("p", "So với mã đang hiện trên NAS. Chỉ duyệt khi hai mã giống nhau."), info, named, label, grant);
-  const answer = (button, approve) => busy(button, "Đang lưu…", async () => { const a = await call("approve", {id: r.id, approve, grant_all: tick.checked, label: title.value, wg_ip: ip.value === r.free ? "" : ip.value}); done(approve ? `Đã cấp ${a.wg_ip}. Máy đó sẽ tự tạo interface sau vài giây.` : "Đã từ chối yêu cầu."); last = ""; await requests(); await issued(); });
+  const from = el("label", "Khôi phục từ bản sao lưu"), copy = el("select"), old = r.can_restore ? backups.filter(b => b.copies.length) : []; copy.append(new Option("Không, đây là máy mới", "")); copy.style.cssText = "display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4";
+  for (const b of old) for (const c of b.copies) { const o = new Option(`${b.label ? b.label + " · " : ""}${b.wg_ip} · bản ${new Date(c.at * 1000).toLocaleString("vi-VN", {dateStyle: "short", timeStyle: "short"})}${b.connected ? " (máy cũ vẫn đang kết nối)" : ""}`, c.id); o.disabled = b.connected; copy.append(o); }
+  from.append(copy, el("small", "Máy này thay cho máy cũ: giữ IP, khóa WireGuard, port và route thủ công, thiết bị khác không phải quét lại QR. Đừng bật lại máy cũ.")); copy.onchange = () => { named.hidden = label.hidden = grant.hidden = Boolean(copy.value); }; if (old.length) named.before(from);
+  const answer = (button, approve) => busy(button, "Đang lưu…", async () => { const a = await call("approve", {id: r.id, approve, grant_all: tick.checked, ...(copy.value ? {restore: copy.value} : {label: title.value, wg_ip: ip.value === r.free ? "" : ip.value})}); done(approve ? copy.value ? `Đã duyệt. Máy mới thay cho ${a.wg_ip}.` : `Đã cấp ${a.wg_ip}. Máy đó sẽ tự tạo interface sau vài giây.` : "Đã từ chối yêu cầu."); last = ""; await requests(); await issued(); });
   yes.onclick = () => answer(yes, true); no.onclick = () => answer(no, false); actions.append(no, yes); box.append(actions); return box;
 }
 let editing = null;  // The device whose settings are shown in the form, or null for a new one.

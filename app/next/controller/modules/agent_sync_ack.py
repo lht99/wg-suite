@@ -8,6 +8,8 @@ import tempfile
 import threading
 import time
 
+import agent_backup
+import agent_password
 from modules import applied
 import settings
 import traffic
@@ -26,6 +28,19 @@ def canonical_routes(value):
     if len(parts) > 64:
         raise ValueError("too many AllowedIPs")
     return ",".join(sorted({str(ipaddress.ip_network(p.strip(), strict=True)) for p in parts}))
+
+
+def manual_routes(value):
+    """From version 114: networks that were set on that machine itself, or ValueError. Shown, never applied."""
+    if not isinstance(value, list) or len(value) > 64:
+        raise ValueError("invalid manual routes")
+    rows = []
+    for row in value:
+        if (not isinstance(row, dict) or set(row) != {"network", "peer", "state", "wanted", "detail"} or row["state"] not in ("on", "same", "other", "blocked", "gone", "waiting")
+                or not all(isinstance(v, str) and len(v) <= 300 and (not v or v.isprintable()) for v in row.values())):
+            raise ValueError("invalid manual route")
+        rows.append(dict(row, network=str(ipaddress.IPv4Network(row["network"])), peer=str(ipaddress.IPv4Address(row["peer"])), wanted=row["wanted"] and str(ipaddress.IPv4Address(row["wanted"]))))
+    return rows
 
 
 def remember_routes(old, observed, now):
@@ -146,6 +161,9 @@ def handle_ack(req):
         if wake is not None:  # From version 113: what became of a computer that was to be switched on.
             if not isinstance(wake, dict) or set(wake) != {"order", "problem"} or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in wake.values()):
                 return error
+        manual = req.get("manual")
+        if manual is not None:
+            manual = manual_routes(manual)
         _claim_nonce("ack:" + token + ":" + nonce, now)
         path = Path(target)
         with _REPORT_LOCK:
@@ -175,7 +193,7 @@ def handle_ack(req):
                     else:
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
-                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake)
+                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake, manual=manual or [])
                 if "address" not in req:
                     del record["address"]  # Not said, which is something else than None: the address is not set there.
                 # Agents that do not report AllowedIPs leave the remembered values alone.
@@ -192,6 +210,11 @@ def handle_ack(req):
                 print("ADDRESS ERROR", type(exc).__name__, flush=True)
         if peer_status:
             traffic.reported(ip, peers)
+            try:
+                agent_password.heard(session[1], req)
+                agent_backup.heard(session[1], req.get("restored"))
+            except Exception as exc:  # The next report says it again.
+                print("PASSWORD ERROR", type(exc).__name__, flush=True)
             try:
                 applied.watch(ip, old, record, now)
             except Exception as exc:  # A line in the log must never stop the reports.

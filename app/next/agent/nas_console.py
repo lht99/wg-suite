@@ -2,7 +2,6 @@
 import hmac
 from datetime import datetime, timedelta, timezone
 from html import escape
-import json
 import secrets
 import re
 import time
@@ -145,7 +144,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '<div id="live-update">' + update + '</div>'
         + '<section class="panel"><div class="head"><h2>Kết nối tới Controller</h2></div><div class="stats" id="live-link">'
         + '<div class="stat where"><small>Controller và VPS</small><div><span>Controller</span><b>' + e(link.get('address') or '—') + '</b></div><div><span>VPS</span><b>' + e(link.get('endpoint') or 'Không đi qua tunnel này') + '</b></div></div>'
-        + stat('Phiên bản Controller', link.get('version') or 'Chưa rõ (trước bản 87)')
+        + stat('Phiên bản Controller', link.get('version') or 'Chưa rõ')
         + stat('Trạng thái', server)
         + stat('Bắt tay với VPS', nas_chain.ago(max(0, time.time() - link['handshake'])) if link.get('handshake') else 'Chưa có')
         + stat('Máy này', '%s · %s' % (state.get('interface') or '—', link.get('wg_ip') or '—')) + '</div></section>'

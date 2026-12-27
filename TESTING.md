@@ -1,0 +1,63 @@
+# Kiểm thử
+
+Trang này ghi **cần thử gì** trước khi phát hành, **chạy thế nào**, và **việc còn lại**. Thêm tính năng thì thêm một dòng vào bảng và một bước vào kịch bản.
+
+## Chạy
+
+| Lệnh | Thử gì | Khoảng |
+|---|---|---|
+| `python -X utf8 tests/static.py` | Tên chưa khai báo, hàm đã bỏ mà còn chỗ gọi, script của trang hỏng, phần Windows chưa tạo lại | 5 giây |
+| `python -X utf8 -B tests/run.py` | Từng phần của Controller và agent | 1 phút |
+| `cd windows && python -X utf8 -B -m unittest discover tests` | Phần chỉ có trên Windows | 1 giây |
+| `python -X utf8 tests/system/run.py` | Cả hệ thống: chương trình thật của Controller, gateway và client, WireGuard giả | 4 phút |
+| `sudo bash tests/relay_netns.sh` | WireGuard và iptables thật, chỉ trên Linux | 1 phút |
+
+Chạy một kịch bản: `python -X utf8 tests/system/run.py nas routes`. Kịch bản lỗi thì thư mục `wg-suite-*` trong thư mục tạm được giữ lại, có log của từng máy.
+
+GitHub Actions chạy tất cả ở mỗi lần đẩy `main`. Gắn tag thì `release.yml` chạy lại tất cả trước, **đạt hết mới phát hành**.
+
+## Kịch bản cả hệ thống
+
+Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với gateway là NAS và là Windows.
+
+| Hàm | Tính năng được thử |
+|---|---|
+| `routes` | Route thủ công: thêm, xóa, nhập sai, Controller giao cùng dải, giao cho máy khác, lấy lại, khởi động lại agent, mất VPS, thời gian đồng bộ hai chiều |
+| `sign_in` | OTP của agent: bật, bắt buộc, đặt lại, tắt cho mọi máy; yêu cầu hỗ trợ bị từ chối và được duyệt; mật khẩu mới; không lộ mật khẩu trong log |
+| `copies` | Sao lưu agent: đã mã hóa, khôi phục cho agent đang chạy, máy mới thay máy cũ, chọn sai bản, máy cũ còn chạy |
+| `client` | Laptop Windows chỉ làm client: vào VPN, đổi dải, tạm khóa, tắt bật, tường lửa, OTP, đặt lại mật khẩu, mất VPS, khởi động lại, đổi IP, bị xóa |
+| `daily` | Thiết bị và QR, hạn dùng, chẩn đoán, đổi IP, WoL, nhật ký, sao lưu VPS, khóa riêng, port và IP của gateway, OTP và mật khẩu của Controller, mọi trang mở được |
+| `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
+| `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
+
+## Lỗi đã gặp và chỗ bắt được
+
+| Lỗi | Bài thử |
+|---|---|
+| Trang web không có khóa đăng ký trong biến môi trường nên mã hóa bằng khóa rỗng | `test_care.test_the_web_page_finds_the_registration_key`, `sign_in`, `copies` |
+| Import vòng giữa các module mới | mọi kịch bản; `tests/run.py` |
+| Dọn import làm mất tên mà module khác dùng | `static.py` |
+| API làm xong việc nhưng trả sai kiểu nên trang báo lỗi 500 | `copies` |
+| Windows: route tạo trước khi agent khởi động lại không gỡ được | `test_windows.test_route_of_an_earlier_run_is_still_removed` |
+| Windows: ghi đè file đang được đọc bị từ chối | `daily`, `client` |
+| Vừa đổi điện thoại thì mã OTP đúng vẫn bị từ chối | `test_manager.test_codes_of_a_phone`, `sign_in` |
+| Hai chương trình cùng mở một cổng web trên Windows | `suite.WebServer`, mọi kịch bản chạy song song |
+
+## Phải thử trên máy thật
+
+WireGuard giả không cho biết những việc này:
+
+- [ ] Route thủ công: máy Windows hoặc laptop mở được `11.11.11.11` sau NAS, và ngừng được khi xóa.
+- [ ] Bật máy từ xa (WoL): máy tính thật khởi động.
+- [ ] Quét QR OTP của agent bằng ứng dụng trên điện thoại.
+- [ ] Máy mới thay máy cũ: điện thoại nối lại mà không quét QR.
+- [ ] Tường lửa DSM và Windows Firewall, NetNat trên Windows.
+- [ ] Nút **Cập nhật** trên Windows từ bản trước.
+
+## Việc có thể làm tiếp
+
+- Route thủ công cho máy chỉ làm client.
+- Khai mạng LAN một lần cho mỗi gateway, thay cho sửa từng ô AllowedIPs.
+- Báo máy đã lên hay chưa sau khi bật từ xa; tìm máy trong LAN để khỏi gõ MAC; hẹn giờ bật.
+- Giới hạn thiết bị theo máy đích và port.
+- Đổi IP VPN của chính VPS.

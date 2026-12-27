@@ -105,6 +105,17 @@ class AckTests(unittest.TestCase):
         self.send([self.peer(P5, "100.100.100.5/32")]); before = self.routes()
         self.send([self.peer(P5)]); self.assertEqual(self.routes(), before)
 
+    def test_networks_set_by_hand(self):
+        row = {"network": "11.11.11.11/32", "peer": P5, "state": "other", "wanted": P6, "detail": ""}
+        self.assertEqual(self.send([self.peer(P5)], manual=[row]), "ok")
+        kept = lambda: json.loads(self.path.read_text())["reports"][IP]["manual"]
+        self.assertEqual(kept(), [row])
+        for bad in ({}, [5], [row] * 65, [{**row, "state": "x"}], [{**row, "network": "11.11.11.11/8"}], [{**row, "peer": "x"}], [{**row, "wanted": "x"}], [{**row, "detail": "a\nb"}], [{**row, "more": ""}], [{**row, "detail": 5}]):
+            self.assertEqual(self.send([self.peer(P5)], manual=bad), "error", bad)
+        self.assertEqual(kept(), [row])
+        self.assertEqual(self.send([self.peer(P5)]), "ok")  # An agent before 114.
+        self.assertEqual(kept(), [])
+
     def test_rejects_invalid_routes(self):
         for bad in ("", "x", "10.0.0.1/8", 5, None, ["10.0.0.0/8"], "1.1.1.1/32," * 200, ",".join(f"10.{i}.0.0/16" for i in range(65))):
             row = {**self.peer(P5), "allowed_ips": bad}

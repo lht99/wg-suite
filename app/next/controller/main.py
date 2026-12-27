@@ -54,6 +54,8 @@ import totp
 import traffic
 import version
 import wake
+import agent_backup
+import agent_password
 import wg_forward
 import wg_tunnel
 import windows_package
@@ -592,7 +594,7 @@ def requests():
             'vps_file': '[Peer]\nPublicKey = %s\nAllowedIPs = %s/32' % (item['public_key'], item['wg_ip']),
             'nas': '[Peer]\nPublicKey = %s\nEndpoint = %s:%d\nAllowedIPs = %s/32\nPersistentKeepalive = 25'
                    % (row['public_key'], data['public_host'], row['udp_port'], data['address'])}))
-    return {'move': mover.asked(), 'leaving': mover.frozen() and not mover.finished(), 'requests': result, 'changed': identities.changed(live) if live else []}
+    return {'move': mover.asked(), 'leaving': mover.frozen() and not mover.finished(), 'requests': result, 'backups': agent_backup.view(data) if any(r.get('can_restore') for r in result) else [], 'help': agent_password.waiting(config()) if config() else [], 'changed': identities.changed(live) if live else []}
 
 
 def approve(form):
@@ -600,9 +602,15 @@ def approve(form):
     waiting = next((r for r in agent_enroll.pending() if r['id'] == identifier), None)
     if waiting is None:
         raise Invalid('Yêu cầu đã hết hạn hoặc đã được xử lý.')
-    data, given = config(), ''
+    data, given, copy, asked = config(), '', form.get('restore') if accept else None, waiting['public_key']
+    if copy and (waiting['wg_ip'] or not waiting['can_restore'] or not str(copy).isdigit()):
+        raise Invalid('Máy này không nhận được bản sao lưu. Hãy cài bản mới trên máy đó rồi gửi lại yêu cầu.')
     try:
-        if accept and not waiting['wg_ip']:
+        if copy:
+            given, tunnel, key = agent_backup.for_new_machine(data, int(copy))
+            agent_enroll.assign(identifier, given, tunnel, key)
+            waiting = dict(waiting, wg_ip=given, public_key=key)
+        elif accept and not waiting['wg_ip']:
             given, tunnel = (peer_issue.for_client(data, waiting['public_key'], form) if waiting['client'] else
                              peer_issue.for_agent(data, waiting['public_key'], str(form.get('wg_ip') or '').strip()))
             agent_enroll.assign(identifier, given, tunnel)
@@ -610,15 +618,18 @@ def approve(form):
         agent_enroll.decide(identifier, accept, str(DB), form.get('grant_all') is not False)
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
         if given:
-            agent_enroll.unassign(identifier)
-            peer_removal.delete(data['interface'], given, waiting['public_key'])
+            agent_enroll.unassign(identifier, asked)
+            if not copy:  # That gateway was here before.
+                peer_removal.delete(data['interface'], given, asked)
         raise Invalid(str(exc)) from None if isinstance(exc, ValueError) else exc
     with closing(gateway_db.db()) as con, con:
         admin_api.Store.audit(con, 'agent_approved' if accept else 'agent_rejected', waiting['wg_ip'], {},
                               {'public_key': waiting['public_key'], 'source': waiting['source']})
     if accept and waiting['client']:
         remember_dns(form)
-    if accept and not waiting['client'] and str(form.get('label') or '').strip():
+    if copy:
+        audit('web_action', given, {'text': 'Máy mới nhận bản sao lưu và thay cho gateway %s' % given})
+    elif accept and not waiting['client'] and str(form.get('label') or '').strip():
         name_machine({'wg_ip': waiting['wg_ip'], 'public_key': waiting['public_key'], 'label': form['label']})
     return {'ok': True, 'wg_ip': waiting['wg_ip']}
 
@@ -686,8 +697,9 @@ def change_peer(form):
 def extras():
     """What the settings page shows of the parts that came with version 113."""
     data = config()
-    return {'log_days': care.log_days(data), 'backup': daily_backup.view(data), 'two_factor': bool(settings.read('settings.json')['auth'].get('totp')),
-            'keys': gateway_keys.view(data), 'wake': wake.view(data)}
+    with peer_issue.one_look():
+        return {'log_days': care.log_days(data), 'backup': daily_backup.view(data), 'two_factor': bool(settings.read('settings.json')['auth'].get('totp')),
+                'keys': gateway_keys.view(data), 'wake': wake.view(data), 'agent_otp': agent_password.pages(data), 'agent_backups': agent_backup.view(data)}
 
 
 def set_log_days(form):
@@ -747,6 +759,36 @@ def two_factor(form, source, named):
             raise Invalid('Yêu cầu không hợp lệ.')
     web_action('Đã %s đăng nhập hai lớp' % ('bật' if action == 'on' else 'tắt'))
     return {'two_factor': action == 'on'}
+
+
+def set_agent_otp(form):
+    with LOCK:
+        changed, line = agent_password.choose(config(), form.get('action'), form.get('wg_ip'), form.get('public_key'))
+        settings.write('settings.json', changed)
+    web_action(line)
+    return agent_password.pages(config())
+
+
+def restore_agent(form):
+    gateway = agent_backup.send_back(config(), form.get('id'))
+    audit('web_action', gateway['wg_ip'], {'text': 'Đã gửi bản sao lưu cài đặt về agent %s' % (gateway['label'] or gateway['wg_ip'])})
+    return {'agents': agent_backup.view(config())}
+
+
+def reset_agent(form):
+    """A new password for the page of an agent, what became of it, or no to somebody who asked for one."""
+    ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
+    if form.get('action') == 'state':
+        return {'state': agent_password.state(key, str(form.get('order') or ''))}
+    if form.get('action') == 'refuse':
+        agent_password.refuse(key)
+        audit('web_action', ip, {'text': 'Đã từ chối yêu cầu đặt lại mật khẩu agent của %s' % ip})
+        return {'ok': True}
+    if form.get('action') != 'reset':
+        raise Invalid('Yêu cầu không hợp lệ.')
+    result, name = agent_password.reset(config(), ip, key)
+    audit('web_action', ip, {'text': 'Đã gửi yêu cầu đặt lại mật khẩu trang agent của %s' % name})
+    return result
 
 
 def set_own_keys(form):
@@ -1342,7 +1384,7 @@ WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Contr
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
              '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface',
-             '/api/log-days': 'thời hạn nhật ký', '/api/daily-backup': 'tự sao lưu', '/api/backup-now': 'bản sao lưu', '/api/backup-file': 'bản sao lưu tải về', '/api/two-factor': 'đăng nhập hai lớp', '/api/own-keys': 'khóa riêng của gateway', '/api/wake': 'bật máy từ xa', '/api/device-limit': 'hạn dùng của thiết bị'}
+             '/api/log-days': 'thời hạn nhật ký', '/api/daily-backup': 'tự sao lưu', '/api/backup-now': 'bản sao lưu', '/api/backup-file': 'bản sao lưu tải về', '/api/two-factor': 'đăng nhập hai lớp', '/api/agent-password': 'mật khẩu của agent', '/api/agent-otp': 'yêu cầu hai lớp cho agent', '/api/agent-restore': 'khôi phục agent', '/api/own-keys': 'khóa riêng của gateway', '/api/wake': 'bật máy từ xa', '/api/device-limit': 'hạn dùng của thiết bị'}
 
 
 def told_settings(before, after):
@@ -1368,7 +1410,7 @@ INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
-                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/own-keys': set_own_keys, '/api/wake': wake_machine, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
+                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/own-keys': set_own_keys, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
 
 
 @functools.lru_cache(None)  # The files of an image do not change while it runs.
@@ -1852,7 +1894,6 @@ def run():
                                                            DATA / 'controller-agent-acks.json', STOPPING), daemon=True).start()
     threading.Thread(target=watch_firewall, daemon=True).start()
     threading.Thread(target=take_care, daemon=True).start()
-    suite.watch(healthy, STOPPING)
     while not STOPPING.is_set():
         server = open_web(port)
 

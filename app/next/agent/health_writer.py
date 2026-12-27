@@ -1,9 +1,10 @@
 """Atomically publish health, coalescing unchanged updates."""
 import json
-import os
 from pathlib import Path
 import threading
 import time
+
+import suite
 
 
 class HealthWriter:
@@ -27,6 +28,6 @@ class HealthWriter:
             data = dict(fields, updated_at=int(self.wall()))
             temp = self.directory / 'health.tmp'
             temp.write_text(json.dumps(data), encoding='utf-8')
-            os.replace(temp, self.directory / 'health.json')
+            suite.put_in_place(temp, self.directory / 'health.json')
             self.fingerprint, self.last_write = fingerprint, now
             return True

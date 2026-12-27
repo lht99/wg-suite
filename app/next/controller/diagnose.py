@@ -1,12 +1,10 @@
 """Why does this machine not connect? Looks at every part of its way with what the Controller already knows. Changes nothing."""
 from contextlib import closing
-import ipaddress
 import time
 
 import device_limit
 import gateway_address
 import gateway_port
-import host
 from modules.gateway_db import db_readonly
 import peer_issue
 from settings import Invalid
@@ -108,8 +106,8 @@ def as_device(data, ip, key, health, kept, step, reached):
         return step('Quyền trên gateway', False, 'Thiết bị chưa được cấp quyền trên %s. Mở Sửa quyền ở mục Thiết bị.' % name)
     if route and route['problem']:
         step('Gateway nhận thiết bị', False, 'Agent báo: ' + route['problem'])
-    elif route and route['state'] in ('match', 'waiting'):
-        step('Gateway nhận thiết bị', True, 'Đã có trên gateway' if route['state'] == 'match' else 'Gateway đang nhận, đợi vài giây')
+    elif route and route['state'] in ('match', 'manual', 'waiting'):
+        step('Gateway nhận thiết bị', True, 'Đã có trên gateway' if route['state'] != 'waiting' else 'Gateway đang nhận, đợi vài giây')
     elif route and route['state'] in ('different', 'absent'):
         step('Gateway nhận thiết bị', False, 'Gateway chưa dùng đúng cấu hình đã lưu. Xem trang agent của nó.')
     else:

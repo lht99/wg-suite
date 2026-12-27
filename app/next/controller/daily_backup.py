@@ -4,10 +4,8 @@ The files are as readable as the database beside them: for the owner of this fol
 password, so that they still help when settings.json is lost. What is downloaded gets the password that is typed then.
 The installation page takes either kind.
 """
-from datetime import datetime
 import os
 import re
-import sqlite3
 import subprocess
 
 import mover

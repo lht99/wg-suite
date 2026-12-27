@@ -5,7 +5,7 @@ import ipaddress
 import subprocess
 
 from modules.gateway_db import address_orders, db_readonly
-from wgenv import DB, INTERFACE, NETWORK  # noqa: F401 - DB is used by the writer.
+from wgenv import INTERFACE, NETWORK  # noqa: F401 - DB is used by the writer.
 
 
 def wg_field(name):

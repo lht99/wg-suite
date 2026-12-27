@@ -58,12 +58,12 @@
   const addressPart = number => [number + ". Đổi IP, đổi port", "address", [
     p("Mọi máy đổi IP từ **Controller**: mục **Thiết bị** → **Đổi IP** ở dòng của máy đó, hoặc trong **Khác**. Quyền và tên được giữ, IP mới phải còn trống trong dải VPN."),
     table(["Máy", "Sau khi đổi IP"], [
-      ["NAS, gateway Windows", "Agent tự đổi. Cần agent bản 107 trở lên, interface do agent tạo. Xem kết quả ở mục **Gateway**"],
+      ["NAS, gateway Windows", "Agent tự đổi, nếu interface do agent tạo. Xem kết quả ở mục **Gateway**"],
       ["Laptop Windows chế độ client", "Tự đổi theo, có thể mất khoảng 10 giây"],
       ["Điện thoại, máy dùng QR hoặc file", "Mất kết nối cho tới khi **quét lại QR** hoặc tải lại config"],
       ["Thiết bị không lưu config trên VPS", "Tự sửa dòng `Address` trên thiết bị đó"]]),
     p("Gateway đổi IP thì điện thoại nên quét lại QR. Bắt buộc quét lại nếu DNS của nó là IP cũ của gateway."),
-    p("**Đổi port UDP của gateway**: mục **Gateway** → **Đổi port UDP**, cần agent bản 106 trở lên. Router có chuyển tiếp port cũ thì phải sửa cả ở router."),
+    p("**Đổi port UDP của gateway**: mục **Gateway** → **Đổi port UDP**. Router có chuyển tiếp port cũ thì phải sửa cả ở router."),
     p("**Port UDP của thiết bị**: khi thêm hoặc sửa thiết bị, mở phần Tùy chọn. Để trống thì ứng dụng WireGuard tự chọn."),
     note("Đổi IP hoặc port mà agent không liên lạc được với Controller thì sau khoảng 2 phút nó tự quay về giá trị cũ, và mục Gateway ghi lý do. Lần đầu nên làm khi bạn đang ở cùng mạng với máy đó.")]];
   const relayPart = number => [number + ". Cho các máy tới được nhau", "relay", [
@@ -79,11 +79,24 @@
     "Phiên đăng nhập hết hạn sau 12 giờ. Dùng máy chung thì bấm **Đăng xuất**.", "Sai mật khẩu 5 lần thì địa chỉ đó bị khóa một phút."),
     h("Quên mật khẩu"), p(reset === DOCKER_RESET ? "Đăng nhập SSH vào máy đó, chạy lệnh này, thay TEN bằng tên container (xem bằng `sudo docker ps`):" : "Mở PowerShell bằng **Run as administrator** rồi chạy:"), cmd(reset),
     p("Lệnh in ra mật khẩu mới, đồng thời tắt đăng nhập hai lớp. Thiết bị, khóa và cài đặt được giữ nguyên. Đăng nhập xong hãy đổi mật khẩu."),
-    ...(role === "controller" ? [h("Đăng nhập hai lớp"), p("Cài đặt → Tài khoản → **Bật đăng nhập hai lớp**, quét mã bằng ứng dụng xác thực trên điện thoại (Google Authenticator, Microsoft Authenticator, Aegis…). Từ đó, đăng nhập cần cả mật khẩu và mã 6 số. Nên bật khi trang mở ra Internet.")] : []),
+    ...(role === "controller" ? [h("Đăng nhập hai lớp"), p("Cài đặt → Tài khoản → **Bật đăng nhập hai lớp**, quét mã bằng ứng dụng xác thực trên điện thoại (Google Authenticator, Microsoft Authenticator, Aegis…). Từ đó, đăng nhập cần cả mật khẩu và mã 6 số. Nên bật khi trang mở ra Internet.")] : [h("Đăng nhập hai lớp (OTP)"), p("Không bắt buộc, mặc định tắt. Trang **Tất cả interface** → **Tài khoản** → **Đăng nhập hai lớp**: nhập mật khẩu, quét QR, nhập mã 6 số. Tắt cũng ở đó. Controller có thể bắt buộc cho mọi agent."), h("Nhờ Controller"), p("Ở trang đăng nhập, mở **Quên mật khẩu hoặc mất điện thoại?** và gửi yêu cầu. Trên Controller, so mã rồi duyệt: mật khẩu mới hiện ở đó.")]),
     warn("Đừng xóa thư mục dữ liệu để làm lại tài khoản: khóa và danh sách thiết bị cũng mất theo.")]];
   const eventsPart = number => [number + ". Xem nhật ký", "events", [points("**Sự kiện đáng chú ý** ở Tổng quan: tối đa 5 dòng mới nhất, gồm lỗi, thêm hoặc gỡ thiết bị và thao tác của bạn. Trống nghĩa là không có gì cần xử lý.", "**Nhật ký đầy đủ** ngay bên dưới: bấm để mở 100 dòng gần nhất, kể cả các dòng lặp lại hằng ngày.", "**Thời hạn**: tab Cài đặt của interface, mục Nhật ký. Giữ 7 ngày, 30 ngày hoặc 6 tháng, hoặc xóa ngay.")]];
+  // What there is and where to click, one line each.
+  const FEATURES = {
+    controller: [["Thêm điện thoại, máy tính", "**Thiết bị** → **Thêm thiết bị**, quét QR"], ["Sửa, đổi IP, tạm khóa, chia sẻ link", "**Thiết bị** → nút trên dòng của máy, hoặc **Khác**"], ["Cho một dải mạng đi qua một máy", "**Thiết bị** → **Quyền** ở máy có dải đó, sửa AllowedIPs. Dòng bên dưới ghi agent đã áp dụng hay đã có rule thủ công"],
+      ["Thêm NAS hoặc máy Windows", "Gửi yêu cầu từ agent, rồi **Gateway** → **Chờ duyệt**"], ["Bật máy tính đang tắt (WoL)", "**Thiết bị** → **Bật máy (WoL)** ở dòng của gateway, chọn máy"], ["Chẩn đoán, lưu lượng, hạn dùng", "**Thiết bị** → **Khác**"],
+      ["Agent quên mật khẩu, mất điện thoại", "**Thiết bị** → **Khác** → **Mật khẩu, OTP agent**. Agent tự gửi yêu cầu thì duyệt ở **Gateway** → **Chờ duyệt**"], ["Bắt buộc hoặc tắt OTP trên mọi agent", "**Gateway** → **Đăng nhập hai lớp trên agent**"], ["Sao lưu và khôi phục agent", "**Gateway** → **Sao lưu agent**"],
+      ["Sao lưu, chuyển VPS", "**Cài đặt** → **Sao lưu và chuyển VPS**"], ["OTP và mật khẩu của trang này", "**Cài đặt** → **Tài khoản**"], ["Khóa riêng cho từng gateway, nhật ký, bản mới", "**Cài đặt**"]],
+    agent: [["Xem trạng thái và nhật ký", "**Tổng quan** của interface"], ["Cho một dải mạng đi qua một máy, không cần Controller", "Tab **Cài đặt** → **Route thủ công**"], ["Đổi port, keepalive, địa chỉ VPS", "Trang **Tất cả interface** → **Port, keepalive và địa chỉ VPS**"], ["Bật, tắt OTP; đổi mật khẩu", "Trang **Tất cả interface** → **Tài khoản**"],
+      ["Quên mật khẩu, mất điện thoại", "Trang đăng nhập → **Quên mật khẩu hoặc mất điện thoại?** → **Gửi yêu cầu hỗ trợ**"], ["Thay máy hỏng bằng máy mới", "Máy mới: **Tạo interface mới**, gửi yêu cầu. Trên Controller chọn bản sao lưu của máy cũ lúc duyệt"], ["Dùng Controller khác", "Tab **Cài đặt** → **Đổi Controller**"]]};
+  const featurePart = side => ["Tính năng và cách dùng", "features", [table(["Muốn", "Bấm ở đâu"], FEATURES[side])]];
+  const manualPart = number => [number + ". Route thủ công", "manual", [
+    p("Ví dụ muốn vào `11.11.11.11` nằm sau NAS mà không cần sửa trên Controller:"), steps("Mở tab **Cài đặt** của interface, mục **Route thủ công**.", "Nhập `11.11.11.11` hoặc cả dải `11.11.11.0/24`, chọn máy mà dải đi qua, bấm **Thêm**.", "Dòng bên dưới ghi **Đang dùng** là xong. Muốn bỏ thì bấm **Xóa**."),
+    points("Route có hiệu lực ngay, cả khi mất kết nối tới VPS, và chỉ lưu trên máy này.", "Controller giao cùng dải cho máy khác: route thủ công được giữ, Controller hiện **đã có rule thủ công**.", "Không đặt được dải trùng với mạng LAN của chính máy này, mạng VPN, hoặc địa chỉ công khai của một máy trong VPN."),
+    note("Máy được chọn phải tới được dải đó. Ở máy chỉ làm client, dải mạng được chọn trên Controller: **Thiết bị** → **Sửa**.")]];
   const GUIDES = {
-    controller: v => [
+    controller: v => [featurePart("controller"),
       ["1. Lấy mã cài đặt", "code", [
         p("Lần đầu mở web, trang hỏi mã 8 số. Mã nằm trong log của container, để chứng minh bạn là chủ máy."),
         h("Cách 1: dòng lệnh"), p("Đăng nhập SSH vào VPS rồi dán lệnh này. Kết quả là đường link, 8 số cuối là mã."), cmd(FIND_CODE(v.web)),
@@ -116,25 +129,25 @@
       addressPart(7), relayPart(8), accountPart(9, "Cài đặt → Tài khoản"),
       ["10. Theo dõi và chăm sóc thiết bị", "watch", [
         p("Ở mục **Thiết bị**, bấm **Khác** trên dòng của máy:"),
-        points("**Chẩn đoán**: kiểm tra từng chặng và nói máy đang vướng ở đâu.", "**Lưu lượng**: biểu đồ 30 ngày, gồm cả phần đi thẳng tới gateway. Bắt đầu ghi từ bản 113.", "**Hạn dùng**: hết ngày đã chọn thì thiết bị tự bị tạm khóa. Đặt ngày mới là dùng lại được, không cần quét QR.", "Báo **hai máy dùng chung config**: tạo thêm một thiết bị và dùng QR riêng cho máy thứ hai."),
-        h("Bật máy từ xa"), steps("Bật Wake-on-LAN trong BIOS và trong card mạng của máy cần bật. Máy phải cắm dây mạng.", "Mục **Gateway** → **Bật máy từ xa** → **Thêm máy**: nhập tên, địa chỉ MAC và chọn gateway ở cùng mạng LAN.", "Bấm **Bật máy**. Gateway phải từ bản 113."),
+        points("**Chẩn đoán**: kiểm tra từng chặng và nói máy đang vướng ở đâu.", "**Lưu lượng**: biểu đồ 30 ngày, gồm cả phần đi thẳng tới gateway.", "**Hạn dùng**: hết ngày đã chọn thì thiết bị tự bị tạm khóa. Đặt ngày mới là dùng lại được, không cần quét QR.", "Báo **hai máy dùng chung config**: tạo thêm một thiết bị và dùng QR riêng cho máy thứ hai."),
+        h("Bật máy từ xa (WoL)"), steps("Bật Wake-on-LAN trong BIOS và trong card mạng của máy cần bật. Máy phải cắm dây mạng.", "Mục **Thiết bị**, ở dòng của gateway cùng mạng LAN, bấm **Bật máy (WoL)**. Lần đầu nhập tên và địa chỉ MAC.", "Chọn máy rồi bấm **Bật**."),
         note("“Đã gửi tín hiệu bật” nghĩa là gateway đã phát tín hiệu, không có nghĩa là máy đã khởi động: Wake-on-LAN không có trả lời.")]],
       ["11. Sao lưu, nâng cấp, chuyển VPS", "care", [
-        points("**Tự sao lưu**: VPS tự tạo một bản mỗi ngày trong thư mục dữ liệu, mục `backups`, mặc định giữ 7 bản. Các bản này không có mật khẩu và mất theo nếu ổ đĩa VPS hỏng, nên thỉnh thoảng hãy bấm **Tải về**.", "**Nhật ký**: Cài đặt → Nhật ký, giữ 7 ngày, 30 ngày hoặc 6 tháng.", "**Sao lưu**: Cài đặt → Sao lưu và chuyển VPS. Dùng để khôi phục khi VPS hỏng. File có mật khẩu và chứa khóa, giữ ở nơi an toàn.", "**Nâng cấp**: Cài đặt → Phiên bản cho biết GitHub và Docker Hub có bản mới không. Có thì sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật. Giữ nguyên thư mục gắn vào `/state`. Nâng VPS trước, agent sau.", "**Nâng agent**: trang agent tự báo khi có bản mới. NAS sửa dòng `image` như VPS. Windows: bấm **Cập nhật** ở Tổng quan của agent. Bản 104 không có nút này: tạo gói ở mục **Gateway** rồi chạy `Install.cmd`.", "**Chuyển VPS**: xem mục riêng bên dưới.", "**Quản lý interface khác trên cùng VPS**: Cài đặt → Interface → **Ngừng quản lý interface này**. Tải bản sao lưu, gõ XOA; dữ liệu cũ bị xóa và trang quay về bước chọn interface.")]],
+        points("**Tự sao lưu**: VPS tự tạo một bản mỗi ngày trong thư mục dữ liệu, mục `backups`, mặc định giữ 7 bản. Các bản này không có mật khẩu và mất theo nếu ổ đĩa VPS hỏng, nên thỉnh thoảng hãy bấm **Tải về**.", "**Nhật ký**: Cài đặt → Nhật ký, giữ 7 ngày, 30 ngày hoặc 6 tháng.", "**Sao lưu**: Cài đặt → Sao lưu và chuyển VPS. Dùng để khôi phục khi VPS hỏng. File có mật khẩu và chứa khóa, giữ ở nơi an toàn.", "**Sao lưu agent**: mỗi gateway tự gửi bản sao lưu lên đây, xem ở **Gateway** → **Sao lưu agent**. Khôi phục cài đặt cho agent đang chạy bằng một nút. Thay máy: gửi yêu cầu từ máy mới, chọn bản của máy cũ lúc duyệt; IP, khóa, port và route thủ công được giữ nên thiết bị không phải quét lại QR.", "**Nâng cấp**: Cài đặt → Phiên bản cho biết GitHub và Docker Hub có bản mới không. Có thì sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật. Giữ nguyên thư mục gắn vào `/state`. Nâng VPS trước, agent sau.", "**Nâng agent**: trang agent tự báo khi có bản mới. NAS sửa dòng `image` như VPS. Windows: bấm **Cập nhật** ở Tổng quan của agent.", "**Chuyển VPS**: xem mục riêng bên dưới.", "**Quản lý interface khác trên cùng VPS**: Cài đặt → Interface → **Ngừng quản lý interface này**. Tải bản sao lưu, gõ XOA; dữ liệu cũ bị xóa và trang quay về bước chọn interface.")]],
       ["12. Chuyển sang VPS khác", "move", [steps("VPS cũ: **Cài đặt** → **Sao lưu và chuyển VPS** → **Tạo mã chuyển**, sao chép mã.", "VPS mới: cài cùng bản, tạo tài khoản, ở trang cài dán mã rồi bấm **Đọc từ VPS cũ**. Không cần tải file.", "Địa chỉ và port đã điền sẵn, bấm **Nhận chuyển từ VPS cũ**. Trang hiện port nào còn đóng và cách mở.", "VPS cũ: so mã, bấm **Mã khớp, đồng ý chuyển**. VPS cũ kiểm tra địa chỉ, hai port và interface của VPS mới, hiện từng kết quả; còn mục ✗ thì chưa đồng ý được.", "VPS mới nhận dữ liệu mới nhất rồi chạy. NAS và Windows tự đổi địa chỉ; máy nào không nối được sẽ quay về VPS cũ và thử lại.", "Khi mọi máy đã sang, bấm **Kết thúc trên VPS này** ở VPS cũ.", "Muốn dùng VPS cũ vào việc khác: ở đó bấm **Xóa dữ liệu và quản lý interface khác**, gõ XOA. Interface và dữ liệu cũ bị xóa hẳn, trang quay về bước chọn interface có sẵn hoặc tạo mới."),
-        points("Agent phải từ bản 88. Agent cũ hơn: sửa tay ở **Port, keepalive và địa chỉ VPS** trên máy đó.", "Chuyển dở vì port chưa mở: mở port rồi bấm **Kiểm tra lại**. Muốn bỏ, bấm **Xóa trạng thái chuyển** trên từng VPS. VPS mới đã nhận dữ liệu mà lỗi: ở đó mở **Chuyển bị lỗi? Hủy và chuyển lại từ đầu**. Đã đồng ý mà VPS mới chưa chạy, bấm **Làm lại từ bước kiểm tra** trên VPS cũ, dùng lại được mã cũ.", "Điện thoại, máy tính phải quét lại QR nếu config ghi IP. Nếu ghi tên miền, trỏ DNS sang VPS mới rồi tắt bật lại tunnel."),
+        points("Chuyển dở vì port chưa mở: mở port rồi bấm **Kiểm tra lại**. Muốn bỏ, bấm **Xóa trạng thái chuyển** trên từng VPS. VPS mới đã nhận dữ liệu mà lỗi: ở đó mở **Chuyển bị lỗi? Hủy và chuyển lại từ đầu**. Đã đồng ý mà VPS mới chưa chạy, bấm **Làm lại từ bước kiểm tra** trên VPS cũ, dùng lại được mã cũ.", "Điện thoại, máy tính phải quét lại QR nếu config ghi IP. Nếu ghi tên miền, trỏ DNS sang VPS mới rồi tắt bật lại tunnel."),
         warn("Đừng bật lại VPS cũ sau khi kết thúc: hai máy trùng khóa sẽ giành kết nối của nhau.")]],
       ["13. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Thiết bị không bắt tay với VPS", `UDP ${v.udp} chưa mở, hoặc config có địa chỉ VPS cũ`, "Làm mục 3, rồi mở lại QR"],
         ["Agent báo không tới được Controller", `TCP ${v.sync} chưa mở`, "Mở ở cả hai lớp trong mục 3, thử bằng Test-NetConnection"],
         ["Có bắt tay với NAS nhưng không vào được mạng", "Tường lửa của NAS chặn dải VPN", `Cho phép \`${v.network}\` trên NAS`],
         ["Đèn VPS xanh, đèn NAS tắt", "Hai bên chưa nối thẳng được qua router", "Chuyển tiếp port UDP của NAS trên router, xem hướng dẫn NAS"],
-        ["Nút Đổi IP của gateway bị mờ", "Agent cũ hơn bản 107, chưa báo về, hoặc interface không do agent tạo", "Đọc lý do ngay dưới tên máy ở mục Gateway; thường là nâng agent"],
+        ["Nút Đổi IP của gateway bị mờ", "Agent chưa báo về, hoặc interface không do agent tạo", "Đọc lý do ngay dưới tên máy ở mục Gateway"],
         ["Gateway đổi IP rồi quay về IP cũ", "Agent không tới được Controller bằng IP mới", "Xem lý do ở mục Gateway, kiểm tra đồng bộ rồi thử lại"],
         ["Đổi IP hoặc sửa xong, điện thoại mất kết nối", "Điện thoại còn dùng config cũ", "Mở QR ở mục Thiết bị rồi quét lại"],
         ["Tên miền này chưa được cho phép", "Tên miền chưa có trong cài đặt", "Thêm vào `WEB_HOSTS` trong stack"],
         ["Trang hỏi mã cài đặt dù đã cài", "Stack đang gắn thư mục dữ liệu khác", "Đừng cài lại. Sửa dòng volume về thư mục cũ"]])]]],
-    nas: v => [
+    nas: v => [featurePart("agent"),
       ["1. Lấy mã cài đặt", "code", [
         p("Lần đầu mở web, trang hỏi mã 8 số nằm trong log của container."),
         h("Cách 1: dòng lệnh"), p("Bật SSH trong DSM (Bảng điều khiển → Thiết bị đầu cuối & SNMP), đăng nhập rồi dán lệnh này. 8 số cuối là mã."), cmd(FIND_CODE(data.role === "nas" ? data.web.port : 44350)),
@@ -153,15 +166,15 @@
         steps(`Trong router, thêm chuyển tiếp port (Port Forwarding): **UDP ${v.listen || "port UDP của interface"}** → IP LAN của NAS${v.lan && data.role === "nas" ? ` \`${v.lan}\`` : ""}, cùng số port.`, "Đặt IP LAN của NAS cố định trong router.", "Trong ứng dụng WireGuard trên thiết bị, sửa **Endpoint** của peer NAS thành IP công khai của nhà và port đó."),
         note("Nếu IP WAN trong router khác IP mà trang như whatismyip hiện ra, nhà mạng đang dùng chung IP (CGNAT). Chuyển tiếp port sẽ không có tác dụng; hãy xin nhà mạng cấp IP công khai.")]],
       ["5. Kiểm tra chuyển tiếp gói tin", "forward", [p("Trên NAS, kết quả phải là 1:"), cmd("cat /proc/sys/net/ipv4/ip_forward"), p("DSM thường tự bật khi có Docker. Rule forward và NAT của interface do agent tạo được thêm tự động.")]],
-      addressPart(6), relayPart(7), accountPart(8, "trang Tất cả interface, mục Tài khoản ở cuối trang"), eventsPart(9),
-      ["10. Nâng cấp", "care", [points("Nâng VPS trước. **Tổng quan** của agent sẽ hiện có bản mới.", "Sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật.", "Giữ nguyên thư mục gắn vào `/state`: khóa và cài đặt nằm ở đó.", "Tunnel vẫn chạy trong lúc container dừng.")]],
-      ["11. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
+      manualPart(6), addressPart(7), relayPart(8), accountPart(9, "trang Tất cả interface, mục Tài khoản ở cuối trang"), eventsPart(10),
+      ["11. Nâng cấp", "care", [points("Nâng VPS trước. **Tổng quan** của agent sẽ hiện có bản mới.", "Sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật.", "Giữ nguyên thư mục gắn vào `/state`: khóa và cài đặt nằm ở đó.", "Tunnel vẫn chạy trong lúc container dừng.")]],
+      ["12. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Controller: không kết nối được", `VPS chưa mở TCP ${v.sync}, hoặc tunnel tới VPS mất`, "Thử lệnh ở mục 2, xem Bắt tay với VPS ở Tổng quan"],
         ["Danh sách từ Controller trống", "VPS chưa cấp thiết bị nào cho máy này", "Trên VPS: Thiết bị → Quyền"],
         ["Có bắt tay, chỉ nhận được vài trăm byte", "Tường lửa DSM chặn dải VPN", "Làm mục 3"],
         ["Mở được IP, không mở được tên miền", "DNS của thiết bị không trả lời qua VPN", "Kiểm tra máy DNS cho phép dải VPN, hoặc đổi DNS sang 1.1.1.1"],
         ["VPS đổi IP", "Tunnel còn trỏ địa chỉ cũ", "Trang agent → Port, keepalive và địa chỉ VPS"]])]]],
-    windows: v => [
+    windows: v => [featurePart("agent"),
       ["1. Cài và lấy mã", "code", [
         steps("Cài WireGuard từ wireguard.com và Python 64-bit từ python.org.", "Tải gói trên web VPS: **Gateway** → **Tạo gói Windows**. Giải nén cả file zip ra một thư mục.", "Bấm chuột phải `Install.cmd` → **Run as administrator**.", "Cửa sổ cài hiện đường link kèm mã. Bấm shortcut **WG Agent** trên desktop, hoặc chép link vào trình duyệt."),
         p("Lỡ đóng cửa sổ: mở PowerShell bằng quyền Administrator và chạy lệnh này; 8 số cuối là mã."), cmd('Select-String -Path "$env:ProgramData\\WG-Agent\\logs\\agent.log" -Pattern "#ma=" | Select-Object -Last 1 -ExpandProperty Line')]],
@@ -180,9 +193,9 @@
         steps("Trên trang agent, chọn **Chỉ làm client**, nhập địa chỉ VPS rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt."),
         points("Sửa máy này trên Controller thì nó tự đổi theo, không cần QR.", "Trang agent có nút bật, tắt và gỡ VPN.", "**Cho máy khác vào** mở tường lửa Windows của máy này cho dải VPN, ví dụ để Remote Desktop.", "Controller tạm khóa hoặc xóa máy này thì VPN tự tắt."),
         note("Trước bản 111, Controller nhận nhầm máy client thành gateway nên không vào được. Gặp vậy thì nâng VPS, xóa máy đó trên Controller rồi gửi lại yêu cầu.")]],
-      addressPart(6), relayPart(7), accountPart(8, "trang Tất cả interface, mục Tài khoản ở cuối trang", '& "$env:ProgramFiles\\WG Agent\\python\\python.exe" -X utf8 -B "$env:ProgramFiles\\WG Agent\\app\\reset_password.py"'), eventsPart(9),
-      ["10. Nâng cấp và gỡ", "care", [points("**Nâng cấp**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan. Hoặc chạy `Install.cmd` của gói mới. Khóa và cài đặt được giữ.", "**Gỡ**: chạy `Uninstall.cmd` trong `C:\\Program Files\\WG Agent`. Thêm `-RemoveData` để xóa cả khóa.")]],
-      ["11. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
+      manualPart(6), addressPart(7), relayPart(8), accountPart(9, "trang Tất cả interface, mục Tài khoản ở cuối trang", '& "$env:ProgramFiles\\WG Agent\\python\\python.exe" -X utf8 -B "$env:ProgramFiles\\WG Agent\\app\\reset_password.py"'), eventsPart(10),
+      ["11. Nâng cấp và gỡ", "care", [points("**Nâng cấp**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan. Hoặc chạy `Install.cmd` của gói mới. Khóa và cài đặt được giữ.", "**Gỡ**: chạy `Uninstall.cmd` trong `C:\\Program Files\\WG Agent`. Thêm `-RemoveData` để xóa cả khóa.")]],
+      ["12. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Không mở được trang", "Agent chưa chạy", "Task Scheduler → WG-Agent → Run, rồi xem file log"],
         ["Không bắt tay được", "Port UDP bị chặn", "Làm mục 3"],
         ["Controller: không kết nối được", `VPS chưa mở TCP ${v.sync}, hoặc tunnel tới VPS mất`, "Thử lệnh ở mục 2"],

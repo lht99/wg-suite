@@ -50,17 +50,19 @@ class RouteReportTests(unittest.TestCase):
         self.assertEqual(self.sent[0]['peers'], [{'wg_ip': '100.100.100.5', 'handshake': 7, 'rx_bytes': 1,
                                                   'tx_bytes': 2, 'allowed_ips': '10.0.0.0/8,100.100.100.5/32'}])
 
-    def test_old_controller_gets_old_format_then_retry(self):
-        clock = [1000.0]
-        with self.controller(lambda routes: not routes), patch.object(self.agent.time, 'monotonic', lambda: clock[0]):
-            self.assertTrue(self.agent.report_peer_status()); self.assertEqual(len(self.sent), 2)
-            self.assertNotEqual(self.sent[0]['nonce'], self.sent[1]['nonce'])
-            self.agent.report_peer_status(); self.assertEqual(len(self.sent), 3)
-            self.assertNotIn('allowed_ips', self.sent[-1]['peers'][0])
-            clock[0] += 601
-            self.agent.report_peer_status(); self.assertIn('allowed_ips', self.sent[3]['peers'][0])
-
-    def test_other_failures_do_not_disable_routes(self):
+    def test_refused_report(self):
         with self.controller(lambda routes: False):
             self.assertFalse(self.agent.report_peer_status())
-        self.assertIsNone(self.agent._ROUTES_REJECTED_AT)
+
+    def test_networks_set_by_hand_are_said_apart(self):
+        self.agent.own_networks = lambda: {K[0]: {'10.0.0.0/8'}}
+        self.agent.manual_report = lambda: ['row']
+        for version, there in (('113', False), ('114', True)):
+            self.agent.CONTROLLER['version'] = version
+            with self.controller(lambda routes: True):
+                self.assertTrue(self.agent.report_peer_status())
+            self.assertEqual((self.sent[-1]['peers'][0]['allowed_ips'], 'manual' in self.sent[-1]), ('100.100.100.5/32', there))
+
+
+if __name__ == '__main__':
+    unittest.main()
