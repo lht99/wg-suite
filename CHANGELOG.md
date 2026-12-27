@@ -1,5 +1,9 @@
 # Thay đổi
 
+## 110
+
+- Máy và thiết bị đang có kết nối nay ghi **Đã kết nối** thay cho “Đang kết nối”, trên trang Controller và trang agent, để không nhầm với đang chờ kết nối.
+
 ## 109
 
 - **Đổi IP cho mọi máy trên Controller**: mục Thiết bị, mỗi dòng có nút **Đổi IP**, kể cả thiết bị và gateway được thêm ở nơi khác như WGDashboard. Quyền và tên được giữ.

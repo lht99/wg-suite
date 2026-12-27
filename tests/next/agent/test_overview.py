@@ -7,7 +7,7 @@ import nas_tabs
 class OverviewTests(unittest.TestCase):
     def test_overview_contains_status_controls_and_interface_selector(self):
         page = nas_console.page({'interface': 'wg5', 'server_connection': {}}, [], [], False, 'active').decode()
-        for value in ('Kết nối Controller', 'Thiết bị đang kết nối', 'wg-interface', 'data-current="wg5"',
+        for value in ('Kết nối Controller', 'Thiết bị đã kết nối', 'wg-interface', 'data-current="wg5"',
                       'data-agent="debug"', '/api/v1/interfaces', '/console/peers?interface='):
             self.assertIn(value, page)
 

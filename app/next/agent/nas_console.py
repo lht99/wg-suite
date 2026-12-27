@@ -112,7 +112,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
     server = ('Chưa xác nhận' if not attempt or not 0 <= time.time() - attempt <= connection.get('max_age', 120)
               else 'Đã kết nối' if connection.get('ok') else 'Lỗi kết nối / xác thực')
     cards += stat('Kết nối Controller', server)
-    cards += stat('Thiết bị đang kết nối', sum(bool(p.get('connected')) for p in peers) if isinstance(peers, list) else '—')
+    cards += stat('Thiết bị đã kết nối', sum(bool(p.get('connected')) for p in peers) if isinstance(peers, list) else '—')
     for key, label in (('updated_at', 'Cập nhật'), ('export_observed_at', 'Nhận danh sách lúc'), ('step', 'Bước'), ('error', 'Lỗi')):
         if state.get(key):
             cards += stat(label, timestamp(state[key]) if key.endswith('_at') else state[key])
@@ -143,7 +143,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + CSS + traffic.CSS + nas_chain.CSS + '''</style></head><body><main><header><div><small>NAS · Gateway</small><h1>Tổng quan</h1></div>
 ''' + '<span class="pill">Phiên bản ' + e(version.VERSION.replace('-win', '')) + '</span></header>'
         + '<div id="live-update">' + update + '</div>'
-        + '<section class="panel"><div class="head"><h2>Đang kết nối tới Controller</h2></div><div class="stats" id="live-link">'
+        + '<section class="panel"><div class="head"><h2>Kết nối tới Controller</h2></div><div class="stats" id="live-link">'
         + '<div class="stat where"><small>Controller và VPS</small><div><span>Controller</span><b>' + e(link.get('address') or '—') + '</b></div><div><span>VPS</span><b>' + e(link.get('endpoint') or 'Không đi qua tunnel này') + '</b></div></div>'
         + stat('Phiên bản Controller', link.get('version') or 'Chưa rõ (trước bản 87)')
         + stat('Trạng thái', server)
@@ -165,7 +165,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '<label>Interface <select id="wg-interface" data-current="' + e(state.get('interface')) + '"></select></label></div>'
         + '<div class="peer-tools" id="peer-tools"><input type="search" id="peer-find" placeholder="Tìm tên hoặc IP" aria-label="Tìm thiết bị">'
         + ''.join('<button type="button" data-show="' + k + '" aria-pressed="' + ('true' if not k else 'false') + '">' + v + ' <span></span></button>'
-                  for k, v in (('', 'Tất cả'), ('1', 'Đang kết nối'), ('0', 'Mất kết nối'))) + '</div>'
+                  for k, v in (('', 'Tất cả'), ('1', 'Đã kết nối'), ('0', 'Mất kết nối'))) + '</div>'
         + '<div id="live-peers">' + traffic.render(peers) + '</div><div id="other-peers" hidden></div>'
         + '<p class="empty" id="peer-none" hidden>Không có thiết bị nào khớp.</p>'
         + '<small>↓ là thiết bị tải xuống, ↑ là thiết bị tải lên. Chấm xanh lá: có bắt tay trong 3 phút qua; xanh dương: đang truyền cả hai chiều. Bấm vào một thiết bị để xem AllowedIPs, khóa và các tham số.</small></section>'

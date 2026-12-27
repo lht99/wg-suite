@@ -60,7 +60,7 @@ def situation(p):
     if p.get('online') and (p.get('rx_bps') or 0) > 0 and (p.get('tx_bps') or 0) > 0:
         return 'flow', 'Đang truyền dữ liệu'
     if p.get('connected'):
-        return 'connected', 'Đang kết nối'
+        return 'connected', 'Đã kết nối'
     return '', 'Mất kết nối' if p.get('handshake') else 'Chưa kết nối lần nào'
 
 

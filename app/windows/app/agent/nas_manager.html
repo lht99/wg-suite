@@ -210,7 +210,7 @@ function clientRow(i) {
   if (c.open) info.append(el("small", "Máy trong VPN được kết nối tới máy này", "ok"));
   const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);
   button("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa.");
-  const list = el("details"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("summary", `${c.peers.length} peer, ${c.peers.filter(p => p.connected).length} đang kết nối`));
+  const list = el("details"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("summary", `${c.peers.length} peer, ${c.peers.filter(p => p.connected).length} đã kết nối`));
   for (const p of c.peers) list.append(el("small", `${p.connected ? "●" : "○"} ${p.name} · ${p.wg_ip}${p.internet ? " · ra Internet qua đây" : ""} · dải ${p.allowed_ips.join(", ")}`, p.connected ? "ok" : ""));
   if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
   row.append(list); return row;

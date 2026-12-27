@@ -79,7 +79,7 @@ function renderSources(node, p) {
     const dot = document.createElement("span"); dot.className = "presenceDot " + (state || "unknown");
     const flow = document.createElement("span"); flow.className = "presenceTraffic " + (traffic === true ? "active" : "");
     flow.title = traffic === true ? "RX và TX cùng tăng gần đây" : "Chưa thấy RX và TX cùng tăng";
-    const description = state === "online" ? "Đang kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
+    const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
     item.title = label + " · " + description + (traffic === true ? " · Có traffic hai chiều" : " · Chưa thấy traffic hai chiều");
     item.append(dot, flow, document.createTextNode(label + (state === "unknown" || !state ? " ?" : "")));
     node.appendChild(item);
@@ -492,7 +492,7 @@ async function refreshHealth() {
     applyPeerFilters();
     const totalGateways = data.gateways.length;
     const direct = data.controller_online_clients;
-    $("controllerClientsTitle").textContent = `Thiết bị đang kết nối tới VPS: ${direct == null ? "chưa xác nhận" : direct.length}`;
+    $("controllerClientsTitle").textContent = `Thiết bị đã kết nối tới VPS: ${direct == null ? "chưa xác nhận" : direct.length}`;
     const directList = $("controllerClients"); directList.replaceChildren();
     for (const ip of direct || []) {
       const row = document.createElement("div");
@@ -521,7 +521,7 @@ async function refreshHealth() {
       const badge = document.createElement("span"); badge.className = online ? "online" : "gatewayMeta";
       badge.textContent = online ? "● Agent kết nối" : "Chưa xác nhận"; title.append(name, badge);
       const meta = document.createElement("div"); meta.className = "gatewayMeta";
-      const clients = g.online_client_count == null ? "Thiết bị đang kết nối: chưa rõ" : `Thiết bị đang kết nối: ${g.online_client_count}`;
+      const clients = g.online_client_count == null ? "Thiết bị đã kết nối: chưa rõ" : `Thiết bị đã kết nối: ${g.online_client_count}`;
       const agent = agentOf(g.wg_ip); meta.textContent = [g.wg_ip, agent.machine && "máy " + agent.machine, agent.version ? "bản " + agent.version : "chưa rõ phiên bản"].filter(Boolean).join(" · ");
       const clientList = document.createElement("details"); clientList.className = "onlineList";
       clientList.dataset.onlineGateway = g.wg_ip; clientList.open = openClients.has(g.wg_ip);

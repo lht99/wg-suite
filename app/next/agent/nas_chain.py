@@ -100,7 +100,7 @@ def links(state, peers, paused, report=None, inspected=False, now=None):
         add('WireGuard', 'warn', f'Đọc được {len(peers)} thiết bị nhưng chưa thấy route của mạng WireGuard.')
     else:
         recent = sum(bool(p.get('connected')) for p in peers if isinstance(p, dict))
-        add('WireGuard', 'ok', f'{recent}/{len(peers)} thiết bị đang kết nối.')
+        add('WireGuard', 'ok', f'{recent}/{len(peers)} thiết bị đã kết nối.')
 
     audit = (report or {}).get('forward_audit') or {}
     routes = audit.get('routes', [])
