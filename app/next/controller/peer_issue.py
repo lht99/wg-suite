@@ -519,6 +519,9 @@ def move(data, ip, key, wanted):
     wanted = str(wanted or '').strip()
     if not wanted:
         raise Invalid('Hãy nhập IP mới.')
+    with closing(db_readonly()) as con:
+        if not con.execute('SELECT 1 FROM gateways WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone() and not any((r['wg_ip'], r['public_key']) == (ip, key) for r in rows(con)):
+            raise Invalid('Thiết bị đã thay đổi hoặc không còn. Hãy tải lại trang.')
     if wanted != ip:
         with closing(db()) as con:
             con.execute(TABLE)

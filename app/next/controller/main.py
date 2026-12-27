@@ -1,11 +1,13 @@
 """Starts first: the web page. It scans, installs, then runs the Controller and the sync process."""
 import base64
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 import functools
 import gzip
 import hashlib
 import hmac
 import ipaddress
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 import admin_api
 import agent_enroll
@@ -236,6 +239,8 @@ def make_interface(form):
         except ValueError:
             raise Invalid('IP của VPS phải có dạng 10.66.0.1/24.') from None
         network = address.network
+        if network.prefixlen > 30:
+            raise Invalid('Ghi cả độ dài dải IP, ví dụ %s/24.' % address.ip)
         if address.ip in (network.network_address, network.broadcast_address):
             raise Invalid('IP %s là địa chỉ mạng, không dùng cho máy được. Ví dụ dùng %s/%d.' % (address.ip, network[1], network.prefixlen))
         if not 16 <= network.prefixlen <= 30 or not (network.is_private or network.subnet_of(ipaddress.ip_network('100.64.0.0/10'))):
@@ -1059,7 +1064,10 @@ def set_gateway_address(form):
 def change_address(form):
     """Another address for any machine in the table: a device at once, a gateway through its agent."""
     ip, key, data = str(form.get('wg_ip') or ''), str(form.get('public_key') or ''), config()
-    if any(g['wg_ip'] == ip for g in peer_issue.gateways(data)):
+    gateway = next((g for g in peer_issue.gateways(data) if g['wg_ip'] == ip), None)
+    if gateway:
+        if gateway['public_key'] != key:
+            raise Invalid('Máy này đã thay đổi. Hãy tải lại trang.')
         return dict(set_gateway_address(form), gateway=True)
     if mover.frozen():
         raise Invalid('Controller đang chuyển sang VPS khác. Hãy đổi IP trên VPS mới.')
@@ -1232,7 +1240,7 @@ def script(path):
     return content, gzip.compress(content, 9, mtime=0), hashlib.sha256(content).hexdigest()[:16]
 
 
-SCRIPTS = ('/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js')
+SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js')
 
 
 def named_scripts(page):
@@ -1240,6 +1248,37 @@ def named_scripts(page):
     for path in SCRIPTS:
         page = page.replace(b'src="%s"' % path.encode(), b'src="%s?v=%s"' % (path.encode(), script(path)[2].encode()))
     return page
+
+
+NUMBERS = {'port', 'udp', 'udp_port', 'listen', 'hours'}
+FLAGS = {'approve', 'forward', 'grant_all', 'import', 'on', 'once', 'open', 'pause', 'relay', 'revoke', 'web_confirm', 'web_public'}
+LISTS = {'gateways', 'wg_ips'}
+MUST_SAY = {'/api/approve': 'approve', '/api/pause-peer': 'pause', '/api/interface-relay': 'on'}  # Left out, it would mean the opposite.
+
+
+def typed(path, form):
+    """The form with every field as it is meant, or Invalid: a list as a name or a word as yes would be taken for
+    something else. An empty field (null) counts as left out."""
+    form = {name: value for name, value in form.items() if value is not None}
+    for name, value in form.items():
+        if name in FLAGS:
+            good = isinstance(value, bool)
+        elif name in LISTS:
+            good = isinstance(value, list) and all(isinstance(v, str) for v in value)
+        else:
+            good = isinstance(value, str) or name in NUMBERS and type(value) is int
+        if not good:
+            raise Invalid('Dữ liệu không hợp lệ ở mục “%s”.' % name[:30])
+    if path in MUST_SAY and MUST_SAY[path] not in form:
+        raise Invalid('Yêu cầu thiếu mục “%s” nên chưa làm gì.' % MUST_SAY[path])
+    return form
+
+
+# What each page asks for as soon as it opens. None of it is secret from somebody who is signed in.
+FIRST = {'main': ('/admin/v1/peers', '/api/issued', '/api/requests', '/admin/v1/health', '/api/wireguard', '/admin/v1/sync-status', '/admin/v1/ui-config', '/admin/v1/overview',
+                  '/admin/v1/agent-connections', '/admin/v1/gateway-admin', '/admin/v1/audit-page?limit=25'),
+         'settings': ('/api/state', '/api/requests', '/api/suite', '/api/overview', '/api/issued', '/api/wireguard', '/api/move', '/admin/v1/health', '/admin/v1/peers', '/api/gateway-ports')}
+FIRST_WAIT = 0.5  # Seconds. What is slower than this is left out, and the page asks for it itself.
 
 
 class Handler(admin_api.Handler):
@@ -1253,11 +1292,24 @@ class Handler(admin_api.Handler):
     def setup(self):
         super().setup()
         self.connection.settimeout(30)  # The pages ask again every few seconds.
+        self.wire = self.rfile
+
+    def handle_one_request(self):
+        self.rfile = self.wire
+        super().handle_one_request()
+
+    def finish(self):
+        self.rfile = self.wire
+        super().finish()
 
     def parse_request(self):
         if not super().parse_request():
             return False
-        if self.server.leaving or self.command != 'GET' or self.headers.get('Content-Length') or self.headers.get('Transfer-Encoding'):
+        size, whole = self.headers.get('Content-Length', ''), False
+        if self.command == 'POST' and not self.headers.get('Transfer-Encoding') and re.fullmatch('[0-9]{1,5}', size) and int(size) <= 16384:
+            body = self.wire.read(int(size))  # Taken from the connection at once, also when the question is refused.
+            whole, self.rfile = len(body) == int(size), io.BytesIO(body)
+        if self.server.leaving or not whole and (self.command != 'GET' or size or self.headers.get('Transfer-Encoding')):
             self.close_connection = True  # What is left of a body that nobody read must not become the next question.
         return True
 
@@ -1321,15 +1373,29 @@ class Handler(admin_api.Handler):
         self.wfile.write(body)
         self.wfile.flush()  # Some answers are followed by a restart.
 
-    def page(self, name='setup.html', headers=(), content=None):
+    def page(self, name='setup.html', headers=(), content=None, first=''):
         nonce = secrets.token_urlsafe(16)
         policy = ("default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-%s'; "
                   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % nonce)
-        self.send_page((content or (HERE / name).read_bytes()).replace(b'__NONCE__', nonce.encode()), [('Content-Security-Policy', policy), *headers])
+        self.send_page((content or (HERE / name).read_bytes()).replace(b'__NONCE__', nonce.encode()), [('Content-Security-Policy', policy), *headers], first)
 
-    def send_page(self, content, headers):
-        """Pages hold no data, so nothing can be learned from their compressed size. Answers of the API are not compressed."""
+    def together(self, page):
+        """{question: answer} of everything in FIRST that is ready soon, each as if it was asked on its own."""
+        found, pool = {}, ThreadPoolExecutor(6)
+        asked = {pool.submit(Inside(self, path).ask): path for path in FIRST[page]}
+        for done in wait(asked, FIRST_WAIT).done:
+            if done.exception() is None and done.result() is not None:
+                found[asked[done]] = done.result()
+        pool.shutdown(wait=False, cancel_futures=True)
+        return found
+
+    def send_page(self, content, headers, first=''):
+        """The compressed size tells nothing: a page repeats no text of the question, and another site cannot have it sent
+        with the cookie. Answers of the API are not compressed."""
         content = named_scripts(content)
+        if first:
+            text = json.dumps(self.together(first), ensure_ascii=False).replace('<', '\\u003c')
+            content = content.replace(b'<script', b'<script type="application/json" id="first">' + text.encode() + b'</script><script', 1)
         if self.zipped():
             content, headers = gzip.compress(content, 6), [('Content-Encoding', 'gzip'), ('Vary', 'Accept-Encoding'), *headers]
         self.send(200, content, 'text/html', headers)
@@ -1361,7 +1427,7 @@ class Handler(admin_api.Handler):
                 self.path = '/'  # Mail and chat programs add their own parameters to links.
             if path in ('/install', '/settings') or (path == '/' and (self.step() != 'done' or mover.finished())):
                 self.guard()
-                return self.page()
+                return self.page(first='settings' if self.step() == 'done' and not mover.finished() else '')
             if path == '/share' and self.command == 'GET':  # Opened from a chat or mail, so another site may lead here.
                 if not host_allowed(self.headers.get('Host', '').lower()):
                     raise admin_api.Problem(403, 'Tên miền này chưa được cho phép.')
@@ -1373,7 +1439,7 @@ class Handler(admin_api.Handler):
                 return self.send_script(path)
             if path == '/' and self.command == 'GET':
                 self.authorize()
-                return self.send_page((HERE / 'ui.html').read_bytes(), [('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")])
+                return self.send_page((HERE / 'ui.html').read_bytes(), [('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")], 'main')
             if path.startswith('/api/'):
                 self.guard()
                 return self.api(path)
@@ -1389,6 +1455,9 @@ class Handler(admin_api.Handler):
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
             print('Lỗi web %s: %s' % (path, type(exc).__name__), flush=True)
             return self.send(500, {'error': 'Không thực hiện được (%s). Xem log container.' % type(exc).__name__})
+        except Exception as exc:  # Not foreseen. The page still has to hear something.
+            traceback.print_exc()
+            return self.send(500, {'error': 'Lỗi trong chương trình (%s). Xem log container.' % type(exc).__name__})
         super().dispatch()
 
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = dispatch
@@ -1411,11 +1480,15 @@ class Handler(admin_api.Handler):
             if step == 'done' and path == '/api/windows-package':
                 data = config()
                 try:
+                    if self.path.partition('?')[2] not in ('', 'mode=client'):
+                        raise ValueError('Không có loại gói này.')
                     client = self.path.partition('?')[2] == 'mode=client'
                     content = windows_package.build(data['public_host'], data['port'], 'client' if client else '')
                 except ValueError as exc:
                     raise Invalid(str(exc)) from None
                 return self.send(200, content, 'application/zip', [('Content-Disposition', 'attachment; filename="wg-%s-windows-%s.zip"' % ('client' if client else 'agent', version.VERSION))])
+            if step == 'done' and path == '/api/together' and self.path.partition('?')[2] in FIRST:
+                return self.send(200, self.together(self.path.partition('?')[2]))
             if step == 'done' and path in GETS:
                 return self.send(200, GETS[path]())
             return self.send(404, {'error': 'Không tìm thấy'})
@@ -1441,6 +1514,10 @@ class Handler(admin_api.Handler):
             form = None
         if not isinstance(form, dict):
             raise Invalid('Dữ liệu không hợp lệ')
+        if step in ('account', 'login') and path not in ('/api/share', '/api/account', '/api/login'):
+            return self.send(401, {'error': 'Hãy đăng nhập lại.'})
+        if path not in suite.ACTIONS:
+            form = typed(path, form)
         if path == '/api/share' and config():  # The only call that needs no account: the link itself is the secret.
             answer = peer_share.read(config(), form.get('token'), form.get('open') is True)
             if 'config' in answer:
@@ -1456,8 +1533,8 @@ class Handler(admin_api.Handler):
                     raise Invalid('Chưa có tài khoản. Hãy tải lại trang.')
                 settings.sign_in(saved['auth'], str(form.get('username', '')), str(form.get('password', '')), self.visitor(), self.visitor() != self.client_address[0])
             return self.send(200, {'ok': True}, headers=[self.new_cookie()])
-        if step in ('account', 'login'):
-            return self.send(401, {'error': 'Hãy đăng nhập lại.'})
+        if path == '/api/share':  # Before the installation there is nothing to show.
+            return self.send(401 if step in ('account', 'login') else 400, {'error': peer_share.GONE})
         if path == '/api/password':
             change_password(form, self.visitor(), self.visitor() != self.client_address[0])
             web_action('Đã đổi mật khẩu trang quản trị')
@@ -1493,6 +1570,23 @@ class Handler(admin_api.Handler):
         if result.get('restart'):
             print('Mở lại trang web với cài đặt mới', flush=True)
             threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+
+class Inside(Handler):
+    """One of the questions of a page, answered without a connection of its own but with the same checks."""
+    def __init__(self, outer, path):
+        self.server, self.headers, self.client_address, self.connection = outer.server, outer.headers, outer.client_address, outer.connection
+        self.command, self.path, self.answer = 'GET', path, None
+
+    def send(self, status, body, *more, **options):
+        self.answer = body if status == 200 and isinstance(body, dict) else None
+
+    def reply(self, status, data, etag=None):
+        self.answer = data if status == 200 else None
+
+    def ask(self):
+        self.dispatch()
+        return self.answer
 
 
 class Server(suite.WebServer):

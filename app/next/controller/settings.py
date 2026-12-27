@@ -26,6 +26,16 @@ def write(name, data):
     write_private(STATE / name, data)
 
 
+def put_in_place(temporary, path):
+    """Replace a file at once. Linux never refuses this; Windows does while another process is reading the file."""
+    for _ in range(100 if os.name == 'nt' else 0):
+        try:
+            return os.replace(temporary, path)
+        except PermissionError:
+            time.sleep(0.01)
+    os.replace(temporary, path)
+
+
 def write_private(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)  # Created with mode 0600.
@@ -34,7 +44,7 @@ def write_private(path, data):
             json.dump(data, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporary, path)
+        put_in_place(temporary, path)
     except BaseException:
         os.unlink(temporary)
         raise
@@ -128,9 +138,16 @@ def port(value, label, low=1024):
     return int(text)
 
 
+def is_ipv4(text):
+    try:
+        return bool(ipaddress.IPv4Address(text))
+    except ValueError:
+        return False
+
+
 def host(value):
     text = str(value or '').strip().lower()
-    if not is_domain(text):
+    if not is_domain(text) or text.rpartition('.')[2].isdigit() and not is_ipv4(text):  # 10.0.0.999 is neither.
         raise Invalid('Địa chỉ công khai phải là IP hoặc tên miền, không kèm http:// hay port.')
     return text
 

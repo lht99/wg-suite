@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +44,7 @@ class ClientTests(unittest.TestCase):
         con.execute('INSERT INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES(?,?,1,1)', (NAS, '10.8.0.2'))
         con.commit()
         con.close()
+        self.asked = threading.Lock()  # The computer that joins asks from a thread of its own.
         self.connect, self.nas_at = connect, '203.0.113.9:40001'
         self.direction = {'state': 'here'}
         for item in (*(patch.object(m, n, connect) for m in (issue, peer_removal) for n in ('db',)), *(patch.object(m, 'db_readonly', connect) for m in (issue, client_config)),
@@ -75,18 +77,21 @@ class ClientTests(unittest.TestCase):
     def call(self, request, host, port, timeout=10):
         if host in self.dead:
             return {'status': 'error', 'message': 'timed out'}
-        return json.loads(json.dumps(controller_server.handle(request, '1.1.1.1')))
+        with self.asked:
+            return json.loads(json.dumps(controller_server.handle(request, '1.1.1.1')))
 
     def join(self, **form):
         made = []
         join = nas_client.Join('vpn.example', 9555, made.append, request=self.call)
         join.start()
         self.addCleanup(join.cancelled.set)
-        waiting, = agent_enroll.pending()
+        with self.asked, patch.dict(agent_enroll._PRIVATE, clear=True):  # The web page asks from another process, which has none of the keys.
+            waiting, = agent_enroll.pending()
         self.assertTrue(waiting['client'])
         given, tunnel = issue.for_client(DATA, waiting['public_key'], {'label': 'PC', **form})
         agent_enroll.assign(waiting['id'], given, tunnel)
-        agent_enroll.decide(waiting['id'], True, str(self.root / 'gateway.db'))
+        with self.asked, patch.dict(agent_enroll._PRIVATE, clear=True):
+            agent_enroll.decide(waiting['id'], True, str(self.root / 'gateway.db'))
         import time
         end = time.time() + 5
         while not (join.result or join.view()['state'] == 'failed') and time.time() < end:
@@ -227,9 +232,9 @@ class ClientTests(unittest.TestCase):
         self.assertIn('Endpoint = vpn.example:51820', nas_client.keep.read_tunnel(client.file()))
         client.save(retry=0)
         answers = self.call
-        def call(request, host, port):
+        def call(request, host, port, timeout=10):
             self.direction = {'state': 'here'} if port == 9777 else {'state': 'finished', 'move': {'id': 'x', 'host': 'new.example', 'port': 9777, 'udp': 51999}}
-            return answers(request, host, port)
+            return answers(request, host, port, timeout)
         client.request = call
         with patch.dict(DATA, public_host='new.example', port=9777), patch.object(issue.host, 'interfaces', return_value=[{'interface': 'wg0', 'udp_port': 51999, 'public_key': VPS}]):
             client.tick()
@@ -241,10 +246,44 @@ class ClientTests(unittest.TestCase):
         other = dict(cmd='client_config_v1', public_key=NAS, timestamp=int(nas_client.time.time()), nonce='a' * 32)
         self.assertEqual(self.call(dict(other, signature=nas_client.signed(other, client.data['key'])), 'h', 1)['status'], 'error')
         good = self.call
-        client.request = lambda *a: dict(good(*a), mac='0' * 64)
+        client.request = lambda *a, **k: dict(good(*a, **k), mac='0' * 64)
         self.assertIsNone(client.ask('h', 1))
         body = {'cmd': 'agent_register_v2', 'wg_ip': ip, 'public_key': key, 'role': 'gateway', 'timestamp': other['timestamp'], 'nonce': 'b' * 32}
         self.assertEqual(self.call(dict(body, signature=nas_client.signed(body, client.data['key'])), 'h', 1)['status'], 'error')
+
+    def test_is_told_at_once(self):
+        client, ip, key = self.join(gateway='10.8.0.2')
+        self.assertEqual(client.news(), 1)  # Nothing is known yet.
+        client.tick()
+        client.wake.clear()
+        moment = [0.0]
+        def hold(known, current, **options):
+            return real(known, current, sleep=lambda s: moment.__setitem__(0, moment[0] + s), clock=lambda: moment[0], glance=lambda con: 1, look=options['look'])
+        real = client_config.agent_wait.hold
+        with patch.object(client_config.agent_wait, 'db_readonly', self.connect), patch.object(client_config.agent_wait, 'hold', hold):
+            self.assertEqual((client.news(), client.wake.is_set()), (0.05, False))
+            self.assertGreaterEqual(moment[0], 20)
+            issue.change(DATA, ip, key, {'label': 'PC', 'gateway': '10.8.0.2', 'gateway_allowed': '192.168.5.0/24', 'dns': '1.1.1.1'})
+            self.assertEqual((client.news(), client.wake.is_set()), (1, True))
+            client.tick()
+            self.assertIn('192.168.5.0/24', self.pc['wgs0'])
+            client.wake.clear()
+            self.assertEqual((client.news(), client.wake.is_set()), (0.05, False))
+            with patch.object(client_config, 'HELD', client_config.threading.BoundedSemaphore(1)):
+                client_config.HELD.acquire()
+                self.assertEqual((client.news(), client.wake.is_set()), (10, False))
+        for answer, pause in (({'status': 'error', 'message': 'unsupported command'}, 600), ({'status': 'error', 'message': 'timed out'}, 10), ([], 10), ({'status': 'ok'}, 10)):
+            client.request = lambda *a, **k: answer
+            self.assertEqual((client.news(), client.wake.is_set()), (pause, False))
+        body = {'cmd': 'client_wait_v1', 'public_key': key, 'timestamp': int(nas_client.time.time()), 'nonce': 'c' * 32, 'version': ''}
+        self.assertEqual(self.call(dict(body, signature='0' * 64), 'h', 1)['status'], 'error')
+
+    def test_another_address_is_heard_outside_the_tunnel(self):
+        client, ip, key = self.join()
+        issue.move(DATA, ip, key, '10.8.0.6')
+        self.dead.add('10.8.0.1')  # The VPS does not take packets from the earlier address any more.
+        client.tick()
+        self.assertEqual((client.state, client.data['config']['address']), ('ok', '10.8.0.6'))
 
     def test_an_older_vps_is_refused(self):
         def old(request, host, port):

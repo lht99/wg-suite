@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +22,7 @@ class ManagerTests(unittest.TestCase):
                      patch.object(manager.READER, 'interfaces', return_value=['wg5', 'wg9']),
                      patch.object(nas_install, 'inspect_interface', return_value=('K', ['100.100.100.100'])),
                      patch('socket.create_connection')):
+            self.connect = getattr(self, 'connect', socket.create_connection)
             item.start()
             self.addCleanup(item.stop)
         manager.new_code()
@@ -50,6 +52,37 @@ class ManagerTests(unittest.TestCase):
             manager.check_password('admin', 'matkhau-456', '10.0.0.5')
             with self.assertRaises(manager.Invalid):
                 manager.check_password('admin', 'matkhau-123', '10.0.0.5')
+
+    def test_requests_over_the_network(self):
+        """Fields of the wrong kind, bodies that are no form and odd headers all get an answer that says so."""
+        import http.client
+        import threading
+        import suite
+        server = suite.WebServer(('127.0.0.1', 0), manager.Handler)
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def ask(path, body, **headers):
+            with patch('socket.create_connection', self.connect):
+                con = http.client.HTTPConnection('127.0.0.1', server.server_address[1], timeout=5)
+                con.request('POST', path, body, dict({'X-Setup': '1'}, **headers))
+                r = con.getresponse()
+                answer = r.status, json.loads(r.read())
+                con.close()
+                return answer
+        good = {'code': manager.CODE, 'username': 'admin', 'password': 'matkhau-123'}
+        for change in ({'username': None}, {'username': True}, {'password': None}, {'password': ['matkhau-123']}, {'code': 5}, {'other': {}}):
+            status, answer = ask('/api/account', json.dumps(dict(good, **change)))
+            self.assertEqual((status, bool(answer['error'])), (400, True), change)
+        self.assertIsNone(store.manager())
+        for body in ('{', '[]', 'null', '"x"'):
+            self.assertEqual(ask('/api/account', body)[0], 400)
+        self.assertEqual(ask('/api/account', json.dumps(good))[0], 200)
+        self.assertEqual(ask('/api/relay', '{}')[0], 401)
+        with patch.object(manager.Handler, 'signed_in', lambda s: True):
+            for on in (None, 'x', 1):
+                self.assertEqual(ask('/api/relay', json.dumps({'interface': 'wg5', 'on': on}))[0], 400)
 
     def test_code_changes_after_ten_failures(self):
         first = manager.CODE

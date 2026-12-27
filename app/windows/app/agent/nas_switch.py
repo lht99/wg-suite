@@ -98,7 +98,12 @@ def post(handler, expected, switch):
     try:
         if not size.isdigit() or int(size) > 4096:
             raise ValueError('Dữ liệu không hợp lệ')
-        form = json.loads(handler.rfile.read(int(size)))
+        try:
+            form = json.loads(handler.rfile.read(int(size)))
+        except ValueError:
+            form = None
+        if not isinstance(form, dict) or any(not isinstance(v, (str, int)) or isinstance(v, bool) for v in form.values()):
+            raise ValueError('Dữ liệu không hợp lệ')
         action = {'request': lambda: switch.request(form), 'cancel': switch.cancel,
                   'commit': switch.commit, 'revert': switch.revert}.get(form.get('action'))
         if action is None:

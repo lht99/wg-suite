@@ -364,7 +364,9 @@ def tune(form):
 
 def relay(form):
     """Let devices reach each other through this machine, or stop it."""
-    name, on = str(form.get('interface') or ''), form.get('on') is True
+    name, on = str(form.get('interface') or ''), form.get('on')
+    if not isinstance(on, bool):
+        raise Invalid('Yêu cầu không nói bật hay tắt nên chưa làm gì.')
     with LOCK:
         try:
             wg_tunnel.set_relay(store.ROOT, name, on)
@@ -555,6 +557,10 @@ class Handler(BaseHTTPRequestHandler):
             form = json.loads(self.rfile.read(int(size)) or b'{}')
             if not isinstance(form, dict):
                 raise Invalid('Dữ liệu không hợp lệ')
+            form = {k: v for k, v in form.items() if v is not None}  # Empty is the same as left out.
+            for name, value in form.items():
+                if not isinstance(value, (str, int, bool)) or name in ('username', 'password', 'old', 'code') and not isinstance(value, str):
+                    raise Invalid('Dữ liệu không hợp lệ ở mục “%s”.' % name[:30])
             if self.path == '/api/account':
                 create_account(form)
                 suite.tell(DONE[self.path])

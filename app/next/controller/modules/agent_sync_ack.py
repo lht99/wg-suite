@@ -9,6 +9,7 @@ import threading
 import time
 
 from modules import applied
+import settings
 from modules.agent_registration import _SESSIONS, _claim_nonce, session_key, sign_request
 from wgenv import NETWORK as WG_NETWORK
 
@@ -59,7 +60,7 @@ def save(path, now):
             temp = f.name
             json.dump({"version": 2, "updated_at": now, "reports": _reports}, f)
         os.chmod(temp, 0o600)
-        os.replace(temp, path)
+        settings.put_in_place(temp, path)
     finally:
         if temp and os.path.exists(temp):
             os.unlink(temp)

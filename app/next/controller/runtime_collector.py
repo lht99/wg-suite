@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 
+from settings import put_in_place
 from wgenv import INTERFACE, NETWORK
 
 
@@ -18,7 +19,7 @@ def atomic_json(path, data):
             tmp = f.name
             json.dump(data, f, separators=(",", ":"))
         os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
+        put_in_place(tmp, path)
     finally:
         if tmp and os.path.exists(tmp):
             os.unlink(tmp)

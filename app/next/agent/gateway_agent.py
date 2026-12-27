@@ -178,10 +178,36 @@ def verify_export_response(request, response, session_key):
     return hmac.compare_digest(expected, mac)
 
 
+_PUSHED = None  # (session, list) that came with the news.
+_MADE = 0  # When the Controller made the last list that was used.
+
+
+def pushed():
+    """The list that came with the news, once, unless a later one was already used."""
+    global _PUSHED, _MADE
+    found, _PUSHED = _PUSHED, None
+    if not found or found[0] != SESSION["id"] or found[1]["made"] <= _MADE:
+        return None
+    _MADE = found[1]["made"]
+    return found[1]
+
+
+def take_pushed(request, export, session):
+    """Keep a list that came with an answer to `request`. A wrong one is left out: the next round asks as always."""
+    global _PUSHED
+    question = {"cmd": "agent_export_v3", "gateway_ip": request["gateway_ip"], "nonce": request["nonce"], "timestamp": request["timestamp"]}
+    if isinstance(export, dict) and type(export.get("made")) is float and verify_export_response(question, export, session["key"]):
+        _PUSHED = session["id"], export
+
+
 def export_gateway():
+    global _MADE
     if registration_options().get("enabled", False):
         if not SESSION["id"] or SESSION["expires"] <= int(time.time()):
             return {"status": "error", "message": "session expired or invalid"}
+        ready = pushed()
+        if ready:
+            return ready
         version = cfg.get("export_protocol", 2)
         if type(version) is not int or version not in (2, 3):
             return {"status": "error", "message": "invalid export protocol"}
@@ -194,6 +220,7 @@ def export_gateway():
         if result.get("status") == "ok":
             if not verify_export_response(payload, result, SESSION["key"]):
                 return {"status": "error", "message": "invalid export response authentication"}
+            _MADE = result["made"] if type(result.get("made")) is float else 0
         if result.get("status") == "error" and result.get("message") == "session expired or invalid":
             SESSION.update(id=None, key=None, expires=0)
         return result
@@ -614,16 +641,20 @@ def wait_for_news(known, request=request_controller):
     """One held request. Returns (version to remember, seconds to pause before the next one)."""
     if not SESSION["id"] or SESSION["expires"] <= int(time.time()) + 30:
         return None, 1
-    answer = request(signed_request({
-        "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
+    session = dict(SESSION)
+    question = signed_request({
+        "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-    }, SESSION["key"]), cfg["controller"], cfg["port"], 35)
+        **({"full": True} if CONTROLLER["version"].isdigit() and int(CONTROLLER["version"]) >= 111 else {}),
+    }, session["key"])
+    answer = request(question, cfg["controller"], cfg["port"], 35)
     if answer.get("status") != "ok" or not isinstance(answer.get("version"), str):
         # A Controller before 82 does not know this; the normal interval goes on working.
         return None, 600 if answer.get("message") == "unsupported command" else 5
     if answer["version"] != known:
+        take_pushed(question, answer.get("export"), session)
         WAKE.set()
-    return answer["version"], 0.2
+    return answer["version"], 0.05
 
 
 def news_loop():

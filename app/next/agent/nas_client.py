@@ -161,6 +161,7 @@ class Client(threading.Thread):
         self.data, self.lock, self.stopping, self.wake = load(name), threading.RLock(), threading.Event(), threading.Event()
         self.state, self.message, self.heard, self.failures = self.data.get('held') or 'starting', '', 0, 0
         self.using = ''  # The configuration that runs now, as the Controller calls it.
+        self.version = ''  # Of the last answer.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
 
     # --- The tunnel
@@ -234,7 +235,7 @@ class Client(threading.Thread):
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
         body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet}
-        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {}))
+        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
         return answer if isinstance(answer, dict) and hmac.compare_digest(str(reply.get('mac')).encode(), good.encode()) else None
@@ -295,14 +296,38 @@ class Client(threading.Thread):
             tunnel = self.wanted() and self.data['vps_ip']
             answer = self.ask(tunnel, self.data['port']) if tunnel else None
             self.failures = 0 if answer else self.failures + 1
-            if answer is None and (not tunnel or self.failures >= OUTSIDE_AFTER):
+            if answer is None:  # At once: with another address of its own this computer is no longer heard inside the tunnel.
                 answer = self.ask(self.data['host'], self.data['port'], True)
             if answer is None:
                 if self.state not in ('paused', 'gone') and (not tunnel or self.failures >= OUTSIDE_AFTER):
                     self.state, self.message = 'lost', 'Chưa hỏi được VPS. Tunnel vẫn dùng cấu hình gần nhất.'
                 return
             self.heard = time.time()
+            self.version = str(answer.get('version') or '')[:64] if tunnel else ''
             self.take(answer)
+
+    def news(self):
+        """One held question through the tunnel: the Controller answers when something changed for this computer. Outside the
+        lock, so that the page is never kept waiting. Returns the seconds to pause."""
+        known, host = self.version, self.data['vps_ip']
+        if not known or self.state != 'ok' or not self.wanted() or not host:
+            return 1
+        body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known}
+        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35)
+        if not isinstance(reply, dict) or reply.get('status') != 'ok' or not isinstance(reply.get('version'), str) or reply.get('busy'):
+            return 600 if isinstance(reply, dict) and reply.get('message') == 'unsupported command' else 10  # A Controller before 111. The usual question goes on.
+        if reply['version'] != known:
+            self.wake.set()
+            return 1  # Until the answer was taken; then the next question names it.
+        return 0.05
+
+    def listen(self):
+        while not self.stopping.is_set():
+            try:
+                pause = self.news()
+            except Exception:
+                pause = 10
+            self.stopping.wait(pause)
 
     def look(self):
         """A handshake does not prove that the Internet works. Beside the loop, because a dead way takes seconds."""
@@ -325,6 +350,7 @@ class Client(threading.Thread):
 
     def run(self):
         said = ''
+        threading.Thread(target=self.listen, daemon=True).start()
         while not self.stopping.is_set():
             try:
                 self.tick()

@@ -9,9 +9,11 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
 
 import mover
+from modules import agent_wait
 from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
@@ -64,7 +66,18 @@ def state(public):
     return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config}
 
 
-def client_config(req):
+def described(public):
+    """The answer for this computer, with `version` that changes with it."""
+    answer = state(public)
+    if answer['state'] == 'ok':
+        c = answer['config']
+        answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
+    answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
+    return answer
+
+
+def authentic(req, purpose):
+    """(public key, its secret) of a correctly signed, fresh request, or None."""
     public = req.get('public_key')
     try:
         if not _valid_key(public):
@@ -75,16 +88,38 @@ def client_config(req):
             raise ValueError('signature')
         if type(stamp) is not int or abs(time.time() - stamp) > 120 or not isinstance(nonce, str) or len(nonce) != 32:
             raise ValueError('time')
-        _claim_nonce('client:' + public + ':' + nonce, int(time.time()))
+        _claim_nonce(purpose + ':' + public + ':' + nonce, int(time.time()))
     except ValueError:
-        return {'status': 'error', 'message': 'invalid request'}
-    answer = state(public)
-    if answer['state'] == 'ok':
-        c = answer['config']
-        answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
+        return None
+    return public, key
+
+
+REFUSED = {'status': 'error', 'message': 'invalid request'}
+HELD = threading.BoundedSemaphore(100)  # So that agents always find a free place.
+
+
+def client_wait(req, **timing):
+    """Answered when the configuration of this computer is another one than it knows, or after a while. Only a hint:
+    the computer then asks for its configuration as always."""
+    who = authentic(req, 'client-wait')
+    if who is None:
+        return REFUSED
+    if not HELD.acquire(blocking=False):
+        return {'status': 'ok', 'version': '', 'busy': True}
+    try:
+        return {'status': 'ok', 'version': agent_wait.hold(req.get('version'), lambda: described(who[0])['version'], look=5, **timing)}
+    finally:
+        HELD.release()
+
+
+def client_config(req):
+    who = authentic(req, 'client')
+    if who is None:
+        return REFUSED
+    public, key = who
+    answer, nonce = described(public), req['nonce']
     try:
         tell(public, answer, req)
     except Exception as exc:  # A line in the log must never stop the answer.
         print('CLIENT LOG ERROR', type(exc).__name__, flush=True)
-    answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
     return {'status': 'ok', 'answer': answer, 'mac': sign_request({'protocol': 'client-config-v1', 'nonce': nonce, 'answer': answer}, key)}

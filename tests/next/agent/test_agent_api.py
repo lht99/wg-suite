@@ -65,3 +65,13 @@ class AgentApiTests(unittest.TestCase):
                     'Content-Type': 'application/json', 'Content-Length': str(len(body))}, body)
         api.post(h, 'x', self.fail, 'active')
         self.assertEqual(h.code, 400)
+
+    def test_bad_bodies_get_a_plain_answer(self):
+        import nas_switch
+        for body in (b'{', b'[]', b'null', b'{"action":[]}', b'{"action":{}}', b'{"action":null}', b'{"action":true}', b'\xff\xfe', b'{"action":"cancel","port":[1]}'):
+            for post, path in ((lambda h: api.post(h, 'x', self.fail, 'active'), '/api/v1/agent/control'), (lambda h: nas_switch.post(h, 'x', nas_switch.Switch(set, self.fail)), '/settings/controller')):
+                h = Handler(path, {'Authorization': 'x', 'X-CSRF-Token': api.CSRF, 'Content-Type': 'application/json', 'Content-Length': str(len(body))}, body)
+                post(h)
+                self.assertEqual(h.code, 400, (path, body))
+                self.assertRegex(h.result()['error'], 'Dữ liệu|thao tác|Yêu cầu')
+

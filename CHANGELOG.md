@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 111
+
+- **Trang Controller mở nhanh gấp đôi khi VPS ở xa**: dữ liệu đi kèm trang thay vì hỏi từng phần, sau khi lưu chỉ hỏi lại một lần, và lưu không phải mở kết nối mới.
+- Rà toàn bộ API của Controller và agent. Dữ liệu thiếu hoặc sai kiểu nay bị từ chối kèm lý do, không còn bị hiểu thành việc khác: duyệt máy, tạm khóa, bật tắt nối máy. Không tạo được tài khoản khi bỏ trống tên.
+  IP công khai sai như `10.0.0.999` bị từ chối. Tạo interface thiếu `/24` có báo lỗi rõ. Agent không còn trả lời bằng thông báo thô của chương trình.
+- Sửa lỗi máy Windows xin vào ở **chế độ client** bị Controller nhận thành gateway nên không vào được VPN.
+- **Đồng bộ gần như tức thì.** NAS và gateway Windows nhận luôn danh sách mới qua kết nối đang chờ, không phải hỏi lại lần nữa. Máy Windows chế độ client cũng được báo ngay khi config đổi, trước đây tối đa 5 giây.
+  Cần VPS và agent cùng bản 111. Agent bản cũ, hoặc khi kết nối chờ không dùng được, vẫn đồng bộ như trước.
+- Tổng quan của Controller gọn hơn: bỏ mục **Chẩn đoán đồng bộ** (bảng agent kết nối gần đây, quyền và danh sách gửi, tín hiệu gần nhất). Số bản của từng máy vẫn có ở mục Gateway.
+
 ## 110
 
 - Máy và thiết bị đang có kết nối nay ghi **Đã kết nối** thay cho “Đang kết nối”, trên trang Controller và trang agent, để không nhầm với đang chờ kết nối.

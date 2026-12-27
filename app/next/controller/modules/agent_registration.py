@@ -242,8 +242,6 @@ def agent_export_v3(req):
 
 
 def _agent_export(req, command, version):
-    from modules.gateway_manager import export_gateway
-
     token = req.get("session_id")
     ip = req.get("gateway_ip")
     if not isinstance(token, str) or not isinstance(ip, str):
@@ -271,10 +269,16 @@ def _agent_export(req, command, version):
         _claim_nonce(replay_key, now)
     except (ValueError, TypeError) as exc:
         return {"status": "error", "message": str(exc)}
+    return signed_list(ip, session[1], signed_key, req, version)
+
+
+def signed_list(ip, public, signed_key, req, version):
+    """The list of one gateway as an answer to this authenticated request."""
+    from modules.gateway_manager import export_gateway
     try:
         con = db()
         try:
-            managed_role = _admin_gateway_role(con.cursor(), ip, session[1])
+            managed_role = _admin_gateway_role(con.cursor(), ip, public)
         finally:
             con.close()
         if managed_role == "client":
@@ -283,6 +287,7 @@ def _agent_export(req, command, version):
         return {"status": "error", "message": "gateway role unavailable"}
     # Read-only export: no role/peer mutations; session is bound to registered IP.
     # OPS4: session-signed response bound to request.
+    made = time.time()  # Before reading: of two lists the agent keeps the later one.
     if version == 3:
         try:
             response = export_gateway(ip, read_only=True)
@@ -295,4 +300,4 @@ def _agent_export(req, command, version):
         applied.sent(ip, response)
     except Exception as exc:  # A line in the log must never stop the list.
         print("APPLIED ERROR", type(exc).__name__, flush=True)
-    return sign_export_response_v2(signed_key, req, response, version=version)
+    return sign_export_response_v2(signed_key, req, dict(response, made=made), version=version)

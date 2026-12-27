@@ -36,6 +36,7 @@ def _db():
     con.execute('CREATE TABLE IF NOT EXISTS enroll(id TEXT PRIMARY KEY, wg_ip TEXT, public_key TEXT, source TEXT,'
                 ' code TEXT, state TEXT, created INTEGER)')
     con.execute('CREATE TABLE IF NOT EXISTS enroll_tunnel(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+    con.execute('CREATE TABLE IF NOT EXISTS enroll_client(id TEXT PRIMARY KEY)')  # The web page is another process.
     return con
 
 
@@ -56,6 +57,7 @@ def handle(req, source):
             for row in con.execute('SELECT id FROM enroll WHERE created<?', (old,)):
                 _PRIVATE.pop(row['id'], None)
             con.execute('DELETE FROM enroll WHERE created<?', (old,))
+            con.execute('DELETE FROM enroll_client WHERE id NOT IN (SELECT id FROM enroll)')
             con.execute('DELETE FROM enroll_tunnel WHERE id NOT IN (SELECT id FROM enroll)')
             return action(con, req, source)
     except (KeyError, ValueError, TypeError) as exc:
@@ -84,6 +86,8 @@ def _start(con, req, source):
     _PRIVATE[identifier] = {'private': private, 'public': public, 'nonce': nonce, 'commit': req['commit'], 'want': want, 'client': client}
     con.execute('INSERT INTO enroll VALUES(?,?,?,?,?,?,?)',
                 (identifier, str(address), key, source, '', 'new', int(time.time())))
+    if client:
+        con.execute('INSERT INTO enroll_client VALUES(?)', (identifier,))
     return {'status': 'ok', 'id': identifier, 'controller_key': public.hex(), 'nonce': nonce.hex(), 'client': client}
 
 
@@ -134,7 +138,8 @@ def _status(con, req, source):
 
 def pending():
     with closing(_db()) as con:
-        return [dict(r, client=_PRIVATE.get(r['id'], {}).get('client', False)) for r in con.execute(
+        clients = {r['id'] for r in con.execute('SELECT id FROM enroll_client')}
+        return [dict(r, client=r['id'] in clients) for r in con.execute(
             "SELECT id,wg_ip,public_key,source,code,created FROM enroll WHERE state='pending' AND created>=? ORDER BY created",
             (int(time.time()) - TTL,))]
 
@@ -162,7 +167,7 @@ def decide(identifier, approve, gateway_db, grant_all=True):
                           (identifier, int(time.time()) - TTL)).fetchone()
         if row is None:
             raise ValueError('Yêu cầu đã hết hạn hoặc đã được xử lý.')
-        if approve and not _PRIVATE.get(identifier, {}).get('client'):  # A client is no gateway; peer_issue has recorded it.
+        if approve and not con.execute('SELECT 1 FROM enroll_client WHERE id=?', (identifier,)).fetchone():  # A client is no gateway; peer_issue has recorded it.
             with closing(sqlite3.connect(gateway_db, timeout=5)) as target, target:
                 target.execute('BEGIN IMMEDIATE')
                 known = target.execute('SELECT wg_ip,public_key FROM gateways WHERE wg_ip=? OR public_key=?',

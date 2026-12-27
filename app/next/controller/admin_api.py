@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import traceback
 import threading
 from link_presence import Presence, poll as poll_presence
 import version
@@ -1223,11 +1224,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, data, rev)
             raise Problem(404, "Not found")
         except Problem as exc:
-            if self.command != "GET" and exc.status not in (401, 403):
+            if self.command != "GET" and exc.status not in (401, 403) and (exc.status, exc.message) != (404, "Not found"):  # No such address: nobody tried to save anything.
                 failure(self.server.store, exc.what or "%s %s" % (self.command, self.path.partition("?")[0][:80]), exc.message)
             self.reply(exc.status, {"error": exc.message})
         except sqlite3.Error:
             self.reply(503, {"error": "Database unavailable"})
+        except OSError:
+            raise  # The visitor left.
+        except Exception as exc:  # Not foreseen. The page still has to hear something.
+            traceback.print_exc()
+            self.reply(500, {"error": "Lỗi trong chương trình (%s). Xem log container." % type(exc).__name__})
 
     def read_json(self):
         if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":

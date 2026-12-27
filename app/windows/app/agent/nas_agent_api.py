@@ -35,7 +35,7 @@ def debug_rows(peers):
 
 def get(handler, expected, snapshot, paused, mode):
     if not authorized(handler, expected):
-        return respond(handler, 401, {'error': 'unauthorized'})
+        return respond(handler, 401, {'error': 'Hãy đăng nhập lại.'})
     url = urlsplit(handler.path)
     if url.path not in ('/api/v1/agent/status', '/api/v1/agent/debug', '/api/v1/agent/check',
                         '/api/v1/agent/logs', '/api/v1/agent/help'):
@@ -66,7 +66,7 @@ def get(handler, expected, snapshot, paused, mode):
 
 def post(handler, expected, control, mode):
     if not authorized(handler, expected):
-        return respond(handler, 401, {'error': 'unauthorized'})
+        return respond(handler, 401, {'error': 'Hãy đăng nhập lại.'})
     if handler.path != '/api/v1/agent/control':
         return respond(handler, 404, {'error': 'not found'})
     origin = handler.headers.get('Origin')
@@ -75,21 +75,24 @@ def post(handler, expected, control, mode):
         if parsed.scheme not in ('http', 'https') or parsed.netloc != handler.headers.get('Host'):
             return respond(handler, 403, {'error': 'origin rejected'})
     if not hmac.compare_digest(handler.headers.get('X-CSRF-Token', ''), CSRF):
-        return respond(handler, 403, {'error': 'csrf rejected'})
+        return respond(handler, 403, {'error': 'Trang đã cũ. Hãy tải lại.'})
     if handler.headers.get('Content-Type', '').split(';')[0] != 'application/json':
         return respond(handler, 415, {'error': 'JSON required'})
     if mode != 'active':
-        return respond(handler, 403, {'error': 'active mode required'})
+        return respond(handler, 403, {'error': 'Agent đang ở chế độ chỉ theo dõi nên không điều khiển được.'})
     try:
         size = int(handler.headers.get('Content-Length', '0'))
         if not 0 < size <= 1024:
-            raise ValueError('invalid size')
-        data = json.loads(handler.rfile.read(size))
-        if not isinstance(data, dict) or set(data) != {'action'}:
-            raise ValueError('invalid body')
+            raise ValueError('Dữ liệu trống hoặc quá lớn')
+        try:
+            data = json.loads(handler.rfile.read(size))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or set(data) != {'action'} or not isinstance(data['action'], str):
+            raise ValueError('Dữ liệu không hợp lệ')
         action = {'start': 'resume', 'stop': 'pause', 'restart': 'restart', 'update': 'update'}.get(data['action'])
         if not action:
-            raise ValueError('invalid action')
+            raise ValueError('Không có thao tác này')
         control(action)
     except (ValueError, TypeError, UnicodeError, OSError) as exc:
         suite.tell('điều khiển đồng bộ', '', exc)

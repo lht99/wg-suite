@@ -216,7 +216,7 @@ class IssueTests(unittest.TestCase):
         self.assertNotIn(key, self.wg)  # Still locked.
         issue.pause(DATA, '10.8.0.2', key, False)
         self.assertEqual(self.wg[key], '10.8.0.2/32')
-        for ip, who, wanted in (('10.8.0.2', key, free), ('10.8.0.2', key, ''), ('10.8.0.2', key, 'x'), ('10.8.0.3', 'NASKEY', '10.8.0.6'), ('10.8.0.6', 'nobody', '10.8.0.7')):
+        for ip, who, wanted in (('10.8.0.2', key, free), ('10.8.0.2', key, ''), ('10.8.0.2', key, 'x'), ('10.8.0.3', 'NASKEY', '10.8.0.6'), ('10.8.0.6', 'nobody', '10.8.0.7'), ('10.8.0.2', 'DASH', '10.8.0.2')):
             with self.assertRaises(Invalid):
                 issue.move(DATA, ip, who, wanted)
 

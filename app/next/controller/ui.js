@@ -468,20 +468,6 @@ $("peerDialogBody").addEventListener("keydown", event => {
 });
 setInterval(() => { if (!document.hidden) refreshReported(); }, 5000);
 let syncRefreshPending = false;
-async function refreshActivity() {
-  const panel = $("activity");
-  try {
-    const data = (await api("/activity")).data.activity.filter(event => !event.type.startsWith("admin_"));
-    if (!getSelection().isCollapsed && panel.contains(getSelection().anchorNode)) return;  // An address is being copied.
-    panel.replaceChildren();
-    if (!data.length) panel.textContent = "Chưa có hoạt động.";
-    for (const event of data) {
-      const row = document.createElement("div");
-      row.textContent = `${formatTime(event.time)} · ${event.type} · ${event.target}`;
-      panel.appendChild(row);
-    }
-  } catch (e) { panel.textContent = "Không tải được hoạt động: " + e.message; }
-}
 async function refreshHealth() {
   const panel = $("healthSummary");
   try {
@@ -519,7 +505,7 @@ async function refreshHealth() {
       const title = document.createElement("div"); title.className = "gatewayTitle";
       const name = document.createElement("span"); name.textContent = nameOf(g.wg_ip);
       const badge = document.createElement("span"); badge.className = online ? "online" : "gatewayMeta";
-      badge.textContent = online ? "● Agent kết nối" : "Chưa xác nhận"; title.append(name, badge);
+      badge.textContent = online ? "● Đã kết nối" : "Chưa xác nhận"; title.append(name, badge);
       const meta = document.createElement("div"); meta.className = "gatewayMeta";
       const clients = g.online_client_count == null ? "Thiết bị đã kết nối: chưa rõ" : `Thiết bị đã kết nối: ${g.online_client_count}`;
       const agent = agentOf(g.wg_ip); meta.textContent = [g.wg_ip, agent.machine && "máy " + agent.machine, agent.version ? "bản " + agent.version : "chưa rõ phiên bản"].filter(Boolean).join(" · ");
@@ -560,63 +546,26 @@ async function refreshOverview() {
   const overview = (await api("/overview")).data;
   $("authorizedPeers").textContent = String(overview.authorized_peers ?? "—");
   $("databaseState").textContent = overview.database === "ok" ? "Hoạt động" : "Chưa xác nhận";
-  $("overview").replaceChildren();
-  const summary = document.createElement("p");
-  summary.textContent = `Database: ${overview.database} · ${overview.active_peers}/${overview.registered_peers} thiết bị đang dùng`;
-  $("overview").appendChild(summary);
-  for (const gateway of overview.gateways) {
-    const line = document.createElement("div");
-    line.textContent = `${gateway.wg_ip} · ${gateway.effective_peers} thiết bị có quyền`;
-    $("overview").appendChild(line);
-  }
 }
 const older = (a, b) => parseInt(a, 10) < parseInt(b, 10);
-async function refreshAgentConnections() {
-  const body = $("agentConnections");
+async function refreshVersions() {
   try {
     const data = (await api("/agent-connections")).data;
-    const recent = data.agents.filter(a => a.state === "recent").length;
-    $("agentConnectionsTitle").textContent = `Agent kết nối gần đây: ${recent} · VPS bản ${data.controller_version}`;
-    body.replaceChildren(); $("appVersion").textContent = "bản " + data.controller_version;
+    $("appVersion").textContent = "bản " + data.controller_version;
     const behind = data.agents.filter(a => a.agent_version && older(a.agent_version, data.controller_version)).length;
     $("controllerVersion").textContent = data.controller_version + (behind ? ` · ${behind} agent cũ hơn` : "");
-    const date = formatTime;
-    for (const a of data.agents) {
-      const row = document.createElement("tr");
-      cell(row, a.wg_ip); cell(row, a.agent_version ? a.agent_version + (older(a.agent_version, data.controller_version) ? " (cũ hơn VPS)" : "") : "Chưa rõ"); cell(row, a.role);
-      cell(row, a.state === "recent" ? "Có hoạt động" : a.state === "idle" ? "Đã lâu" : "Chưa xác nhận");
-      for (const stamp of [a.last_register_ok, a.last_export_ok, a.last_sync_ok, a.last_peer_report]) cell(row, date(stamp));
-      body.appendChild(row);
-    }
-    $("agentConnectionsNote").textContent = data.sync_snapshot_stale
-      ? "Snapshot export đã cũ hoặc chưa có." : data.agents.length ? "" : "Chưa có agent được ghi nhận.";
-  } catch (e) { $("agentConnectionsNote").textContent = "Không tải được agent: " + e.message; }
+  } catch { /* The next refresh tries again. */ }
 }
 async function refreshSyncStatus(health = true) {
   if (syncRefreshPending) return;
   syncRefreshPending = true;
   try {
-    const [answer] = await Promise.all([api("/sync-status"), loadCustomRoutes(), refreshActivity(), health && refreshHealth(), refreshOverview(), refreshAgentConnections()]);
+    const [answer] = await Promise.all([api("/sync-status"), loadCustomRoutes(), health && refreshHealth(), refreshOverview(), refreshVersions()]);
     const sync = answer.data;
     $("serverState").textContent = !sync.available ? "Chưa có trạng thái" : sync.stale ? "Dữ liệu đã cũ" : "Đang cập nhật";
     $("serverState").style.color = sync.available && !sync.stale ? "#8dd9b5" : "#ffd18c";
-    const status = $("syncStatus"); status.replaceChildren();
-    if (!sync.available) {
-      status.textContent = "Chưa nhận snapshot từ Controller.";
-    } else {
-      const note = document.createElement("p");
-      note.textContent = (sync.stale ? "Snapshot đã cũ · " : "Cập nhật · ") + formatTime(sync.updated_at);
-      status.appendChild(note);
-      for (const row of sync.gateways) {
-        const line = document.createElement("div");
-        const last = row.last_export_ok ? formatTime(row.last_export_ok) : "chưa có";
-        line.textContent = `${row.wg_ip} · Gửi danh sách gần nhất: ${last} · Lỗi liên tiếp: ${row.export_error_streak ?? "—"}`;
-        status.appendChild(line);
-      }
-    }
-  } catch (e) {
+  } catch {
     $("serverState").textContent = "Chưa xác nhận";
-    $("syncStatus").textContent = "Không tải được trạng thái: " + e.message;
   } finally {
     syncRefreshPending = false;
   }
@@ -692,7 +641,7 @@ $("cleanPeers").onclick = () => run(async () => {
   const {deleted} = await vps("clean-peers", {wg_ips: gone}); await refresh(); notice(`Đã dọn ${deleted.length} thiết bị.`);
 });
 async function refresh() {
-  // Every question costs a trip to the VPS: together, and the table first.
+  await together();
   const [list, issued] = await Promise.allSettled([api("/peers"), vps("issued")]);
   if (list.status === "rejected") throw list.reason;
   peers = list.value.data.peers;

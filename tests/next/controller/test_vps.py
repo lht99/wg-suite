@@ -196,16 +196,60 @@ class WaitTests(Case):
         def ask(token='t' * 40, gateway='10.8.0.9', key=None, clock=lambda: 0, **extra):
             req = dict({'cmd': 'agent_wait_v1', 'gateway_ip': gateway, 'session_id': token, 'timestamp': int(time.time()), 'nonce': os.urandom(16).hex(), 'version': 'A'}, **extra)
             req['signature'] = sign_request(req, key or session_key(master, 't' * 40))
-            return wait.agent_wait(req, sleep=slept.append, clock=clock), req
+            return wait.agent_wait(req, sleep=slept.append, clock=clock, glance=lambda con: len(slept)), req
         with patch.dict(registration._SESSIONS, {'t' * 40: ('10.8.0.9', 'K', time.time() + 100)}), patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY=master), \
-                patch.object(wait, 'version', lambda gateway: versions.pop(0) if len(versions) > 1 else versions[0]):
+                patch.object(wait, 'db_readonly', lambda: sqlite3.connect(':memory:')), patch.object(wait, 'version', lambda gateway: versions.pop(0) if len(versions) > 1 else versions[0]):
             answer, req = ask()
             self.assertEqual((answer, len(slept)), ({'status': 'ok', 'version': 'B'}, 2))
             self.assertEqual(wait.agent_wait(req), wait.ERROR)  # Replayed.
-            ticks = iter([0, 5, 30])
+            versions[:] = ['A', 'B']
+            with patch.object(wait, 'signed_list', lambda ip, public, key, req, version: {'status': 'ok', 'for': (ip, public, req['nonce'], version)}):
+                answer, req = ask(full=True)
+                self.assertEqual(answer['export']['for'], ('10.8.0.9', 'K', req['nonce'], 3))
+                versions[:] = ['A']
+                self.assertNotIn('export', ask(full=True, clock=iter(range(0, 999, 9)).__next__)[0])
+            versions[:] = ['B']
+            ticks = iter([0, 5, 6, 30, 31, 32, 33])
             self.assertEqual(ask(version='B', clock=lambda: next(ticks))[0]['version'], 'B')  # Nothing new: still an answer.
             for bad in ({'token': 'x'}, {'gateway': '10.8.0.8'}, {'key': 'wrong'}, {'timestamp': 1}, {'nonce': ''}):
                 self.assertEqual(ask(**bad)[0], wait.ERROR, bad)
+
+    def test_looks_only_when_something_was_written(self):
+        from modules import agent_wait as wait
+        now, looks, seen = [0], [], [1]
+
+        def sleep(seconds):
+            now[0] += seconds
+            if now[0] > 3.5:
+                seen[0] = 2  # Somebody saved something.
+
+        def current():
+            looks.append(round(now[0], 2))
+            return 'B' if seen[0] == 2 else 'A'
+        with patch.object(wait, 'db_readonly', lambda: sqlite3.connect(':memory:')):
+            self.assertEqual(wait.hold('A', current, sleep=sleep, clock=lambda: now[0], glance=lambda con: seen[0]), 'B')
+            self.assertLess(len(looks), 6)
+            self.assertLess(looks[-1], 3.65)
+            seen[0], now[0] = 1, 0
+            self.assertEqual(wait.hold('A', lambda: 'A', sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0], glance=lambda con: 1), 'A')
+            self.assertLess(now[0], wait.HOLD + 0.2)
+
+    def test_glance_sees_the_database_and_the_settings(self):
+        from modules import agent_wait as wait
+        self.addCleanup(lambda: (settings.STATE / 'settings.json').unlink(missing_ok=True))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            path = os.path.join(folder, 'g.db')
+            writer, reader = sqlite3.connect(path), sqlite3.connect(path)
+            writer.execute('CREATE TABLE t(x)')
+            first = wait.glance(reader)
+            self.assertEqual(wait.glance(reader), first)
+            writer.execute('INSERT INTO t VALUES(1)')
+            writer.commit()
+            second = wait.glance(reader)
+            settings.write('settings.json', {'version': 1})
+            self.assertEqual(len({first, second, wait.glance(reader)}), 3)
+            writer.close()
+            reader.close()
 
     def test_version_follows_the_export(self):
         from modules import agent_wait as wait
@@ -387,11 +431,65 @@ class WebTests(Case):
         self.assertNotIn('immutable', ask('GET', '/peerconfig.js?v=0')[0].getheader('Cache-Control'))
         self.assertEqual(ask('GET', '/api/state')[0].getheader('Content-Encoding'), None)
         self.assertIs(con.sock, first)
-        r, _ = ask('POST', '/api/login', b'GET /api/state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n', **{'X-Setup': '0'})  # A body that is not read.
-        self.assertEqual((r.status, r.getheader('Connection')), (403, 'close'))
+        r, _ = ask('POST', '/api/login', b'GET /api/state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n', **{'X-Setup': '0'})  # A refused body is not the next question.
+        self.assertEqual((r.status, r.getheader('Connection')), (403, None))
+        self.assertEqual(json.loads(ask('GET', '/api/state')[1])['step'], 'account')
+        self.assertEqual(ask('POST', '/api/login', b'{}')[0].status, 400)
+        self.assertIs(con.sock, first)
+        self.assertEqual(ask('POST', '/api/login', b'x' * 20000)[0].getheader('Connection'), 'close')  # Not read.
         ask('GET', '/api/state')
         self.server.leaving = True
         self.assertEqual(ask('GET', '/api/state')[0].getheader('Connection'), 'close')
+
+    def test_an_unforeseen_error_still_has_an_answer(self):
+        cookie = {'Cookie': self.account().split(';')[0]}
+        self.assertIn('/24', self.call('POST', '/api/make-interface', {'address': '10.66.0.1', 'udp_port': '53001'}, cookie)[1]['error'])
+        self.addCleanup(lambda: (settings.STATE / 'settings.json').unlink(missing_ok=True))
+        settings.write('settings.json', dict(settings.read('settings.json'), interface='wg0', network='10.8.0.0/24', address='10.8.0.1'))
+        with patch.object(main.mover, 'finished', lambda: False), patch.object(main, 'GETS', {'/api/issued': lambda: [][1]}), patch.object(main.admin_api.Store, 'peers', lambda s: [][1]), patch('traceback.print_exc'):
+            for path in ('/api/issued', '/admin/v1/peers'):
+                status, answer, _ = self.call('GET', path, headers=cookie)
+                self.assertEqual((status, 'IndexError' in answer['error']), (500, True), path)
+
+    def test_fields_of_the_wrong_kind_change_nothing(self):
+        form = {'label': 'a', 'port': 5, 'gateways': ['x'], 'pause': False, 'dns': None}
+        self.assertEqual(main.typed('/x', form), {'label': 'a', 'port': 5, 'gateways': ['x'], 'pause': False})
+        for bad in ({'label': ['a']}, {'label': True}, {'label': 5}, {'port': True}, {'port': 1.5}, {'gateways': 'x'}, {'gateways': [1]}, {'pause': 'yes'}, {'once': 1}, {'other': {}}):
+            with self.assertRaises(settings.Invalid):
+                main.typed('/x', bad)
+        for path, name in main.MUST_SAY.items():  # Without it the opposite would be done.
+            for given in ({}, {name: None}):
+                with self.assertRaises(settings.Invalid):
+                    main.typed(path, given)
+            self.assertEqual(main.typed(path, {name: False}), {name: False})
+        for name, fine in (('10.0.0.999', False), ('1.5', False), ('5', False), ('10.0.0.9', True), ('vpn.example.com', True), ('a.b2', True)):
+            if fine:
+                self.assertEqual(settings.host(name), name)
+            else:
+                with self.assertRaises(settings.Invalid):
+                    settings.host(name)
+        for path in ('/api/account', '/api/login'):
+            self.assertEqual(self.call('POST', path, {'code': main.CODE, 'username': None, 'password': 'long enough 1'})[0], 400)
+        self.assertIsNone(settings.read('settings.json'))
+
+    def test_first_answers_come_with_the_page(self):
+        cookie = {'Cookie': self.account().split(';')[0]}
+        self.addCleanup(lambda: (settings.STATE / 'settings.json').unlink(missing_ok=True))
+        settings.write('settings.json', dict(settings.read('settings.json'), interface='wg0', network='10.8.0.0/24', address='10.8.0.1'))
+        said = {'/api/move': lambda: {'move': '</script><script>alert(1)'}, '/api/overview': lambda: time.sleep(1), '/api/wireguard': lambda: 1 / 0, '/api/issued': lambda: {'peers': []}}
+        with patch.object(main, 'GETS', said), patch.dict(main.FIRST, settings=tuple(said) + ('/api/state', '/admin/v1/nothing')), patch.object(main, 'FIRST_WAIT', 0.3), \
+                patch.object(main.mover, 'finished', lambda: False), patch('builtins.print'):
+            began = time.monotonic()
+            page = self.call('GET', '/settings', headers=cookie)[1].decode()
+            self.assertLess(time.monotonic() - began, 0.9)
+            text = re.search(r'<script type="application/json" id="first">(.*?)</script>', page)[1]
+            self.assertEqual(json.loads(text), {'/api/move': said['/api/move'](), '/api/issued': {'peers': []}, '/api/state': {'step': 'done', 'version': main.version.VERSION}})
+            self.assertLess(page.index('id="first"'), page.index('/first.js'))
+            self.assertEqual(self.call('GET', '/api/together?settings', headers=cookie)[1], json.loads(text))
+            self.assertEqual(self.call('GET', '/api/together?x', headers=cookie)[0], 404)
+            self.assertEqual(self.call('GET', '/api/together?settings')[0], 401)
+            self.assertNotIn('id="first"', self.call('GET', '/settings')[1].decode())  # Not signed in.
+            self.assertEqual(self.call('GET', '/', headers=dict(cookie, Host='evil.example'))[0], 403)
 
     def test_change_password_ends_other_sessions(self):
         first = self.account()

@@ -29,6 +29,7 @@ import time
 
 import connection_code
 from modules.gateway_db import db, db_readonly
+import settings
 from settings import Invalid
 import wg_tunnel
 from wgenv import DB, STATE
@@ -97,7 +98,7 @@ def write(path, data):
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as file:
             json.dump(data, file)
-        os.replace(name, path)
+        settings.put_in_place(name, path)
     except BaseException:
         os.unlink(name)
         raise

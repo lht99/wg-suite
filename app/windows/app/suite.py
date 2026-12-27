@@ -33,6 +33,7 @@ STARTS = 3  # Starts of the next edition that may fail before the current one re
 class WebServer(ThreadingHTTPServer):
     """No visitor can take every thread. Programs on this machine, for example a proxy, count only for the whole."""
     MAX_OPEN, MAX_PER_SOURCE = 128, 32
+    request_queue_size = 64  # Linux lets a visitor wait a whole second when this is full, and a page opens several connections.
 
     def __init__(self, *args, **more):
         self.open, self.open_lock = {}, threading.Lock()
