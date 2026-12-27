@@ -670,6 +670,17 @@ async function vps(path, body) {
   const r = await fetch("/api/" + path, body ? {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
   const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
 }
+async function changeAddress(p) {
+  const gateway = ["gateway", "dual"].includes(p.role), name = p.label || p.wg_ip;
+  const after = gateway ? "Agent trên máy đó tự đổi. Không liên lạc được qua IP mới thì sau 2 phút tự quay về IP cũ." : managed.has(p.public_key) ? "Máy này tự đổi theo sau vài giây." : opened.has(p.public_key) ? "Thiết bị mất kết nối cho tới khi quét lại QR hoặc tải lại config."
+    : "Config của thiết bị này không lưu trên VPS: đổi xong, bạn phải tự sửa dòng Address trên thiết bị. Chưa sửa thì thiết bị mất kết nối.";
+  const next = prompt(`IP mới trong VPN cho ${name} (đang là ${p.wg_ip})\n\nQuyền và tên được giữ. ${after}`, p.wg_ip);
+  if (next === null || next.trim() === p.wg_ip) return;
+  const a = await vps("change-address", {wg_ip: p.wg_ip, public_key: p.public_key, new_ip: next.trim()});
+  if (a.gateway) { notice(`Đã gửi yêu cầu đổi IP của ${name} sang ${a.wg_ip}. Xem kết quả ở mục Gateway.`); return; }
+  await refresh(); notice(`Đã đổi IP của ${name} sang ${a.wg_ip}. ` + (a.managed ? "Máy đó tự đổi theo sau vài giây." : a.config ? "Quét lại QR hoặc tải lại config trên thiết bị." : `Trên thiết bị, sửa dòng Address thành ${a.wg_ip}/32.`));
+  if (a.config && !a.managed) await showConfig({...p, wg_ip: a.wg_ip});
+}
 async function showConfig(p) {
   const c = await vps("peer-config", {wg_ip: p.wg_ip, public_key: p.public_key});
   $("configTitle").textContent = `${c.label || "Thiết bị"} · ${c.wg_ip}`; $("configBody").replaceChildren(...peerConfigNodes(c, "Config theo địa chỉ hiện tại của VPS và NAS.")); $("configDialog").showModal();
@@ -720,6 +731,9 @@ async function refresh() {
     }
     if (opened.has(p.public_key)) {
       const edit = make("button", "", "Sửa"); edit.title = "Tên, IP, DNS, NAS và dải mạng"; edit.onclick = () => location.assign(`/settings?edit=${encodeURIComponent(p.wg_ip)}#add`); actions.appendChild(edit);
+    }
+    if (p.role !== "pending") {
+      const move = make("button", "", "Đổi IP"); move.onclick = () => run(() => changeAddress(p)); (opened.has(p.public_key) ? more : actions).appendChild(move);
     }
     const detail = make("button", opened.has(p.public_key) ? "nasOnly" : "", "Quyền"); detail.title = "Nhãn, quyền trên từng NAS và AllowedIPs"; detail.onclick = () => run(() => showPeerDetail(p.wg_ip)); actions.appendChild(detail);
     if (p.role === "pending") {

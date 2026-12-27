@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 109
+
+- **Đổi IP cho mọi máy trên Controller**: mục Thiết bị, mỗi dòng có nút **Đổi IP**, kể cả thiết bị và gateway được thêm ở nơi khác như WGDashboard. Quyền và tên được giữ.
+  Thiết bị không lưu config trên VPS thì phải tự sửa dòng `Address` trên thiết bị đó.
+- Gateway chưa đổi IP được thì trang Gateway ghi rõ lý do, ví dụ agent còn ở bản cũ.
+
 ## 108
 
 - Sửa lỗi **Đổi IP của gateway** báo “Đang chuyển VPS” trên VPS đã nhận dữ liệu từ VPS cũ, dù việc chuyển đã xong. Chỉ cần nâng VPS; agent bản 107 vẫn đổi được.

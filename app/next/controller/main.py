@@ -1056,6 +1056,19 @@ def set_gateway_address(form):
     return {'wg_ip': wanted}
 
 
+def change_address(form):
+    """Another address for any machine in the table: a device at once, a gateway through its agent."""
+    ip, key, data = str(form.get('wg_ip') or ''), str(form.get('public_key') or ''), config()
+    if any(g['wg_ip'] == ip for g in peer_issue.gateways(data)):
+        return dict(set_gateway_address(form), gateway=True)
+    if mover.frozen():
+        raise Invalid('Controller đang chuyển sang VPS khác. Hãy đổi IP trên VPS mới.')
+    answer = peer_issue.move(data, ip, key, form.get('new_ip'))
+    if answer['wg_ip'] != ip:
+        audit('peer_address', answer['wg_ip'], {'text': 'Đã đổi IP của thiết bị từ %s sang %s' % (ip, answer['wg_ip'])})
+    return dict(answer, gateway=False)
+
+
 def settle_addresses():
     with LOCK:
         if config():
@@ -1182,7 +1195,7 @@ POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': i
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
-             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
+             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface'}
 
 
@@ -1207,7 +1220,7 @@ def web_action(text):
 
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
-                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address,
+                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers}
 
 

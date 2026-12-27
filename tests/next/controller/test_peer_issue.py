@@ -181,11 +181,44 @@ class IssueTests(unittest.TestCase):
         with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)):
             self.assertEqual([(p['wg_ip'], p['allowed_ips']) for p in gateway_manager.export_gateway('10.8.0.3')['peers']], [('10.8.0.6', '10.8.0.6/32')])
         with closing(sqlite3.connect(self.path)) as con:
-            left = [t for t in peer_removal.tables(con) - {'sqlite_sequence'} if any(first['wg_ip'] in map(str, r) for r in con.execute('SELECT * FROM ' + t))]
+            left = [t for t in peer_removal.tables(con) - {'sqlite_sequence', 'left_addresses'} if any(first['wg_ip'] in map(str, r) for r in con.execute('SELECT * FROM ' + t))]
         self.assertEqual(left, [])
         with patch.object(issue, 'gateways', return_value=[dict(g, endpoint='') for g in issue.gateways(DATA)]):  # NAS offline.
             issue.change(DATA, '10.8.0.6', key, dict(form, new_ip='10.8.0.6', dns='9.9.9.9'))
         self.assertEqual(issue.show(DATA, '10.8.0.6', key)['settings']['dns'], '9.9.9.9')
+
+    def test_move_any_device(self):
+        self.nas()
+        made = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3'})
+        key = issue.listed()[0]['public_key']
+        self.assertEqual(issue.move(DATA, made['wg_ip'], key, '10.8.0.6'), {'wg_ip': '10.8.0.6', 'managed': False, 'config': True})
+        after = issue.show(DATA, '10.8.0.6', key)
+        self.assertEqual((after['settings'], after['label'], self.wg[key]), (made['settings'], 'a', '10.8.0.6/32'))
+        with closing(sqlite3.connect(self.path)) as con, con:  # One that was made elsewhere, with a network behind it.
+            con.execute("INSERT INTO gateways(wg_ip,role,public_key,updated) VALUES('10.8.0.2','client','DASH',1)")
+            con.execute("INSERT INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES('DASH','10.8.0.2',1,1)")
+            con.execute("INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips) VALUES('10.8.0.3','10.8.0.2',1,1,'10.8.0.2/32,192.168.9.0/24')")
+        self.wg['DASH'] = '10.8.0.2/32 192.168.9.0/24'
+        free = made['wg_ip']
+        self.assertEqual(issue.move(DATA, '10.8.0.2', 'DASH', free), {'wg_ip': free, 'managed': False, 'config': False})
+        self.assertEqual(self.wg['DASH'], free + '/32,192.168.9.0/24')
+        with closing(sqlite3.connect(self.path)) as con:
+            self.assertEqual(con.execute("SELECT client_ip,allowed_ips FROM gateway_peers WHERE client_ip=?", (free,)).fetchall(), [(free, free + '/32,192.168.9.0/24')])
+        self.wg['DASH'] = '10.8.0.2/32'  # Its own file still says so when the interface starts again.
+        issue.keep('wg0', issue.ipaddress.ip_network(DATA['network']))
+        self.assertEqual(self.wg['DASH'], free + '/32')
+        self.wg['DASH'] = '10.8.0.7/32'  # Somebody chose another one there: not undone here.
+        issue.keep('wg0', issue.ipaddress.ip_network(DATA['network']))
+        self.assertEqual(self.wg['DASH'], '10.8.0.7/32')
+        self.wg['DASH'] = free + '/32'
+        issue.pause(DATA, '10.8.0.6', key, True)
+        issue.move(DATA, '10.8.0.6', key, '10.8.0.2')
+        self.assertNotIn(key, self.wg)  # Still locked.
+        issue.pause(DATA, '10.8.0.2', key, False)
+        self.assertEqual(self.wg[key], '10.8.0.2/32')
+        for ip, who, wanted in (('10.8.0.2', key, free), ('10.8.0.2', key, ''), ('10.8.0.2', key, 'x'), ('10.8.0.3', 'NASKEY', '10.8.0.6'), ('10.8.0.6', 'nobody', '10.8.0.7')):
+            with self.assertRaises(Invalid):
+                issue.move(DATA, ip, who, wanted)
 
     def test_change_refused_leaves_everything(self):
         self.nas()

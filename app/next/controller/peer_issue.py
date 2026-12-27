@@ -133,13 +133,16 @@ def keep(interface, network):
     """Put back given-out peers that the interface lost. Returns addresses that another peer took."""
     with closing(db_readonly()) as con:
         stopped = paused(con)
-        wanted, moving = [r for r in rows(con) if r['public_key'] not in stopped], address_orders(con)
+        wanted, moving, earlier = [r for r in rows(con) if r['public_key'] not in stopped], address_orders(con), left(con)
     if not wanted:
         return []
     current, blocked = live(interface), []
     for row in wanted:
         ip = ipaddress.ip_address(row['wg_ip'])
         if row['public_key'] in current:
+            nets, old = current[row['public_key']], earlier.get(row['public_key'], '')
+            if old and old != row['wg_ip'] and ipaddress.ip_network(old + '/32') in nets and ipaddress.ip_network(row['wg_ip'] + '/32') not in nets:
+                host.output('wg', 'set', interface, 'peer', row['public_key'], 'allowed-ips', moved_networks(nets, old, row['wg_ip']))
             continue
         if any(holds(nets, ip, network) for nets in current.values()):
             blocked.append(row['wg_ip'])  # Setting it would take the address away from that peer.
@@ -477,6 +480,77 @@ def stored(ip, key):
     return row[0], json.loads(row[1])
 
 
+def left(con):
+    """{public key: earlier address}. A file that is not ours may still name it when the interface starts again."""
+    return dict(con.execute('SELECT public_key,wg_ip FROM left_addresses')) if 'left_addresses' in tables(con) else {}
+
+
+def adopt(con, ip, key, kind):
+    """From now on this page answers for the address of a machine that was added elsewhere."""
+    con.execute(TABLE)
+    con.execute('INSERT OR IGNORE INTO issued_peers VALUES(?,?,?,?)', (ip, key, kind, int(time.time())))
+
+
+def leave(con, ip, key):
+    con.execute('CREATE TABLE IF NOT EXISTS left_addresses (public_key TEXT PRIMARY KEY, wg_ip TEXT NOT NULL)')
+    con.execute('INSERT OR REPLACE INTO left_addresses VALUES(?,?)', (key, ip))
+
+
+def rename(con, ip, key, wanted, now):
+    """Another address for a device, with everything that is stored under the earlier one."""
+    have = tables(con)
+    for table in ('issued_peers', 'gateways', 'wg_peer_registry', 'admin_api_labels', 'admin_gateway_roles'):
+        if table in have:
+            con.execute('UPDATE %s SET wg_ip=? WHERE wg_ip=? AND public_key=?' % table, (wanted, ip, key))
+    for number, routes in con.execute('SELECT id,allowed_ips FROM gateway_peers WHERE client_ip=?', (ip,)).fetchall():
+        routes = [wanted + '/32' if r.strip() == ip + '/32' else r.strip() for r in (routes or ip + '/32').split(',')]
+        con.execute('UPDATE gateway_peers SET client_ip=?,allowed_ips=?,updated=? WHERE id=?', (wanted, ','.join(routes), now, number))
+    leave(con, ip, key)
+    return wanted
+
+
+def moved_networks(nets, old, new):
+    """What WireGuard accepts from a machine, with its new address instead of the earlier one."""
+    return ','.join([new + '/32'] + [str(n) for n in nets if str(n) not in (old + '/32', new + '/32')])
+
+
+def move(data, ip, key, wanted):
+    """Another address for any device, also one that was made elsewhere. Its other settings stay."""
+    wanted = str(wanted or '').strip()
+    if not wanted:
+        raise Invalid('Hãy nhập IP mới.')
+    if wanted != ip:
+        with closing(db()) as con:
+            con.execute(TABLE)
+            con.commit()
+            con.execute('BEGIN IMMEDIATE')
+            try:
+                role = con.execute('SELECT role FROM gateways WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone()
+                issued = con.execute('SELECT 1 FROM issued_peers WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone()
+                if not role and not issued:
+                    raise Invalid('Thiết bị đã thay đổi hoặc không còn. Hãy tải lại trang.')
+                if role and role[0] != 'client':
+                    raise Invalid('Máy này đang là gateway. Hãy đổi IP ở mục Gateway.')
+                current = live(data['interface'])
+                wanted = free_address(con, data, current, wanted)
+                if not issued:
+                    adopt(con, ip, key, 'client')
+                rename(con, ip, key, wanted, int(time.time()))
+                if key in current:  # Not a locked one.
+                    host.output('wg', 'set', data['interface'], 'peer', key, 'allowed-ips', moved_networks(current[key], ip, wanted))
+                try:
+                    con.commit()
+                except sqlite3.Error:
+                    if key in current:
+                        host.output('wg', 'set', data['interface'], 'peer', key, 'allowed-ips', moved_networks(current[key], wanted, ip))
+                    raise
+            except BaseException:
+                con.rollback()
+                raise
+    row = next((r for r in listed() if r['public_key'] == key), {})
+    return {'wg_ip': wanted, 'managed': bool(row.get('managed')), 'config': bool(row.get('config'))}
+
+
 def change(data, ip, key, form):
     """Give a peer another address, DNS, NAS or networks. Its keys stay, its configuration has to be read again."""
     private, before = stored(ip, key)
@@ -500,13 +574,7 @@ def change(data, ip, key, form):
             if wanted != ip:
                 if role and role[0] != 'client':
                     raise Invalid('Máy này đang là gateway nên không đổi IP ở đây.')
-                wanted, have = free_address(con, data, live(data['interface']), wanted), tables(con)
-                for table in ('issued_peers', 'gateways', 'wg_peer_registry', 'admin_api_labels', 'admin_gateway_roles'):
-                    if table in have:
-                        con.execute('UPDATE %s SET wg_ip=? WHERE wg_ip=? AND public_key=?' % table, (wanted, ip, key))
-                for number, routes in con.execute('SELECT id,allowed_ips FROM gateway_peers WHERE client_ip=?', (ip,)).fetchall():
-                    routes = [wanted + '/32' if r.strip() == ip + '/32' else r.strip() for r in (routes or ip + '/32').split(',')]
-                    con.execute('UPDATE gateway_peers SET client_ip=?,allowed_ips=?,updated=? WHERE id=?', (wanted, ','.join(routes), now, number))
+                wanted = rename(con, ip, key, free_address(con, data, live(data['interface']), wanted), now)
             grant(con, wanted, key, grants, now)
             con.execute('INSERT OR REPLACE INTO admin_api_labels VALUES(?,?,?)', (wanted, key, label))
             con.execute('UPDATE issued_secrets SET settings=? WHERE public_key=?', (json.dumps(kept), key))

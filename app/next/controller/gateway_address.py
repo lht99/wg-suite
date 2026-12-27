@@ -18,6 +18,7 @@ import peer_issue
 from peer_removal import tables
 import settings
 from settings import Invalid
+import version
 from wgenv import DATA
 
 TABLE = '''CREATE TABLE IF NOT EXISTS gateway_addresses (public_key TEXT PRIMARY KEY, id TEXT NOT NULL, old_ip TEXT NOT NULL,
@@ -26,10 +27,10 @@ LEFT = []  # Earlier addresses, for the statistics of this process.
 
 
 def reports():
-    """{gateway: {'order', 'problem'}} of agents from version 107 whose interface was made by the agent."""
+    """{gateway: {'order', 'problem'}} of agents from version 107, or None where the interface was not made by the agent."""
     try:
         found = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
-        return {ip: r['address'] for ip, r in found.items() if isinstance(r, dict) and isinstance(r.get('address'), dict)}
+        return {ip: r['address'] for ip, r in found.items() if isinstance(r, dict) and 'address' in r}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -48,15 +49,25 @@ def order(con, key):
     return {'address': {'id': row['id'], 'ip': row['new_ip']}} if row and row['state'] == 'waiting' else {}
 
 
+def why_not(gateway, said):
+    """Why the agent of this machine cannot do it, or ''."""
+    if said.get(gateway['wg_ip']):
+        return ''
+    if version.number(gateway.get('version')) < 107:
+        return 'Agent của máy này đang ở bản %s. Nâng lên bản 107 trở lên rồi đổi IP tại đây.' % ((gateway.get('version') or '').replace('-win', '') or 'chưa rõ')
+    if gateway['wg_ip'] not in said:
+        return 'Agent của máy này chưa báo về. Đợi vài giây rồi tải lại trang.'
+    return 'Interface trên máy đó không do agent tạo nên agent không đổi IP được. Hãy đổi ở chương trình đã tạo ra nó.'
+
+
 def view(data):
     said = reports()
     with closing(db_readonly()) as con:
-        rows, own = address_orders(con), {r['public_key'] for r in peer_issue.rows(con)}
+        rows = address_orders(con)
     result = {}
     for g in peer_issue.gateways(data):
-        if g['wg_ip'] in said and g['public_key'] in own:
-            row = rows.get(g['public_key'], {'state': ''})
-            result[g['wg_ip']] = {'waiting': row['new_ip'] if row['state'] == 'waiting' else '', 'problem': row['problem'] if row['state'] == 'failed' else ''}
+        row = rows.get(g['public_key'], {'state': ''})
+        result[g['wg_ip']] = {'why': why_not(g, said), 'waiting': row['new_ip'] if row['state'] == 'waiting' else '', 'problem': row['problem'] if row['state'] == 'failed' else ''}
     return result
 
 
@@ -65,8 +76,9 @@ def choose(data, ip, wanted):
     gateway = next((g for g in peer_issue.gateways(data) if g['wg_ip'] == ip), None)
     if gateway is None:
         raise Invalid('Gateway này không còn hoạt động. Hãy tải lại trang.')
-    if ip not in reports():
-        raise Invalid('Agent của máy này chưa hỗ trợ đổi IP từ đây, hoặc interface không do agent tạo. Cần bản 107.')
+    problem = why_not(gateway, reports())
+    if problem:
+        raise Invalid(problem)
     if mover.role('old').get('stage') in ('approved', 'finished'):  # A VPS that took over from another one may do it: it is the one in use.
         raise Invalid('Controller đang chuyển sang VPS khác. Hãy đổi IP trên VPS mới.')
     key, wanted = gateway['public_key'], str(wanted or '').strip()
@@ -77,8 +89,6 @@ def choose(data, ip, wanted):
         try:
             if not con.execute('SELECT 1 FROM gateways WHERE wg_ip=? AND public_key=?', (ip, key)).fetchone():
                 raise Invalid('Gateway này đã thay đổi. Hãy tải lại trang.')
-            if key not in {r['public_key'] for r in peer_issue.rows(con)}:
-                raise Invalid('Máy này không được cấp IP từ trang này nên không đổi ở đây được.')
             before = address_orders(con).get(key)
             waiting = before['new_ip'] if before and before['state'] == 'waiting' else ''
             if wanted == waiting != '':
@@ -88,6 +98,7 @@ def choose(data, ip, wanted):
                 if not wanted:
                     raise Invalid('Hãy nhập IP mới.')
                 wanted = peer_issue.free_address(con, data, peer_issue.live(data['interface']), wanted)
+                peer_issue.adopt(con, ip, key, 'agent')  # Added elsewhere, for example with WGDashboard.
                 con.execute('INSERT OR REPLACE INTO gateway_addresses VALUES(?,?,?,?,?,?,?)', (key, secrets.token_hex(8), ip, wanted, 'waiting', '', int(time.time())))
             else:
                 con.execute('DELETE FROM gateway_addresses WHERE public_key=?', (key,))
@@ -139,6 +150,7 @@ def arrived(ip, key):
                     changed = renamed(json.loads(text), old, ip)
                     if changed != json.loads(text):
                         con.execute('UPDATE issued_secrets SET settings=? WHERE public_key=?', (json.dumps(changed), device))
+            peer_issue.leave(con, old, key)
             con.execute("UPDATE gateway_addresses SET state='done',changed=? WHERE public_key=?", (now, key))
             accept(interface, key, ip, old)
             try:

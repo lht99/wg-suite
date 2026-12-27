@@ -53,7 +53,7 @@ class AddressTests(unittest.TestCase):
 
     def everything(self):
         with closing(sqlite3.connect(self.path)) as con:
-            return {t: con.execute('SELECT * FROM ' + t).fetchall() for t in peer_removal.tables(con) - {'sqlite_sequence', 'admin_api_audit', 'gateway_addresses'}}
+            return {t: con.execute('SELECT * FROM ' + t).fetchall() for t in peer_removal.tables(con) - {'sqlite_sequence', 'admin_api_audit', 'gateway_addresses', 'left_addresses'}}
 
     def state(self):
         with closing(sqlite3.connect(self.path)) as con:
@@ -63,7 +63,7 @@ class AddressTests(unittest.TestCase):
         self.assertEqual(self.register(OLD)['status'], 'ok')
         session = next(t for t, s in reg._SESSIONS.items() if s[1] == KEY)
         self.assertEqual(address.choose(self.data, OLD, NEW), NEW)
-        self.assertEqual((self.wg[KEY], address.view(self.data)), ('10.8.0.3/32,10.8.0.6/32', {OLD: {'waiting': NEW, 'problem': ''}}))
+        self.assertEqual((self.wg[KEY], address.view(self.data)), ('10.8.0.3/32,10.8.0.6/32', {OLD: {'why': '', 'waiting': NEW, 'problem': ''}}))
         order = gateway_manager.export_gateway(OLD)['address']
         self.assertEqual((order['ip'], address.choose(self.data, OLD, NEW), gateway_manager.export_gateway(OLD)['address']), (NEW, NEW, order))
         with self.assertRaises(Invalid):  # Nobody else gets it meanwhile.
@@ -98,7 +98,7 @@ class AddressTests(unittest.TestCase):
         address.refused(OLD, KEY, dict(said, order='b' * 16))
         self.assertEqual(self.state()['state'], 'waiting')
         address.refused(OLD, KEY, said)
-        self.assertEqual((self.wg[KEY], self.everything(), address.view(self.data)[OLD]), (OLD + '/32', before, {'waiting': '', 'problem': said['problem']}))
+        self.assertEqual((self.wg[KEY], self.everything(), address.view(self.data)[OLD]), (OLD + '/32', before, {'why': '', 'waiting': '', 'problem': said['problem']}))
         self.assertEqual(self.register(NEW)['status'], 'error')
         self.assertNotIn('address', gateway_manager.export_gateway(OLD))
 
@@ -109,12 +109,27 @@ class AddressTests(unittest.TestCase):
         self.role = {'role': 'old', 'stage': 'offered'}  # Only a code was made, nothing moves yet.
         self.assertEqual(address.choose(self.data, OLD, '10.8.0.5'), '10.8.0.5')
 
+    def test_machine_that_was_added_elsewhere(self):
+        with closing(sqlite3.connect(self.path)) as con, con:
+            con.execute('DELETE FROM issued_peers WHERE public_key=?', (KEY,))
+        address.choose(self.data, OLD, NEW)
+        self.assertEqual(self.register(NEW)['status'], 'ok')
+        self.wg[KEY] = OLD + '/32 192.168.5.0/24'  # Started again from a file that is not ours.
+        issue.keep(DATA['interface'], reg.WG_NETWORK)
+        self.assertEqual(self.wg[KEY], '10.8.0.6/32,192.168.5.0/24')
+
+    def test_says_why_not(self):
+        for version, reported, said in (('106-win', {}, 'bản 106.'), ('', {}, 'chưa rõ'), ('108', {}, 'chưa báo về'), ('108-win', {OLD: None}, 'không do agent tạo')):
+            self.gateway['version'] = version
+            with patch.object(address, 'reports', lambda: reported):
+                self.assertIn(said, address.view(self.data)[OLD]['why'])
+
     def test_taken_back_and_replaced(self):
         address.choose(self.data, OLD, NEW)
         address.choose(self.data, OLD, '10.8.0.5')
         self.assertEqual(self.wg[KEY], '10.8.0.3/32,10.8.0.5/32')
         address.choose(self.data, OLD, OLD)
-        self.assertEqual((self.wg[KEY], address.view(self.data)[OLD]), (OLD + '/32', {'waiting': '', 'problem': ''}))
+        self.assertEqual((self.wg[KEY], address.view(self.data)[OLD]), (OLD + '/32', {'why': '', 'waiting': '', 'problem': ''}))
         self.assertEqual(self.register('10.8.0.5')['status'], 'error')
 
     def test_other_networks_of_the_machine_stay(self):

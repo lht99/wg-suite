@@ -170,6 +170,8 @@ def handle_ack(req):
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
                 record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address)
+                if "address" not in req:
+                    del record["address"]  # Not said, which is something else than None: the address is not set there.
                 # Agents that do not report AllowedIPs leave the remembered values alone.
                 if observed_routes or (not peers and old.get("routes")):
                     record["routes"] = remember_routes(old.get("routes"), observed_routes, now)
