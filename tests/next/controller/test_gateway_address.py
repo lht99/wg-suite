@@ -28,10 +28,11 @@ class AddressTests(unittest.TestCase):
         self.data = dict(DATA, default_gateway=OLD, gateway_dns={OLD: OLD, '10.8.0.9': '9.9.9.9'})
         connect = lambda: sqlite3.connect(self.path)
         self.wg.clear()
+        self.move, self.role = None, {}
         for item in (patch.object(address, 'db', connect), patch.object(address, 'db_readonly', connect), patch.object(gateway_manager, 'db_readonly', connect), patch.object(reg, 'db', connect),
                      patch.object(applied, 'db', connect), patch.object(applied, 'db_readonly', connect), patch.object(peer_registry_v2, 'db_readonly', connect),
                      patch.object(address.settings, 'read', lambda name: self.data if name == 'settings.json' else None),
-                     patch.object(address, 'reports', lambda: {OLD: {'order': '', 'problem': ''}}), patch.object(address.mover, 'instruction', lambda *a: None),
+                     patch.object(address, 'reports', lambda: {OLD: {'order': '', 'problem': ''}}), patch.object(address.mover, 'instruction', lambda *a: self.move), patch.object(address.mover, 'role', lambda side: self.role if self.role.get('role') == side else {}),
                      patch.object(reg, 'WG_NETWORK', issue.ipaddress.ip_network(DATA['network'])), patch.dict(os.environ, WG_AGENT_REGISTRATION_KEY=SECRET)):
             item.start()
             self.addCleanup(item.stop)
@@ -101,6 +102,13 @@ class AddressTests(unittest.TestCase):
         self.assertEqual(self.register(NEW)['status'], 'error')
         self.assertNotIn('address', gateway_manager.export_gateway(OLD))
 
+    def test_on_a_vps_that_took_over_from_another(self):
+        for stage, wanted in (('running', '10.8.0.5'), ('done', NEW)):
+            self.role, self.move = {'role': 'new', 'stage': stage}, {'moved_here': 'x'}
+            self.assertEqual(address.choose(self.data, OLD, wanted), wanted)
+        self.role = {'role': 'old', 'stage': 'offered'}  # Only a code was made, nothing moves yet.
+        self.assertEqual(address.choose(self.data, OLD, '10.8.0.5'), '10.8.0.5')
+
     def test_taken_back_and_replaced(self):
         address.choose(self.data, OLD, NEW)
         address.choose(self.data, OLD, '10.8.0.5')
@@ -122,8 +130,11 @@ class AddressTests(unittest.TestCase):
                 address.choose(self.data, ip, wanted)
         with patch.object(address, 'reports', dict), self.assertRaises(Invalid):
             address.choose(self.data, OLD, NEW)
-        with patch.object(address.mover, 'instruction', lambda: {'move': 1}), self.assertRaises(Invalid):
-            address.choose(self.data, OLD, NEW)
+        for stage in ('approved', 'finished'):
+            self.role = {'role': 'old', 'stage': stage}
+            with self.assertRaises(Invalid):
+                address.choose(self.data, OLD, NEW)
+        self.role = {}
         self.broken = True
         with self.assertRaises(subprocess.CalledProcessError):
             address.choose(self.data, OLD, NEW)

@@ -67,8 +67,8 @@ def choose(data, ip, wanted):
         raise Invalid('Gateway này không còn hoạt động. Hãy tải lại trang.')
     if ip not in reports():
         raise Invalid('Agent của máy này chưa hỗ trợ đổi IP từ đây, hoặc interface không do agent tạo. Cần bản 107.')
-    if mover.instruction() or mover.direction()['state'] != 'here':
-        raise Invalid('Đang chuyển VPS. Hãy đổi IP sau khi chuyển xong.')
+    if mover.role('old').get('stage') in ('approved', 'finished'):  # A VPS that took over from another one may do it: it is the one in use.
+        raise Invalid('Controller đang chuyển sang VPS khác. Hãy đổi IP trên VPS mới.')
     key, wanted = gateway['public_key'], str(wanted or '').strip()
     with closing(db()) as con:
         con.execute(TABLE)

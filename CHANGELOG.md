@@ -1,5 +1,9 @@
 # Thay đổi
 
+## 108
+
+- Sửa lỗi **Đổi IP của gateway** báo “Đang chuyển VPS” trên VPS đã nhận dữ liệu từ VPS cũ, dù việc chuyển đã xong. Chỉ cần nâng VPS; agent bản 107 vẫn đổi được.
+
 ## 107
 
 - **Đổi IP của gateway từ Controller**: mục Gateway → **Đổi IP**. Agent bản 107 tự đổi, quyền và gateway mặc định được giữ. Không liên lạc được qua IP mới thì sau 2 phút tự quay về IP cũ.
