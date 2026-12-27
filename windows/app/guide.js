@@ -54,6 +54,30 @@
         ["Bạn → web VPS", `TCP ${v.web}`, "Không mở. Vào bằng SSH tunnel hoặc Cloudflare Tunnel"]])]];
   }
 
+  // The same on every side; the number differs.
+  const addressPart = number => [number + ". Đổi IP, đổi port", "address", [
+    p("Mọi máy đổi IP từ **Controller**: mục **Thiết bị** → **Đổi IP** ở dòng của máy đó, hoặc trong **Khác**. Quyền và tên được giữ, IP mới phải còn trống trong dải VPN."),
+    table(["Máy", "Sau khi đổi IP"], [
+      ["NAS, gateway Windows", "Agent tự đổi. Cần agent bản 107 trở lên, interface do agent tạo. Xem kết quả ở mục **Gateway**"],
+      ["Laptop Windows chế độ client", "Tự đổi theo, có thể mất khoảng 10 giây"],
+      ["Điện thoại, máy dùng QR hoặc file", "Mất kết nối cho tới khi **quét lại QR** hoặc tải lại config"],
+      ["Thiết bị không lưu config trên VPS", "Tự sửa dòng `Address` trên thiết bị đó"]]),
+    p("Gateway đổi IP thì điện thoại nên quét lại QR. Bắt buộc quét lại nếu DNS của nó là IP cũ của gateway."),
+    p("**Đổi port UDP của gateway**: mục **Gateway** → **Đổi port UDP**, cần agent bản 106 trở lên. Router có chuyển tiếp port cũ thì phải sửa cả ở router."),
+    p("**Port UDP của thiết bị**: khi thêm hoặc sửa thiết bị, mở phần Tùy chọn. Để trống thì ứng dụng WireGuard tự chọn."),
+    note("Đổi IP hoặc port mà agent không liên lạc được với Controller thì sau khoảng 2 phút nó tự quay về giá trị cũ, và mục Gateway ghi lý do. Lần đầu nên làm khi bạn đang ở cùng mạng với máy đó.")]];
+  const relayPart = number => [number + ". Cho các máy tới được nhau", "relay", [
+    p("Ví dụ mở Remote Desktop từ laptop sang PC. Hai máy nối thẳng được thì không cần bật gì. Không nối thẳng được thì cho đi vòng qua một máy ở giữa:"),
+    table(["Bật ở", "Đường đi", "Khi nào dùng"], [
+      ["Controller: **Cài đặt** → **Interface WireGuard**", "Vòng qua VPS", "Dễ nhất, máy nào vào được VPS là tới được nhau. Tốc độ theo đường truyền của VPS"],
+      ["Agent trên NAS: trang **Tất cả interface**", "Vòng qua NAS", "NAS có mạng nhanh hơn VPS. Sau đó sửa thiết bị, chọn **Tới các máy khác trong VPN cũng qua gateway này**"]]),
+    p("Gateway Windows không làm trung gian được nên không có nút này. Trên laptop Windows chế độ client có nút **Cho máy khác vào**: nó chỉ mở tường lửa của chính laptop đó cho dải VPN."),
+    note("Đi vòng qua máy nào thì máy được gọi thấy IP của máy đó, không thấy IP của máy gọi. Vì vậy quyền theo từng gateway không áp dụng cho đường qua VPS.")]];
+  const accountPart = (number, where) => [number + ". Tài khoản và mật khẩu", "account", [points(
+    `**Đổi mật khẩu**: ${where}. Đổi xong, các trình duyệt khác phải đăng nhập lại.`, "Controller và từng agent có tài khoản riêng, đổi ở một nơi không ảnh hưởng nơi khác.",
+    "Phiên đăng nhập hết hạn sau 12 giờ. Dùng máy chung thì bấm **Đăng xuất**.", "Sai mật khẩu 5 lần thì địa chỉ đó bị khóa một phút."),
+    warn("Chưa có chức năng lấy lại mật khẩu đã quên. Hãy lưu mật khẩu ở nơi an toàn. Đừng xóa thư mục dữ liệu để làm lại tài khoản: khóa và danh sách thiết bị cũng mất theo.")]];
+  const eventsPart = number => [number + ". Xem nhật ký", "events", [points("**Sự kiện đáng chú ý** ở Tổng quan: tối đa 5 dòng mới nhất, gồm lỗi, thêm hoặc gỡ thiết bị và thao tác của bạn. Trống nghĩa là không có gì cần xử lý.", "**Nhật ký đầy đủ** ngay bên dưới: bấm để mở 100 dòng gần nhất, kể cả các dòng lặp lại hằng ngày.")]];
   const GUIDES = {
     controller: v => [
       ["1. Lấy mã cài đặt", "code", [
@@ -82,17 +106,23 @@
       ["6. Thêm điện thoại, máy tính", "device", [
         steps("Cài ứng dụng WireGuard trên thiết bị.", "Trên web VPS: **Thiết bị** → **Thêm thiết bị**.", "Chọn gateway để ra Internet, hoặc không đi Internet qua VPN.", "Quét QR bằng ứng dụng WireGuard, hoặc tải file config cho máy tính.", "Bật tunnel, xem **Thiết bị**: đèn VPS và đèn NAS sáng xanh là đã bắt tay."),
         table(["Muốn", "Dải mạng đi qua gateway"], [["Mọi Internet đi qua NAS", "`0.0.0.0/0`"], ["Chỉ vào mạng nhà", "Dải LAN của nhà, ví dụ `192.168.1.0/24`"]]),
-        note("Sửa thiết bị hoặc duyệt thêm gateway thì phải quét lại QR trên thiết bị đó.")]],
-      ["7. Sao lưu, nâng cấp, chuyển VPS", "care", [
+        note("Sửa thiết bị hoặc duyệt thêm gateway thì phải quét lại QR trên thiết bị đó."),
+        h("Laptop Windows tự nhận thay đổi"), p("Muốn khỏi quét lại mỗi khi sửa, cài laptop ở chế độ client:"),
+        steps("Mục **Gateway** → chọn loại gói chỉ làm client → **Tạo gói Windows**.", "Chạy `Install.cmd` trên laptop bằng quyền Administrator, mở trang agent, chọn **Chỉ làm client** rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt. Từ đó laptop tự đổi theo mỗi khi bạn sửa.")]],
+      addressPart(7), relayPart(8), accountPart(9, "Cài đặt → Tài khoản"),
+      ["10. Sao lưu, nâng cấp, chuyển VPS", "care", [
         points("**Sao lưu**: Cài đặt → Sao lưu và chuyển VPS. Dùng để khôi phục khi VPS hỏng. File có mật khẩu và chứa khóa, giữ ở nơi an toàn.", "**Nâng cấp**: Cài đặt → Phiên bản cho biết GitHub và Docker Hub có bản mới không. Có thì sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật. Giữ nguyên thư mục gắn vào `/state`. Nâng VPS trước, agent sau.", "**Nâng agent**: trang agent tự báo khi có bản mới. NAS sửa dòng `image` như VPS. Windows: bấm **Cập nhật** ở Tổng quan của agent. Bản 104 không có nút này: tạo gói ở mục **Gateway** rồi chạy `Install.cmd`.", "**Chuyển VPS**: xem mục riêng bên dưới.", "**Quản lý interface khác trên cùng VPS**: Cài đặt → Interface → **Ngừng quản lý interface này**. Tải bản sao lưu, gõ XOA; dữ liệu cũ bị xóa và trang quay về bước chọn interface.")]],
-      ["8. Chuyển sang VPS khác", "move", [steps("VPS cũ: **Cài đặt** → **Sao lưu và chuyển VPS** → **Tạo mã chuyển**, sao chép mã.", "VPS mới: cài cùng bản, tạo tài khoản, ở trang cài dán mã rồi bấm **Đọc từ VPS cũ**. Không cần tải file.", "Địa chỉ và port đã điền sẵn, bấm **Nhận chuyển từ VPS cũ**. Trang hiện port nào còn đóng và cách mở.", "VPS cũ: so mã, bấm **Mã khớp, đồng ý chuyển**. VPS cũ kiểm tra địa chỉ, hai port và interface của VPS mới, hiện từng kết quả; còn mục ✗ thì chưa đồng ý được.", "VPS mới nhận dữ liệu mới nhất rồi chạy. NAS và Windows tự đổi địa chỉ; máy nào không nối được sẽ quay về VPS cũ và thử lại.", "Khi mọi máy đã sang, bấm **Kết thúc trên VPS này** ở VPS cũ.", "Muốn dùng VPS cũ vào việc khác: ở đó bấm **Xóa dữ liệu và quản lý interface khác**, gõ XOA. Interface và dữ liệu cũ bị xóa hẳn, trang quay về bước chọn interface có sẵn hoặc tạo mới."),
+      ["11. Chuyển sang VPS khác", "move", [steps("VPS cũ: **Cài đặt** → **Sao lưu và chuyển VPS** → **Tạo mã chuyển**, sao chép mã.", "VPS mới: cài cùng bản, tạo tài khoản, ở trang cài dán mã rồi bấm **Đọc từ VPS cũ**. Không cần tải file.", "Địa chỉ và port đã điền sẵn, bấm **Nhận chuyển từ VPS cũ**. Trang hiện port nào còn đóng và cách mở.", "VPS cũ: so mã, bấm **Mã khớp, đồng ý chuyển**. VPS cũ kiểm tra địa chỉ, hai port và interface của VPS mới, hiện từng kết quả; còn mục ✗ thì chưa đồng ý được.", "VPS mới nhận dữ liệu mới nhất rồi chạy. NAS và Windows tự đổi địa chỉ; máy nào không nối được sẽ quay về VPS cũ và thử lại.", "Khi mọi máy đã sang, bấm **Kết thúc trên VPS này** ở VPS cũ.", "Muốn dùng VPS cũ vào việc khác: ở đó bấm **Xóa dữ liệu và quản lý interface khác**, gõ XOA. Interface và dữ liệu cũ bị xóa hẳn, trang quay về bước chọn interface có sẵn hoặc tạo mới."),
         points("Agent phải từ bản 88. Agent cũ hơn: sửa tay ở **Port, keepalive và địa chỉ VPS** trên máy đó.", "Chuyển dở vì port chưa mở: mở port rồi bấm **Kiểm tra lại**. Muốn bỏ, bấm **Xóa trạng thái chuyển** trên từng VPS. VPS mới đã nhận dữ liệu mà lỗi: ở đó mở **Chuyển bị lỗi? Hủy và chuyển lại từ đầu**. Đã đồng ý mà VPS mới chưa chạy, bấm **Làm lại từ bước kiểm tra** trên VPS cũ, dùng lại được mã cũ.", "Điện thoại, máy tính phải quét lại QR nếu config ghi IP. Nếu ghi tên miền, trỏ DNS sang VPS mới rồi tắt bật lại tunnel."),
         warn("Đừng bật lại VPS cũ sau khi kết thúc: hai máy trùng khóa sẽ giành kết nối của nhau.")]],
-      ["9. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
+      ["12. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Thiết bị không bắt tay với VPS", `UDP ${v.udp} chưa mở, hoặc config có địa chỉ VPS cũ`, "Làm mục 3, rồi mở lại QR"],
         ["Agent báo không tới được Controller", `TCP ${v.sync} chưa mở`, "Mở ở cả hai lớp trong mục 3, thử bằng Test-NetConnection"],
         ["Có bắt tay với NAS nhưng không vào được mạng", "Tường lửa của NAS chặn dải VPN", `Cho phép \`${v.network}\` trên NAS`],
         ["Đèn VPS xanh, đèn NAS tắt", "Hai bên chưa nối thẳng được qua router", "Chuyển tiếp port UDP của NAS trên router, xem hướng dẫn NAS"],
+        ["Nút Đổi IP của gateway bị mờ", "Agent cũ hơn bản 107, chưa báo về, hoặc interface không do agent tạo", "Đọc lý do ngay dưới tên máy ở mục Gateway; thường là nâng agent"],
+        ["Gateway đổi IP rồi quay về IP cũ", "Agent không tới được Controller bằng IP mới", "Xem lý do ở mục Gateway, kiểm tra đồng bộ rồi thử lại"],
+        ["Đổi IP hoặc sửa xong, điện thoại mất kết nối", "Điện thoại còn dùng config cũ", "Mở QR ở mục Thiết bị rồi quét lại"],
         ["Tên miền này chưa được cho phép", "Tên miền chưa có trong cài đặt", "Thêm vào `WEB_HOSTS` trong stack"],
         ["Trang hỏi mã cài đặt dù đã cài", "Stack đang gắn thư mục dữ liệu khác", "Đừng cài lại. Sửa dòng volume về thư mục cũ"]])]]],
     nas: v => [
@@ -114,8 +144,9 @@
         steps(`Trong router, thêm chuyển tiếp port (Port Forwarding): **UDP ${v.listen || "port UDP của interface"}** → IP LAN của NAS${v.lan && data.role === "nas" ? ` \`${v.lan}\`` : ""}, cùng số port.`, "Đặt IP LAN của NAS cố định trong router.", "Trong ứng dụng WireGuard trên thiết bị, sửa **Endpoint** của peer NAS thành IP công khai của nhà và port đó."),
         note("Nếu IP WAN trong router khác IP mà trang như whatismyip hiện ra, nhà mạng đang dùng chung IP (CGNAT). Chuyển tiếp port sẽ không có tác dụng; hãy xin nhà mạng cấp IP công khai.")]],
       ["5. Kiểm tra chuyển tiếp gói tin", "forward", [p("Trên NAS, kết quả phải là 1:"), cmd("cat /proc/sys/net/ipv4/ip_forward"), p("DSM thường tự bật khi có Docker. Rule forward và NAT của interface do agent tạo được thêm tự động.")]],
-      ["6. Nâng cấp", "care", [points("Nâng VPS trước. **Tổng quan** của agent sẽ hiện có bản mới.", "Sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật.", "Giữ nguyên thư mục gắn vào `/state`: khóa và cài đặt nằm ở đó.", "Tunnel vẫn chạy trong lúc container dừng.")]],
-      ["7. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
+      addressPart(6), relayPart(7), accountPart(8, "trang Tất cả interface, mục Tài khoản ở cuối trang"), eventsPart(9),
+      ["10. Nâng cấp", "care", [points("Nâng VPS trước. **Tổng quan** của agent sẽ hiện có bản mới.", "Sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật.", "Giữ nguyên thư mục gắn vào `/state`: khóa và cài đặt nằm ở đó.", "Tunnel vẫn chạy trong lúc container dừng.")]],
+      ["11. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Controller: không kết nối được", `VPS chưa mở TCP ${v.sync}, hoặc tunnel tới VPS mất`, "Thử lệnh ở mục 2, xem Bắt tay với VPS ở Tổng quan"],
         ["Danh sách từ Controller trống", "VPS chưa cấp thiết bị nào cho máy này", "Trên VPS: Thiết bị → Quyền"],
         ["Có bắt tay, chỉ nhận được vài trăm byte", "Tường lửa DSM chặn dải VPN", "Làm mục 3"],
@@ -135,8 +166,14 @@
         h("Cho phép thiết bị VPN mở dịch vụ trên máy này"), p("Ví dụ Remote Desktop, chỉ từ dải VPN:"), cmd(`New-NetFirewallRule -DisplayName "RDP tu VPN" -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress ${v.network} -Action Allow`),
         warn("Máy cài thêm phần mềm diệt virus có tường lửa riêng thì phải mở port cả ở đó.")]],
       ["4. Chia sẻ mạng qua máy Windows", "forward", [p("Để thiết bị vào LAN và ra Internet qua máy này, agent bật chuyển tiếp và tạo NAT. Kiểm tra:"), cmd("Get-NetNat | Format-Table Name, InternalIPInterfaceAddressPrefix, Active"), p("Phải có một dòng `wg-agent-…` đang Active. Nếu lệnh báo không có, bật Hyper-V hoặc Containers trong Windows Features rồi khởi động lại máy."), note("Máy Windows ngủ (Sleep) thì thiết bị mất kết nối. Tắt Sleep trong cài đặt nguồn nếu dùng làm gateway.")]],
-      ["5. Nâng cấp và gỡ", "care", [points("**Nâng cấp**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan. Hoặc chạy `Install.cmd` của gói mới. Khóa và cài đặt được giữ.", "**Gỡ**: chạy `Uninstall.cmd` trong `C:\\Program Files\\WG Agent`. Thêm `-RemoveData` để xóa cả khóa.")]],
-      ["6. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
+      ["5. Laptop chỉ dùng VPN (chế độ client)", "client", [
+        p("Chọn cách này khi máy chỉ vào VPN, không có thiết bị nào đi qua nó."),
+        steps("Trên trang agent, chọn **Chỉ làm client**, nhập địa chỉ VPS rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt."),
+        points("Sửa máy này trên Controller thì nó tự đổi theo, không cần QR.", "Trang agent có nút bật, tắt và gỡ VPN.", "**Cho máy khác vào** mở tường lửa Windows của máy này cho dải VPN, ví dụ để Remote Desktop.", "Controller tạm khóa hoặc xóa máy này thì VPN tự tắt."),
+        note("Trước bản 111, Controller nhận nhầm máy client thành gateway nên không vào được. Gặp vậy thì nâng VPS, xóa máy đó trên Controller rồi gửi lại yêu cầu.")]],
+      addressPart(6), relayPart(7), accountPart(8, "trang Tất cả interface, mục Tài khoản ở cuối trang"), eventsPart(9),
+      ["10. Nâng cấp và gỡ", "care", [points("**Nâng cấp**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan. Hoặc chạy `Install.cmd` của gói mới. Khóa và cài đặt được giữ.", "**Gỡ**: chạy `Uninstall.cmd` trong `C:\\Program Files\\WG Agent`. Thêm `-RemoveData` để xóa cả khóa.")]],
+      ["11. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Không mở được trang", "Agent chưa chạy", "Task Scheduler → WG-Agent → Run, rồi xem file log"],
         ["Không bắt tay được", "Port UDP bị chặn", "Làm mục 3"],
         ["Controller: không kết nối được", `VPS chưa mở TCP ${v.sync}, hoặc tunnel tới VPS mất`, "Thử lệnh ở mục 2"],
@@ -210,14 +247,14 @@
     const make = (title, ...nodes) => { const s = el("section"); s.append(el("h2", title), ...nodes); return s; };
     const cards = el("div", undefined, "cards"), card = (title, ...items) => { const d = el("div"); d.append(el("b", title), points(...items)); return d; };
     cards.append(
-      card("Controller · VPS", "Tạo thiết bị kèm QR và file config", "Sửa tên, IP, DNS, dải mạng; tạm khóa, xóa", "Link chia sẻ config có hạn, có loại mở một lần", "Tạo gói cài cho Windows, điền sẵn địa chỉ VPS", "Duyệt NAS và Windows bằng cách so mã", "Đặt tên máy, chọn gateway mặc định ra Internet", "Cấp hoặc thu quyền từng thiết bị trên từng gateway", "Lưu lượng, tốc độ, tình trạng bắt tay", "Sao lưu có mật khẩu, nhập lại trên VPS khác", "Chuyển sang VPS khác, agent tự đi theo", "Nhật ký thay đổi"),
+      card("Controller · VPS", "Tạo thiết bị kèm QR và file config", "Sửa tên, IP, DNS, dải mạng; tạm khóa, xóa", "Đổi IP và port UDP của NAS, máy Windows từ xa", "Link chia sẻ config có hạn, có loại mở một lần", "Tạo gói cài cho Windows, điền sẵn địa chỉ VPS", "Duyệt NAS và Windows bằng cách so mã", "Đặt tên máy, chọn gateway mặc định ra Internet", "Cấp hoặc thu quyền từng thiết bị trên từng gateway", "Lưu lượng, tốc độ, tình trạng bắt tay", "Sao lưu có mật khẩu, nhập lại trên VPS khác", "Chuyển sang VPS khác, agent tự đi theo", "Nhật ký thay đổi"),
       card("Agent · NAS", "Xin tham gia và tự tạo interface", "Tự thêm, sửa, gỡ thiết bị theo Controller", "Cho thiết bị vào LAN và ra Internet qua NAS", "Cảnh báo khi tường lửa DSM chặn dải VPN", "Xem đường từ Controller tới Internet", "Quản lý nhiều interface, mỗi interface một Controller", "Dùng được interface có sẵn của WGDashboard"),
-      card("Agent · Windows", "Cùng chức năng với NAS, chạy ngầm khi mở máy", "Tự mở port UDP trong Windows Firewall", "Chia sẻ mạng bằng NAT của Windows", "Đọc cài đặt của agent Windows cũ để thay thế"));
+      card("Agent · Windows", "Cùng chức năng với NAS, chạy ngầm khi mở máy", "Tự mở port UDP trong Windows Firewall", "Chia sẻ mạng bằng NAT của Windows", "Chế độ chỉ làm client, tự nhận thay đổi", "Đọc cài đặt của agent Windows cũ để thay thế"));
     return [
       make("WG Suite là gì?", p("Phần mềm quản lý mạng riêng WireGuard gồm một **Controller** trên VPS và các **Agent** trên NAS hoặc máy Windows. Bạn quản lý thiết bị ở một nơi, các agent tự làm theo."), p("Thiết bị nối thẳng tới NAS khi mạng cho phép, nên dữ liệu không phải vòng qua VPS. Chỉ có VPS cũng dùng được, không bắt buộc có NAS.")),
       make("Chức năng", cards),
-      make("Hoạt động thế nào?", steps("Bạn tạo thiết bị trên Controller. Controller thêm nó vào WireGuard của VPS và ghi quyền cho từng gateway.", "Agent luôn là bên gọi tới Controller. Khi danh sách đổi, Controller trả lời ngay; ngoài ra agent tự hỏi lại mỗi 2 giây.", "Agent so danh sách với WireGuard trên máy rồi chỉ sửa phần khác. Peer mà nó không quản lý được giữ nguyên.", "Khi thiết bị đổi mạng, VPS thấy địa chỉ mới và báo cho agent. Hai bên cùng gửi gói tin để mở đường qua router (UDP hole punching).")),
-      make("Bảo mật", points("Dữ liệu giữa các máy được WireGuard mã hóa.", "Lệnh đồng bộ được ký bằng HMAC-SHA256 kèm thời gian và số dùng một lần. Nội dung lệnh không được mã hóa riêng; với interface do agent tạo, nó đi trong tunnel WireGuard.", "Lần xin tham gia đầu tiên, khóa được gửi ở dạng mã hóa và chỉ sau khi bạn so mã và duyệt.", "Khóa riêng của NAS và Windows được tạo tại chỗ và không rời máy đó. Trên Windows, khóa và cài đặt được mã hóa theo máy (DPAPI): chép sang máy khác không dùng được. Quản trị viên của chính máy đó vẫn có thể lấy được khóa.", "Khóa riêng của điện thoại, máy tính do Controller tạo được lưu trên VPS để mở lại QR. Ai đọc được thư mục dữ liệu là đọc được khóa.", "Web VPS mặc định chỉ mở trong chính VPS. Đăng nhập sai nhiều lần sẽ bị tạm khóa."),
+      make("Hoạt động thế nào?", steps("Bạn tạo thiết bị trên Controller. Controller thêm nó vào WireGuard của VPS và ghi quyền cho từng gateway.", "Agent luôn là bên gọi tới Controller. Agent giữ sẵn một kết nối chờ; khi danh sách đổi, Controller gửi luôn danh sách mới qua đó. Ngoài ra agent tự hỏi lại mỗi 2 giây.", "Agent so danh sách với WireGuard trên máy rồi chỉ sửa phần khác. Peer mà nó không quản lý được giữ nguyên.", "Khi thiết bị đổi mạng, VPS thấy địa chỉ mới và báo cho agent. Hai bên cùng gửi gói tin để mở đường qua router (UDP hole punching).")),
+      make("Bảo mật", points("Dữ liệu giữa các máy được WireGuard mã hóa.", "Lệnh đồng bộ được ký bằng HMAC-SHA256 kèm thời gian và số dùng một lần. Nội dung lệnh không được mã hóa riêng; với interface do agent tạo, nó đi trong tunnel WireGuard.", "Laptop chế độ client không hỏi được qua VPN thì hỏi qua địa chỉ công khai của VPS. Câu trả lời được ký nên không sửa được, nhưng chưa mã hóa: người đứng giữa có thể đọc IP, tên máy và public key, không đọc được khóa riêng.", "Lần xin tham gia đầu tiên, khóa được gửi ở dạng mã hóa và chỉ sau khi bạn so mã và duyệt.", "Khóa riêng của NAS và Windows được tạo tại chỗ và không rời máy đó. Trên Windows, khóa và cài đặt được mã hóa theo máy (DPAPI): chép sang máy khác không dùng được. Quản trị viên của chính máy đó vẫn có thể lấy được khóa.", "Khóa riêng của điện thoại, máy tính do Controller tạo được lưu trên VPS để mở lại QR. Ai đọc được thư mục dữ liệu là đọc được khóa.", "Web VPS mặc định chỉ mở trong chính VPS. Đăng nhập sai nhiều lần sẽ bị tạm khóa."),
         warn("Phần mã hóa lúc xin tham gia do dự án tự ghép từ các thuật toán chuẩn và chưa được bên độc lập kiểm định.")),
       make("Dữ liệu nằm ở đâu?", table(["Nơi", "Thư mục", "Có gì"], [["VPS, NAS", "Thư mục gắn vào `/state` trong stack", "Tài khoản, khóa, thiết bị, interface do chương trình tạo"], ["Windows", "`C:\\ProgramData\\WG-Agent`", "Như trên, cùng file log"]]), p("Mất thư mục này là mất khóa và danh sách thiết bị. Trên VPS hãy dùng nút Sao lưu.")),
       make("Giới hạn", points("Chỉ hỗ trợ IPv4.", "Một số nhà mạng hoặc router đổi port theo từng đích, khi đó không nối thẳng được nếu không chuyển tiếp port.", "Chương trình không tự sửa tường lửa DSM và tường lửa của nhà cung cấp VPS.")),

@@ -1,5 +1,9 @@
 # Thay đổi
 
+## 112
+
+- Trang **Hướng dẫn** của Controller và agent có thêm: đổi IP và port, laptop Windows chế độ client, cho các máy tới được nhau, tài khoản và mật khẩu, nhật ký của agent, lỗi thường gặp mới. Phần Bảo mật nói rõ lúc nào dữ liệu đồng bộ không đi trong tunnel.
+
 ## 111
 
 - **Trang Controller mở nhanh gấp đôi khi VPS ở xa**: dữ liệu đi kèm trang thay vì hỏi từng phần, sau khi lưu chỉ hỏi lại một lần, và lưu không phải mở kết nối mới.
