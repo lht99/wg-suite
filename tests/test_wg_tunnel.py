@@ -76,6 +76,13 @@ class TunnelTests(unittest.TestCase):
         tunnel.delete(self.folder, name)
         self.assertEqual((list(machine.links), tunnel.saved(self.folder)), (['wg0'], {}))
 
+    def test_create_reserves_the_port(self):
+        self.machine()
+        seen = []
+        with patch.object(tunnel, 'port_changed', lambda name, port: seen.append((name, port))):
+            tunnel.create(self.folder, '10.66.0.3/24', listen_port=51840)
+        self.assertEqual(seen, [('wgs0', 51840)])  # Reserved at creation, not only at the next startup.
+
     def test_restore_moves_off_a_held_port(self):
         machine = self.machine()
         tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)

@@ -1,5 +1,13 @@
 # Thay đổi
 
+## 123
+
+- **Đặt trước cổng ngay khi tạo tunnel**: trước đây cổng chỉ được đặt trước ở lần agent khởi động kế tiếp, nên máy mới tạo tunnel rồi khởi động lại trước đó vẫn có thể bị Windows giành cổng. Nay `create()` đặt trước cổng ngay sau khi dựng.
+- **Đòi lại cổng chắc chắn hơn**: `net stop winnat` thêm `/y` và giới hạn thời gian để không bao giờ treo nếu có dịch vụ phụ thuộc; chỉ báo "đã đòi lại" sau khi xác minh cổng thật sự được giải phóng, nếu không thì báo rõ. Một file tunnel hỏng không còn làm dừng việc xử lý các tunnel còn lại.
+- **Cấu hình lớn không làm hỏng đồng bộ/sao lưu**: nâng giới hạn kích thước gói (Controller 1 MB, agent 4 MB) để nội dung đã mã hóa — kể cả bản sao lưu — không vượt ngưỡng rồi thất bại lặng lẽ.
+- **Controller không sập vì biến môi trường sai**: `WG_SYNC_MAX_PER_SOURCE`/`WG_SYNC_MAX_OPEN` đặt sai dạng số thì dùng mặc định thay vì dừng lúc khởi động.
+- **Ghi rõ giới hạn của mã hóa đồng bộ** trong `SECURITY.md`: chống nghe lén thụ động; kẻ chen giữa chủ động về lý thuyết có thể ép về bản rõ, nên đặt Controller sau HTTPS nếu lo ngại.
+
 ## 122
 
 - **Mã hóa kênh đồng bộ**: lệnh giữa agent và Controller trước đây có ký nhưng gửi dạng rõ, nên ai nghe lén đường truyền thấy được sơ đồ mạng (peer, endpoint, AllowedIPs, trạng thái khóa/OTP). Nay nội dung được mã hóa bằng khóa phiên chung (chỉ dùng thư viện chuẩn, chạy được cả trên agent Windows). Có thương lượng: Controller 122 báo hỗ trợ, agent 122 mới bật mã hóa; bản 121 vẫn dùng dạng rõ như cũ nên nâng cấp lệch bản vẫn chạy. Đăng ký và kết nạp giữ như cũ (chỉ lộ public key/endpoint).

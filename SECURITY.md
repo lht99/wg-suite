@@ -15,6 +15,10 @@ chạy được với **bản ngay trước nó** (ví dụ 122 với 121); hãy
 
 - **Kênh đồng bộ (TCP)**: lệnh của agent được ký (HMAC theo khóa phiên). Từ bản 122, nội dung còn được
   **mã hóa** khi cả hai đầu ở bản hỗ trợ (thương lượng tự động; bản cũ dùng bản rõ như trước để vẫn tương thích).
+  Mã hóa này **chống nghe lén thụ động**. Việc bật mã hóa được thương lượng bằng một cờ trong câu trả lời đăng ký
+  (dạng bản rõ để tương thích ngược), nên kẻ tấn công **chủ động** chen giữa và sửa được gói tin về lý thuyết có thể
+  ép hai bên quay về bản rõ. Nếu lo ngại điều này, hãy đưa kênh đồng bộ qua một lớp đã xác thực (ví dụ đặt Controller
+  sau HTTPS/Cloudflare Tunnel, hoặc chỉ cho agent nối tới qua đường tin cậy).
 - **Trang quản trị (web)**: cookie `HttpOnly; SameSite=Strict` (thêm `Secure` khi chạy HTTPS), chặn DNS-rebinding
   bằng danh sách host, chặn CSRF bằng header `X-Admin-Request`, khóa IP 60 giây sau 5 lần sai mật khẩu.
   Nếu mở trang ra Internet, hãy đặt sau HTTPS (ví dụ Cloudflare Tunnel).

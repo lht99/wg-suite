@@ -83,9 +83,10 @@ def wait_for(test, seconds=25):
 
 
 def reserve_udp_port(port):
-    """Keep Windows' dynamic allocator (NAT / Hyper-V) from taking this UDP port, so the tunnel keeps it
-    after a reboot. Best-effort: an administered exclusion on a free port needs no service restart."""
-    text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
+    """Keep Windows' dynamic allocator (NAT / Hyper-V) from taking this UDP port, so the tunnel keeps it after a
+    reboot. Returns True when the port is reserved (added now, already administered, or otherwise not held)."""
+    done = text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
+    return done.returncode == 0 or not udp_excluded(port)  # "already exists" is non-zero but still fine.
 
 
 def udp_excluded(port):
@@ -104,14 +105,21 @@ def reclaim_port(port):
     """The NAT service (winnat) can reserve a block of UDP ports after a reboot, WireGuard's among them, so the
     bind is refused. Only then is it worth stopping winnat (which blinks shared Internet): a port held by a real
     program is not helped that way. Stop winnat to release the block, mark this port as administered so the
-    allocator leaves it for WireGuard now and after a reboot, then start winnat again."""
+    allocator leaves it for WireGuard now and after a reboot, then start winnat again.
+
+    /y answers the "stop dependent services" prompt so it cannot hang; a timeout guards each step.
+    Returns True when the port is bindable afterwards (no longer in a dynamic reservation)."""
     if not udp_excluded(port):
-        return  # Held by a real program, not a Windows reservation: nothing winnat can do.
-    native(['net', 'stop', 'winnat'])
+        return True  # Held by a real program, not a Windows reservation: nothing winnat can do.
     try:
-        reserve_udp_port(port)
-    finally:
-        native(['net', 'start', 'winnat'])
+        native(['net', 'stop', 'winnat', '/y'], timeout=60)
+        try:
+            reserve_udp_port(port)
+        finally:
+            native(['net', 'start', 'winnat'], timeout=60)
+    except subprocess.SubprocessError:
+        pass
+    return not udp_excluded(port)
 
 
 def claim_ports(folder):
@@ -119,15 +127,20 @@ def claim_ports(folder):
     port the NAT service grabbed after a reboot, and reserve the rest so it will not grab them next time. Done once
     per port — an administered reservation then lasts — with a line for the log so the installer can show it."""
     for path in keep.tunnels(Path(folder) / 'wireguard'):
-        found = re.search(r'^ListenPort = (\d+)$', keep.read_tunnel(path), re.M)
-        if not found:
-            continue
-        port = found[1]
-        if udp_excluded(port):
-            reclaim_port(port)
-            print('Cổng UDP %s của %s bị Windows giữ sau khi khởi động; đã đòi lại và đặt trước cho WireGuard.' % (port, path.stem), flush=True)
-        else:
-            reserve_udp_port(port)  # Keep Windows from grabbing it on a later reboot.
+        try:  # One unreadable tunnel file must not stop the others being secured.
+            found = re.search(r'^ListenPort = (\d+)$', keep.read_tunnel(path), re.M)
+            if not found:
+                continue
+            port = found[1]
+            if udp_excluded(port):
+                if reclaim_port(port):
+                    print('Cổng UDP %s của %s bị Windows giữ sau khi khởi động; đã đòi lại và đặt trước cho WireGuard.' % (port, path.stem), flush=True)
+                else:
+                    print('LỖI: cổng UDP %s của %s bị Windows giữ mà chưa giải phóng được; sẽ thử cổng khác khi dựng tunnel.' % (port, path.stem), flush=True)
+            elif not reserve_udp_port(port):
+                print('CẢNH BÁO: chưa đặt trước được cổng UDP %s của %s.' % (port, path.stem), flush=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print('Không xử lý được cổng cho %s: %s' % (path.stem, type(exc).__name__), flush=True)
 
 
 def quick(action, path):

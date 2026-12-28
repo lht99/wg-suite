@@ -205,6 +205,13 @@ class ServerTests(Case):
         for s in idle + [broken]:
             s.close()
 
+    def test_a_bad_limit_env_does_not_crash(self):
+        self.assertEqual(controller_server._limit('X_NOPE_LIMIT', 64, 8), 64)  # unset → default
+        with patch.dict(os.environ, {'X_NOPE_LIMIT': 'abc'}):
+            self.assertEqual(controller_server._limit('X_NOPE_LIMIT', 64, 8), 64)  # not a number → default
+        with patch.dict(os.environ, {'X_NOPE_LIMIT': '5'}):
+            self.assertEqual(controller_server._limit('X_NOPE_LIMIT', 64, 8), 8)  # below the floor
+
     def test_a_busy_source_is_told_why(self):
         sent = []
         sock = type('S', (), {'sendall': lambda self, data: sent.append(data)})()

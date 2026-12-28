@@ -115,7 +115,7 @@ def sync_seal(secret, session_id, obj):
     return {'enc': 1, 'sid': session_id, 'n': nonce, 'c': body}
 
 
-def sync_open(secret, session_id, envelope, limit=1048576):
+def sync_open(secret, session_id, envelope, limit=4 * 1024 * 1024):
     """The object inside a sync envelope, or ValueError if it was changed or malformed."""
     nonce = envelope.get('n')
     if not isinstance(nonce, str) or not 1 <= len(nonce) <= 64 or not isinstance(envelope.get('c'), str):

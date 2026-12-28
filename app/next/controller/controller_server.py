@@ -25,11 +25,21 @@ from modules.client_config import client_config, client_wait
 from modules.gateway_db import init_db
 from modules.sync_diagnostics import SyncDiagnostics
 
-LIMIT, DEADLINE = 262144, 10
+# 1 MiB so an encrypted request (hex-encoded, so ~2x) with a large backup still fits; a bad value never crashes startup.
+LIMIT, DEADLINE = 1048576, 10
+
+
+def _limit(name, default, floor):
+    try:
+        return max(floor, int(os.environ.get(name) or default))
+    except (TypeError, ValueError):
+        return default
+
+
 # Many agents and clients can share one public IP (home or office behind one NAT, or CGNAT), and each agent
 # holds a long waiting connection, so the per-source cap is generous; both are overridable for big setups.
-MAX_OPEN = max(16, int(os.environ.get('WG_SYNC_MAX_OPEN', '256') or 256))
-MAX_PER_SOURCE = max(8, int(os.environ.get('WG_SYNC_MAX_PER_SOURCE', '64') or 64))
+MAX_OPEN = _limit('WG_SYNC_MAX_OPEN', 256, 16)
+MAX_PER_SOURCE = _limit('WG_SYNC_MAX_PER_SOURCE', 64, 8)
 BUSY = b'{"status":"error","message":"too many connections from your network"}\n'
 COMMANDS = {
     'agent_register_v2': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,

@@ -190,12 +190,14 @@ def create(folder, address, private='', listen_port=0, peers=(), name='', forwar
         raise Failed('Đã có quá nhiều interface do chương trình này tạo.')
     check_kernel()
     path = Path(folder) / FOLDER / (name + '.conf')
-    keep.write_tunnel(path, text(str(wanted), private or new_key(), listen_port or free_udp(), peers, forward))
+    listen = listen_port or free_udp()
+    keep.write_tunnel(path, text(str(wanted), private or new_key(), listen, peers, forward))
     try:
         quick('up', path)
     except Failed:
         keep.remove_tunnel(path)
         raise
+    port_changed(name, listen)  # On Windows: reserve the port now (not only at the next startup) and open the firewall.
     if forward:
         try:
             wg_forward.ensure(name, wanted.network)

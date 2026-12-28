@@ -120,7 +120,7 @@ class PortTests(unittest.TestCase):
         with patch.object(win, 'native', note), patch.object(win, 'text_of', lambda command, timeout=30: note(command)):
             win.reclaim_port('51820')
         self.assertEqual([c for c in calls if 'winnat' in c or 'add excludedportrange' in c],
-                         ['net stop winnat',
+                         ['net stop winnat /y',
                           'netsh int ipv4 add excludedportrange protocol=udp startport=51820 numberofports=1 store=persistent',
                           'net start winnat'])
 
@@ -146,6 +146,23 @@ class PortTests(unittest.TestCase):
         self.assertIn(('reclaim', 51820), done)
         self.assertIn(('reserve', 51830), done)
         self.assertNotIn(('reserve', 51820), done)  # The held one is reclaimed, not just reserved.
+
+    def test_claim_ports_skips_a_broken_file(self):
+        import keep
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        keep.write_tunnel(root / 'wireguard' / 'wgs0.conf', 'ListenPort = 51820\n')
+        keep.write_tunnel(root / 'wireguard' / 'wgs1.conf', 'ListenPort = 51830\n')
+        done, real = [], keep.read_tunnel
+        def read(path):
+            if path.stem == 'wgs0':
+                raise OSError('locked')
+            return real(path)
+        with patch.object(win.keep, 'read_tunnel', read), patch.object(win, 'udp_excluded', lambda p: False), \
+                patch.object(win, 'reserve_udp_port', lambda p: done.append(int(p)) or True), patch('builtins.print'):
+            win.claim_ports(root)
+        self.assertEqual(done, [51830])  # One unreadable file does not stop the others.
 
 
 class AddressTests(unittest.TestCase):

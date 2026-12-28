@@ -7,7 +7,7 @@ import pairing_crypto
 from modules.logger import log
 
 
-MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # Encrypted responses are hex-encoded (~2x); leave room for a large export.
 # Set once after a successful register: {'id': session_id, 'secret': key, 'on': True} when the Controller (122+)
 # said it supports encryption. Then session requests are encrypted; against an older Controller this stays off.
 ENC = {}
