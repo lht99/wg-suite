@@ -33,7 +33,7 @@ def one(name, side):
     done = subprocess.run([sys.executable, '-X', 'utf8', '-B', str(Path(__file__).resolve()), '--one', name, side], capture_output=True, encoding='utf-8', errors='replace', timeout=600)
     print('%s %s · %s · %d giây\n%s' % ('ĐẠT ' if done.returncode == 0 else 'LỖI', name, side, time.time() - start, done.stdout + (done.stderr[-3000:] if done.returncode else '')), flush=True)
     if done.returncode and os.environ.get('GITHUB_ACTIONS'):  # Everybody can read this line; the log needs an account.
-        print('::error::%s · %s: %s' % (name, side, (done.stdout[-600:] + done.stderr[-1500:]).replace('%', '%25').replace('\r', '').replace('\n', '%0A')), flush=True)
+        print('::error::%s · %s: %s' % (name, side, (done.stdout[-2500:] + done.stderr[-900:]).replace('%', '%25').replace('\r', '').replace('\n', '%0A')), flush=True)
     return done.returncode == 0
 
 
@@ -41,7 +41,12 @@ def alone(name, side):
     import scenarios
     folder = Path(tempfile.mkdtemp(prefix='wg-suite-%s-%s-' % (name, side)))
     scenario = getattr(scenarios, name)
-    scenario(folder / 'run', side == 'windows', *([before(folder / 'before')] if 'before' in inspect.signature(scenario).parameters else []))
+    try:
+        scenario(folder / 'run', side == 'windows', *([before(folder / 'before')] if 'before' in inspect.signature(scenario).parameters else []))
+    except BaseException:
+        for file in sorted(folder.rglob('*.log')):  # What the machines said last.
+            print('---- %s\n%s' % (file.relative_to(folder), '\n'.join(line[:240] for line in file.read_text('utf-8', 'replace').splitlines()[-14:])))
+        raise
     bad = [l for f in folder.rglob('*.log') for l in f.read_text('utf-8', 'replace').splitlines() if re.search(r'Traceback|[A-Z]+ ERROR ', l) and 'TCP ERROR' not in l]
     if bad:
         raise SystemExit('Trong log: ' + '\n'.join(bad[:5]))

@@ -13,6 +13,7 @@ import pretend
 import process
 
 process.sign(os.environ['PIDS'])
+pretend.busy_files(('read_text', 'read_bytes'), ('.json', '.conf', '.dpapi'))
 
 
 def tunnel(action, path):
@@ -22,7 +23,7 @@ def tunnel(action, path):
         import keep
         plain = Path(pretend.FILE + '.d') / Path(path).name[:-6]
         plain.parent.mkdir(exist_ok=True)
-        plain.write_text(keep.decrypt(Path(path).read_bytes()).decode(), encoding='utf-8')
+        plain.write_text(keep.decrypt(pretend.REAL_BYTES(Path(path))).decode(), encoding='utf-8')
         path = str(plain)
     return pretend.quick('up', path)
 

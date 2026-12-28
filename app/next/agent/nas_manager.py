@@ -176,7 +176,7 @@ def scan():
                **({'udp_closed': udp_closed(own[name]), 'network': str(wg_tunnel.network(own[name]) or ''), 'relay': wg_tunnel.relayed(own[name]), 'listen_port': wg_tunnel.listen_port(own[name]), 'vps': wg_tunnel.endpoint(own[name]), 'keepalive': store.keepalive(store.ROOT / name / 'agent.db')} if name in own else {})}
         if name in managed:
             try:
-                status = json.loads((store.ROOT / name / 'health.json').read_text()).get('status')
+                status = json.loads(suite.read_text(store.ROOT / name / 'health.json')).get('status')
             except (OSError, ValueError):
                 status = None
             row['state'] = ('setup' if status == 'setup' else 'ok' if healthcheck.healthy(store.ROOT / name)

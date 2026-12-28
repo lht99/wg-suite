@@ -12,7 +12,7 @@ import time
 from modules.gateway_db import db, db_readonly
 import peer_issue
 from peer_removal import tables
-from settings import Invalid
+from settings import Invalid, read_text
 import version
 from wgenv import DATA
 
@@ -34,7 +34,7 @@ def order(con, key, now=time.time):
 def reports():
     """{gateway: {order: what stopped it}}"""
     try:
-        found = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
+        found = json.loads(read_text(DATA / 'controller-agent-acks.json'))['reports']
         return {ip: {w['order']: w['problem'] for w in [r.get('wake'), *(r.get('woken') or [])] if w} for ip, r in found.items() if isinstance(r, dict)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}

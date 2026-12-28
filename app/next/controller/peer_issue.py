@@ -228,7 +228,7 @@ def machine(version):
 
 def versions():
     try:
-        rows = json.loads((DATA / 'controller-sync-status.json').read_text(encoding='utf-8'))['gateways']
+        rows = json.loads(settings.read_text(DATA / 'controller-sync-status.json'))['gateways']
         return {r['wg_ip']: r.get('agent_version') or '' for r in rows}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
@@ -237,7 +237,7 @@ def versions():
 def relays():
     """Gateways through which devices reach each other, as their agents said."""
     try:
-        reports = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
+        reports = json.loads(settings.read_text(DATA / 'controller-agent-acks.json'))['reports']
         return {ip for ip, r in reports.items() if isinstance(r, dict) and r.get('relay') is True}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return set()

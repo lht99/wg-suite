@@ -119,6 +119,7 @@ class Machine:
         if not self.wireguard.exists():
             self.wireguard.write_text('{}')
         self.port, self.process = free_port(), None
+        self.now = True  # False for the version before this one.
         self.web = Browser(self.port)
 
     def start(self):
@@ -127,7 +128,7 @@ class Machine:
         (self.folder / (self.name + '.pids')).mkdir(exist_ok=True)
         environment = dict(os.environ, PYTHONPATH=str(HERE / ('pretend_windows' if self.windows else 'pretend_linux')), PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', TMP=str(temporary), TEMP=str(temporary), TMPDIR=str(temporary),
                            WGFILE=str(self.wireguard), PIDS=str(self.folder / (self.name + '.pids')), PORT_OF_PAGE=str(self.port),
-                           **{k: v.replace('PORT_OF_PAGE', str(self.port)) for k, v in self.environment.items()})
+                           **({} if self.now else {'CALM': '1'}), **{k: v.replace('PORT_OF_PAGE', str(self.port)) for k, v in self.environment.items()})
         with open(self.folder / (self.name + '.log'), 'ab') as log:
             self.process = subprocess.Popen([sys.executable, '-B', '-u', str(self.program)], env=environment, stdout=log, stderr=log)
         return self
@@ -192,12 +193,14 @@ class Phone:
 class System:
     def __init__(self, folder, windows=False, controller=REPO, agent=REPO):
         self.folder, self.windows, self.agent_source, self.machines = Path(folder), windows, Path(agent), []
+        self.controller_source = Path(controller)
         self.started = time.time()
         self.controller = self.add('vps', Path(controller) / 'app/launch.py', WG_SUITE_STATE=str(self.folder / 'vps'), WG_MODE='controller', WEB_PORT='PORT_OF_PAGE', WEB_BIND='127.0.0.1')
         self.vps, self.sync = self.controller.web, free_port()
 
     def add(self, name, program, windows=False, **environment):
         machine = Machine(self.folder, name, program, windows, **environment)
+        machine.now = self.agent_source == REPO if name != 'vps' else self.controller_source == REPO
         self.machines.append(machine)
         return machine
 

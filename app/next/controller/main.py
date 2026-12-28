@@ -487,7 +487,7 @@ def overview():
     data = config()
     row = interface_row(data) or {'udp_port': 0, 'public_key': '', 'peers': None}
     try:
-        sync = json.loads((RUNTIME / 'wg-sync-status.json').read_text())
+        sync = json.loads(suite.read_text(RUNTIME / 'wg-sync-status.json'))
         if time.time() - sync['updated_at'] > 45:
             sync = {'ok': False, 'message': 'Tiến trình đồng bộ không cập nhật. Xem log container.'}
     except (OSError, ValueError, KeyError):
@@ -556,7 +556,7 @@ def take_care():
         if not config() or mover.frozen() or mover.finished():
             continue
         try:
-            status = json.loads((RUNTIME / 'wg-sync-status.json').read_text())
+            status = json.loads(suite.read_text(RUNTIME / 'wg-sync-status.json'))
         except (OSError, ValueError):
             status = {}
         keeper.round(config(), status if isinstance(status, dict) else {})
@@ -820,7 +820,7 @@ def look_closer(form):
     """Every part of the way of one machine, for the button Chẩn đoán."""
     data, ip, key = config(), str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
     try:
-        status = json.loads((RUNTIME / 'wg-sync-status.json').read_text())
+        status = json.loads(suite.read_text(RUNTIME / 'wg-sync-status.json'))
     except (OSError, ValueError):
         status = {}
     try:
@@ -1298,7 +1298,7 @@ def clean_peers(form):
 def issued():
     data, shares, limits = config(), peer_share.active(), device_limit.view()
     try:
-        twins = json.loads((RUNTIME / 'wg-sync-status.json').read_text()).get('shared') or {}
+        twins = json.loads(suite.read_text(RUNTIME / 'wg-sync-status.json')).get('shared') or {}
     except (OSError, ValueError):
         twins = {}
     live = live_peers(data) or {}

@@ -5,6 +5,8 @@ The Windows package has its own version of this module, which also encrypts them
 import os
 import tempfile
 
+import suite
+
 
 class Foreign(ValueError):
     """Encrypted on another machine."""
@@ -31,7 +33,7 @@ def tunnels(folder):
 
 
 def read_tunnel(path):
-    return path.read_text(encoding='utf-8')
+    return suite.read_text(path)
 
 
 def write_tunnel(path, content):

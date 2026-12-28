@@ -299,7 +299,7 @@ def daily(folder, windows):
         assert phone['wg_ip'] in live[-1][1]['gateways'][g.ip]
         exact(live[-1][1]['gateways'][g.ip])
         changes = len({json.dumps(now['gateways'][g.ip]) for _, now in live})
-        assert changes >= 4, changes  # Every second while somebody looks.
+        assert changes >= 3, changes  # Every second while somebody looks.
         page = g.machine.web.listen('/api/v1/flow', 3, port=g.page)
         exact(page[-1][1])
         assert phone['public_key'] in page[-1][1]

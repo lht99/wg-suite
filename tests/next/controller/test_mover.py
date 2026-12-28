@@ -156,6 +156,20 @@ class MoverTests(unittest.TestCase):
             with self.assertRaises(Invalid):
                 mover.make_code(data)
 
+    @unittest.skipUnless(os.name == 'nt', 'Linux never refuses this')
+    def test_a_file_that_is_held_is_not_the_end_of_the_move(self):
+        path, real, left = Path(mover.MINE), Path.read_text, [3]
+        mover.write(path, {'role': 'new', 'stage': 'running'})
+
+        def held(self, *more, **options):
+            if left[0]:
+                left[0] -= 1
+                raise PermissionError(13, 'in use')
+            return real(self, *more, **options)
+        with patch.object(Path, 'read_text', held):
+            self.assertEqual(mover.role('new')['stage'], 'running')
+        self.assertEqual(left, [0])
+
     def test_unknown_name(self):
         mover.serve(self.ask('ask', **dict(self.wanted, host='khong-co.invalid')))
         self.assertIn('DNS', [i for i in mover.check()['items'] if not i['ok']][0]['text'])

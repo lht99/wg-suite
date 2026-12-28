@@ -11,7 +11,7 @@ from wgenv import DATA
 def reports():
     """{gateway: {'port', 'order', 'problem'}} as agents from version 106 said it."""
     try:
-        found = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
+        found = json.loads(settings.read_text(DATA / 'controller-agent-acks.json'))['reports']
         return {ip: r['udp'] for ip, r in found.items() if isinstance(r, dict) and isinstance(r.get('udp'), dict)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}

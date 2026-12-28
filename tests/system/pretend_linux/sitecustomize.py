@@ -9,6 +9,8 @@ import pretend
 import process
 
 process.sign(os.environ['PIDS'])
+if os.name == 'nt':  # The programs for Linux run on Windows here. Only what they write themselves again and again.
+    pretend.busy_files(('read_text',), ('.json', '.conf'))
 
 subprocess.run = pretend.run
 if os.name == 'posix':

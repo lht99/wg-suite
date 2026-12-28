@@ -85,8 +85,9 @@ def where(wanted):
 # --- Files and signatures
 
 def read(path):
+    """{} without a move. A file that another program holds just now is not that: whoever took it for the end stopped the move."""
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(settings.read_text(path))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -715,7 +716,7 @@ class Mover(threading.Thread):
                         note('mọi máy đã sang VPS này')
                         break
                     self.stopping.wait(3)
-                else:
+                elif data or not MINE.exists():
                     break
                 self.trouble = ''
             except OSError:

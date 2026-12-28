@@ -7,6 +7,7 @@
 - Tổng quan của gateway hiện **Bật máy từ xa (WoL)**: các máy nó bật được và lần bật gần nhất.
 - Sửa: máy Windows có Hyper-V không gửi được tín hiệu WoL vì card mạng LAN mang tên `vEthernet` bị bỏ qua.
 - Sửa: bấm bật hai máy liền nhau trên cùng gateway, máy đầu có thể không được bật.
+- Sửa: việc chuyển VPS và một số trạng thái có thể dừng khi file đang bị chương trình khác giữ đúng lúc đọc, ví dụ phần mềm diệt virus trên Windows.
 
 ## 116
 

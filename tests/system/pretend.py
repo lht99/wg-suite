@@ -103,6 +103,24 @@ def change(name, words):
     return answer()
 
 
+REAL_BYTES = __import__('pathlib').Path.read_bytes  # What pretended programs of Windows read with.
+
+
+def busy_files(names, endings):
+    """On Windows a file cannot be opened while another program holds it, for example a virus scanner. This happens to one
+    of twenty readings here, so that a part that gives up at once is found in every run and not once a month."""
+    import pathlib
+    import random
+    if os.environ.get('CALM'):  # The version before this one does not know it yet.
+        return
+    for name in names:
+        def held(self, *more, _real=getattr(pathlib.Path, name), **options):
+            if self.suffix in endings and random.random() < 0.05:
+                raise PermissionError(13, 'in use', str(self))
+            return _real(self, *more, **options)
+        setattr(pathlib.Path, name, held)
+
+
 def lan():
     """The networks beside the tunnels: {'port': of the switch, 'links': {name: 'address/length'}}"""
     return read(FILE + '.lan', {'port': 0, 'links': {}})

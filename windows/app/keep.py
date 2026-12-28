@@ -12,6 +12,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import time
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -80,11 +81,21 @@ def on_disk(path):
     return sealed(path) if sealed(path).exists() else path
 
 
+def content_of(path):
+    """Of a file that another program may hold just now: this one in another process, or a virus scanner."""
+    for _ in range(100):
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            time.sleep(0.01)
+    return path.read_bytes()
+
+
 def tunnels(folder):
     found = set(folder.glob('*.conf'))
     for path in folder.glob('*.conf.dpapi'):
         try:
-            decrypt(path.read_bytes())
+            decrypt(content_of(path))
             found.add(path.with_name(path.name[:-len('.dpapi')]))
         except Foreign:
             pass  # protect() has said so.
@@ -93,7 +104,8 @@ def tunnels(folder):
 
 def read_tunnel(path):
     path = on_disk(path)
-    return (decrypt(path.read_bytes()) if path.suffix == '.dpapi' else path.read_bytes()).decode().replace('\r\n', '\n')
+    content = content_of(path)
+    return (decrypt(content) if path.suffix == '.dpapi' else content).decode().replace('\r\n', '\n')
 
 
 def write_tunnel(path, content):
@@ -137,9 +149,9 @@ def protect(root, repoint):
     for path in sorted((root / 'wireguard').glob('*.conf')):
         if plain_wanted(path):
             continue
-        content, target = path.read_bytes(), sealed(path)
+        content, target = content_of(path), sealed(path)
         write_file(target, encrypt(content, path.stem))
-        if decrypt(target.read_bytes()) == content and repoint(path.stem, path, target):
+        if decrypt(content_of(target)) == content and repoint(path.stem, path, target):
             path.unlink()
             print('Đã mã hóa khóa của ' + path.stem, flush=True)
         else:

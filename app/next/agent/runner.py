@@ -154,7 +154,7 @@ def labels(export):
 
 def console_snapshot():
     try:
-        status = json.loads((STATE / "health.json").read_text())
+        status = json.loads(suite.read_text(STATE / "health.json"))
     except (OSError, ValueError):
         status = {"status": "unknown"}
     status["interface"] = agent.cfg["interface"]

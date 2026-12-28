@@ -5,12 +5,13 @@ import socket
 import time
 
 import store
+import suite
 
 
 def healthy(directory, now=None):
     now = time.time() if now is None else now
     try:
-        data = json.loads((directory / "health.json").read_text())
+        data = json.loads(suite.read_text(directory / "health.json"))
         # "setup" means the installer is waiting for the user.
         return (data.get("status") in ("ok", "setup")
                 and 0 <= now - data["updated_at"] <= min(3900, data.get("max_age", 120)))

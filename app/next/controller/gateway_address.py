@@ -27,7 +27,7 @@ LEFT = []  # Earlier addresses, for the statistics of this process.
 def reports():
     """{gateway: {'order', 'problem'}} of agents from version 107, or None where the interface was not made by the agent."""
     try:
-        found = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
+        found = json.loads(settings.read_text(DATA / 'controller-agent-acks.json'))['reports']
         return {ip: r['address'] for ip, r in found.items() if isinstance(r, dict) and 'address' in r}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}

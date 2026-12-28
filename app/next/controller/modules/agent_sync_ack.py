@@ -71,7 +71,7 @@ def speeds(peer, prior, passed):
 def load(path):
     try:
         if path.stat().st_size <= 1048576:
-            previous = json.loads(path.read_text(encoding="utf-8"))
+            previous = json.loads(settings.read_text(path))
             if previous.get("version") == 2 and isinstance(previous.get("reports"), dict):
                 _reports.update(previous["reports"])
     except (OSError, ValueError, TypeError, AttributeError):
