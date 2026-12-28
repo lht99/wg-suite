@@ -93,11 +93,17 @@ def register():
     if (result.get("status") != "ok" or not isinstance(session_id, str) or
             len(session_id) < 32 or type(expires) is not int or expires <= int(time.time()) + 60):
         SESSION.update(id=None, key=None, expires=0)
+        from modules import controller as controller_tcp
+        controller_tcp.ENC.clear()
         return {"status": "error", "message": str(result.get("message") or "authenticated registration failed")[:200]}
     derived = hmac.new(options["key"].encode(),
                        ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
     SESSION.update(id=session_id, key=derived, expires=expires)
     CONTROLLER["version"] = clean(result.get("controller_version")) or ""
+    from modules import controller as controller_tcp  # Turn on encryption only when this Controller (122+) offers it.
+    controller_tcp.ENC.clear()
+    if result.get("enc") is True:
+        controller_tcp.ENC.update(id=session_id, secret=options["key"], on=True)
     if signed_in:
         signed_in(result, payload["nonce"])
         if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.

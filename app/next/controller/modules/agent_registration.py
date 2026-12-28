@@ -184,7 +184,7 @@ def agent_register(req):
                     _SESSIONS.pop(old, None)
             _SESSIONS[token] = (own_ip, own_key, expires, secret)
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
-                      "session_id": token, "session_expires": expires, "controller_version": VERSION}
+                      "session_id": token, "session_expires": expires, "controller_version": VERSION, "enc": True}
             import gateway_keys
             has_own = secret == gateway_keys.own(own_key)
             if role in ("gateway", "dual"):

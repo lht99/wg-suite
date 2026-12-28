@@ -6,6 +6,7 @@ middle can search for keys that give both sides the same confirmation code.
 """
 import hashlib
 import hmac
+import json
 import secrets
 
 P = 2 ** 255 - 19
@@ -104,3 +105,19 @@ def unwrap(secret, label, wrapped, limit=2048):
     if not hmac.compare_digest(hmac.new(mac, data, hashlib.sha256).hexdigest().encode(), tag.encode()):
         raise ValueError('wrapped data was changed')
     return bytes(a ^ b for a, b in zip(data, stream))
+
+
+def sync_seal(secret, session_id, obj):
+    """Encrypt+authenticate one sync message with the session's shared secret. Standard library only, so it also
+    runs on the Windows agent, which has no extra crypto library. The random nonce makes the keystream unique."""
+    nonce = secrets.token_hex(16)
+    body = wrap(secret, 'sync:%s:%s' % (session_id, nonce), json.dumps(obj, separators=(',', ':'), ensure_ascii=True).encode())
+    return {'enc': 1, 'sid': session_id, 'n': nonce, 'c': body}
+
+
+def sync_open(secret, session_id, envelope, limit=1048576):
+    """The object inside a sync envelope, or ValueError if it was changed or malformed."""
+    nonce = envelope.get('n')
+    if not isinstance(nonce, str) or not 1 <= len(nonce) <= 64 or not isinstance(envelope.get('c'), str):
+        raise ValueError('bad sync envelope')
+    return json.loads(unwrap(secret, 'sync:%s:%s' % (session_id, nonce), envelope['c'], limit).decode())

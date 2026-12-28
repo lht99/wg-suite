@@ -4,6 +4,8 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 
 *Self-hosted WireGuard management: a controller on your VPS, agents on NAS and Windows. The interface is in Vietnamese.*
 
+> **Lưu ý:** toàn hệ thống dùng **IPv4**; chưa hỗ trợ IPv6. Vấn đề bảo mật xin xem [SECURITY.md](SECURITY.md).
+
 ## Tính năng
 
 - **Thiết bị**: thêm bằng QR, file hoặc link có hạn; tạm khóa, hạn dùng, đổi IP, chẩn đoán.
@@ -28,7 +30,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:121
+    image: lht99/wg-suite:122
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped

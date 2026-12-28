@@ -12,7 +12,9 @@ import time
 import agent_backup
 import agent_enroll
 import gateway_address
+import pairing_crypto
 from logger import log
+from modules.agent_registration import session_secret
 import mover
 from modules.agent_move import agent_move
 from modules.agent_registration import agent_export, agent_export_v3, agent_register
@@ -23,7 +25,12 @@ from modules.client_config import client_config, client_wait
 from modules.gateway_db import init_db
 from modules.sync_diagnostics import SyncDiagnostics
 
-LIMIT, DEADLINE, MAX_OPEN, MAX_PER_SOURCE = 262144, 10, 200, 8
+LIMIT, DEADLINE = 262144, 10
+# Many agents and clients can share one public IP (home or office behind one NAT, or CGNAT), and each agent
+# holds a long waiting connection, so the per-source cap is generous; both are overridable for big setups.
+MAX_OPEN = max(16, int(os.environ.get('WG_SYNC_MAX_OPEN', '256') or 256))
+MAX_PER_SOURCE = max(8, int(os.environ.get('WG_SYNC_MAX_PER_SOURCE', '64') or 64))
+BUSY = b'{"status":"error","message":"too many connections from your network"}\n'
 COMMANDS = {
     'agent_register_v2': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
     'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
@@ -75,9 +82,19 @@ class Handler(socketserver.BaseRequestHandler):
                     return
             if not data.strip():
                 return
-            result = handle(json.loads(data), self.client_address[0])
+            message = json.loads(data)
+            secret = session_secret(message.get('sid')) if isinstance(message, dict) and message.get('enc') else ''
             self.request.settimeout(DEADLINE)
-            self.request.sendall(json.dumps(result, separators=(',', ':')).encode() + b'\n')
+            if isinstance(message, dict) and message.get('enc'):
+                # Encrypted since version 122: decrypt with the session secret, answer encrypted the same way.
+                # The inner request is still signed, so authentication is unchanged; this only adds confidentiality.
+                if len(secret) < 32:
+                    return self.request.sendall(b'{"status":"error","message":"no session for encrypted request"}\n')
+                inner = pairing_crypto.sync_open(secret, message.get('sid'), message)
+                reply = pairing_crypto.sync_seal(secret, message.get('sid'), handle(inner, self.client_address[0]))
+            else:
+                reply = handle(message, self.client_address[0])
+            self.request.sendall(json.dumps(reply, separators=(',', ':')).encode() + b'\n')
         except (OSError, ValueError, RecursionError):
             pass  # Port scanners and broken connections are normal on a public port.
 
@@ -97,6 +114,10 @@ class Server(socketserver.ThreadingTCPServer):
             if not busy:
                 self.open[address[0]] = self.open.get(address[0], 0) + 1
         if busy:
+            try:  # Say why, so the agent logs a reason instead of a silent drop; then close.
+                request.sendall(BUSY)
+            except OSError:
+                pass
             return self.shutdown_request(request)
         super().process_request(request, address)
 

@@ -55,6 +55,18 @@ class CryptoTests(unittest.TestCase):
         (a, pub_a), (b, pub_b) = crypto.new_key(), crypto.new_key()
         self.assertEqual(crypto.x25519(a, pub_b), crypto.x25519(b, pub_a))
 
+    def test_sync_envelope_round_trip_and_tamper(self):
+        secret, sid, obj = 's' * 40, 'a' * 40, {'cmd': 'agent_export_v3', 'peers': [1, 2, 3], 'vi': 'cổng'}
+        envelope = crypto.sync_seal(secret, sid, obj)
+        self.assertEqual((envelope['enc'], envelope['sid']), (1, sid))
+        self.assertNotIn(b'agent_export', envelope['c'].encode())  # The command is not in the clear.
+        self.assertEqual(crypto.sync_open(secret, sid, envelope), obj)
+        self.assertEqual(crypto.sync_seal(secret, sid, obj)['n'] != envelope['n'], True)  # Fresh nonce each time.
+        with self.assertRaises(ValueError):  # Changed ciphertext is rejected.
+            crypto.sync_open(secret, sid, dict(envelope, c='00' + envelope['c'][2:]))
+        with self.assertRaises(ValueError):  # Wrong secret is rejected.
+            crypto.sync_open('x' * 40, sid, envelope)
+
 
 @patch.object(nas_pair, 'POLL_SECONDS', 0.01)
 class PairTests(unittest.TestCase):

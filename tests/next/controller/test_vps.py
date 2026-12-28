@@ -177,6 +177,24 @@ class ServerTests(Case):
         self.assertTrue(main.speaks(self.port, 's' * 40, '10.8.0.0/24'))
         self.assertFalse(main.speaks(self.port, 'x' * 40, '10.8.0.0/24'))
 
+    def test_encrypted_sync_round_trip(self):
+        import pairing_crypto
+        answer = self.register()
+        self.assertEqual((answer['status'], answer.get('enc')), ('ok', True))  # The Controller offers encryption.
+        registry.apply()
+        sid, secret = answer['session_id'], 's' * 40
+        req = {'cmd': 'agent_export_v3', 'gateway_ip': '10.8.0.1', 'session_id': sid,
+               'timestamp': int(time.time()), 'nonce': os.urandom(16).hex()}
+        req['signature'] = sign_request(req, session_key(secret, sid))
+        sealed = self.ask(**pairing_crypto.sync_seal(secret, sid, req))
+        self.assertEqual(sealed.get('enc'), 1)  # The answer is encrypted too, not plaintext.
+        self.assertNotIn('peers', sealed)  # Nothing readable on the wire.
+        export = pairing_crypto.sync_open(secret, sid, sealed)
+        self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
+        # A plaintext request still works (an older agent): backward compatible.
+        plain = self.signed(session_key(secret, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
+        self.assertEqual([p['allowed_ips'] for p in plain['peers']], ['10.8.0.2/32'])
+
     def test_silent_and_broken_clients_do_not_block_others(self):
         idle = [socket.create_connection(('127.0.0.1', self.port)) for _ in range(5)]
         broken = socket.create_connection(('127.0.0.1', self.port))
@@ -186,6 +204,15 @@ class ServerTests(Case):
         self.assertLess(time.monotonic() - started, 3)
         for s in idle + [broken]:
             s.close()
+
+    def test_a_busy_source_is_told_why(self):
+        sent = []
+        sock = type('S', (), {'sendall': lambda self, data: sent.append(data)})()
+        with patch.object(controller_server, 'MAX_PER_SOURCE', 1), patch.object(self.server, 'shutdown_request', lambda request: None):
+            self.server.open['9.9.9.9'] = 1  # Already at the per-source cap.
+            self.server.process_request(sock, ('9.9.9.9', 1234))
+        self.assertEqual(sent, [controller_server.BUSY])  # A reason, not a silent drop.
+        self.assertGreaterEqual(controller_server.MAX_PER_SOURCE, 8)  # The default is generous for one NAT.
 
 
 class WaitTests(Case):

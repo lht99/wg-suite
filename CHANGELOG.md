@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 122
+
+- **Mã hóa kênh đồng bộ**: lệnh giữa agent và Controller trước đây có ký nhưng gửi dạng rõ, nên ai nghe lén đường truyền thấy được sơ đồ mạng (peer, endpoint, AllowedIPs, trạng thái khóa/OTP). Nay nội dung được mã hóa bằng khóa phiên chung (chỉ dùng thư viện chuẩn, chạy được cả trên agent Windows). Có thương lượng: Controller 122 báo hỗ trợ, agent 122 mới bật mã hóa; bản 121 vẫn dùng dạng rõ như cũ nên nâng cấp lệch bản vẫn chạy. Đăng ký và kết nạp giữ như cũ (chỉ lộ public key/endpoint).
+- **Nới giới hạn kết nối theo IP nguồn**: trước đây tối đa 8 kết nối/IP, nhà hay công ty có nhiều thiết bị sau cùng một NAT dễ bị cắt lặng lẽ. Nay mặc định 64/IP và 256 tổng, chỉnh được qua `WG_SYNC_MAX_PER_SOURCE` và `WG_SYNC_MAX_OPEN`; khi quá tải thì báo lý do rồi mới đóng.
+- **Chắc chắn hơn về nguồn gốc bản dựng**: ảnh nền Docker ghim theo digest, thêm `SECURITY.md` và Dependabot (Docker, GitHub Actions). README ghi rõ hệ thống chỉ dùng IPv4. Container vẫn chạy quyền root vì cần quản lý interface WireGuard trên VPS (đã ghi rõ lý do).
+
 ## 121
 
 - **Chỉ tạm dừng winnat khi đúng là Windows giữ cổng**: bản 120 cứ cổng không mở được là tạm dừng dịch vụ winnat, kể cả khi cổng bị một tunnel/chương trình thật khác giữ (lúc đó dừng winnat vô ích mà vẫn chớp tắt Internet chia sẻ). Nay agent đọc `excludedportrange` trước: chỉ dừng winnat khi cổng nằm trong vùng Windows đặt chỗ; nếu bị chương trình khác giữ thì chuyển cổng luôn, không đụng winnat.
