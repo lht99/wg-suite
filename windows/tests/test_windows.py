@@ -94,6 +94,15 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(any('localport=51999' in c for c in self.calls))
 
 
+class PortTests(unittest.TestCase):
+    """Changing the port reserves it on Windows so the dynamic allocator leaves it alone after a reboot."""
+    def test_reserve_runs_the_exclusion_command(self):
+        calls = []
+        with patch.object(win, 'text_of', lambda command, timeout=30: calls.append([str(c) for c in command]) or SimpleNamespace(returncode=0, stdout='', stderr='')):
+            win.reserve_udp_port('51830')
+        self.assertEqual(calls, [['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=51830', 'numberofports=1', 'store=persistent']])
+
+
 class AddressTests(unittest.TestCase):
     def test_tunnel_is_started_again_only_for_another_address(self):
         """Windows reads the address of a tunnel from its file when it starts."""

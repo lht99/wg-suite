@@ -76,6 +76,33 @@ class TunnelTests(unittest.TestCase):
         tunnel.delete(self.folder, name)
         self.assertEqual((list(machine.links), tunnel.saved(self.folder)), (['wg0'], {}))
 
+    def test_restore_moves_off_a_held_port(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)
+        del machine.links['wgs0']  # Reboot: the interface is gone and its port is now held, so it cannot bind.
+        held, real_quick, said = {51820}, tunnel.quick, []
+
+        def quick(action, path):
+            if action == 'up' and tunnel.listen_port(path) in held:
+                raise tunnel.Failed('wg-quick up %s không thành công: Access is denied.' % path.stem)
+            if action == 'down' and path.stem not in machine.links:
+                return ''  # Already down after the reboot.
+            return real_quick(action, path)
+        with patch.object(tunnel, 'quick', quick), patch.object(tunnel, 'udp_free', lambda port: port not in held), patch.object(tunnel, 'say', said.append):
+            self.assertEqual(tunnel.restore(self.folder), ['wgs0'])
+        self.assertEqual(tunnel.listen_port(tunnel.saved(self.folder)['wgs0']), 51821)  # Moved to the next free port.
+        self.assertIn('wgs0', machine.links)
+        self.assertTrue(said and '51821' in said[0])
+
+    def test_restore_passes_a_real_failure_through(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)
+        del machine.links['wgs0']
+        with patch.object(tunnel, 'quick', lambda *a: (_ for _ in ()).throw(tunnel.Failed('cấu hình sai'))), \
+                patch.object(tunnel, 'udp_free', lambda port: True):  # The port is free, so the trouble is not the port.
+            with self.assertRaisesRegex(tunnel.Failed, 'cấu hình sai'):
+                tunnel.restore(self.folder)
+
     def test_refuses_a_network_in_use(self):
         self.machine()
         with self.assertRaisesRegex(tunnel.Failed, 'wg0'):

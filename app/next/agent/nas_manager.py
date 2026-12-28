@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from urllib.parse import parse_qs
 
 import healthcheck
@@ -152,6 +153,16 @@ def udp_closed(path):
     return bool(look) and look('udp', wg_tunnel.listen_port(path)) is False
 
 
+def scan_problem(exc):
+    """A message that fits this machine and carries the real reason, instead of guessing at the cause."""
+    traceback.print_exc()  # Into the agent log, so the whole stack is kept.
+    reason = ' '.join(str(exc).split())[:200] or type(exc).__name__
+    if version.VERSION.endswith('-win'):
+        return ('Không đọc được WireGuard trên máy này (%s). Mở ứng dụng WireGuard xem tunnel còn chạy không, '
+                'và cài lại WG Agent bằng Install.cmd (chuột phải, Run as administrator) để agent chạy đủ quyền.' % reason)
+    return 'Không quét được WireGuard. Kiểm tra container có quyền NET_ADMIN và mạng host (%s).' % reason
+
+
 def scan():
     """Interfaces on the NAS, plus managed ones that are missing right now."""
     managed = {i['interface']: i['port'] for i in store.manager()['instances']}
@@ -202,6 +213,7 @@ def guide(signed):
         try:
             found.update(version=version.VERSION.replace('-win', ''), forwarding=wg_forward.enabled(), interfaces=scan())
         except (ValueError, OSError, subprocess.SubprocessError):
+            traceback.print_exc()  # Into the agent log, so a scan that fails in the quick check is not silent.
             found.update(version=version.VERSION.replace('-win', ''), forwarding=None, interfaces=[], problem=True)
     return found
 
@@ -710,8 +722,8 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     taken = {i['port'] for i in store.manager()['instances']} | {PORT}
                     return self.reply(200, {'step': 'interfaces', 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
-            except (Invalid, ValueError, OSError, subprocess.SubprocessError):
-                return self.reply(500, {'error': 'Không quét được WireGuard. Kiểm tra container có quyền NET_ADMIN và mạng host.'})
+            except (Invalid, ValueError, OSError, subprocess.SubprocessError) as exc:
+                return self.reply(500, {'error': scan_problem(exc)})
         self.reply(404, {'error': 'Không tìm thấy'})
 
     def do_POST(self):

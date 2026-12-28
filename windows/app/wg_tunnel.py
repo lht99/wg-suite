@@ -205,6 +205,31 @@ def create(folder, address, private='', listen_port=0, peers=(), name='', forwar
     return name
 
 
+def say(message):
+    """A line for the log; the agent replaces this to also record it in the journal."""
+    print(message, flush=True)
+
+
+def bring_up(folder, name, path):
+    """Start the interface. If its UDP port cannot be bound because something holds it (on Windows the
+    NAT service often grabs the port after a reboot), move to a free port and start on that instead.
+    change_port rewrites the file and, on Windows, reserves the new port; report() then tells the Controller."""
+    try:
+        quick('up', path)
+    except Failed:
+        port = listen_port(path)
+        if not port or udp_free(port):
+            raise  # Not a held-port problem; let the real reason through.
+        fresh = free_udp()
+        change_port(folder, name, fresh)
+        try:
+            quick('down', path)  # Drop a stuck service / half-up interface so it re-reads the new port.
+        except Failed:
+            pass
+        quick('up', path)
+        say('Cổng UDP %d của %s bị máy giữ mất; đã chuyển sang cổng %d và sẽ báo Controller.' % (port, name, fresh))
+
+
 def restore(folder, skip=()):
     """Start interfaces that are missing, for example after a reboot, and put back their rules. Returns the names started."""
     files = {name: path for name, path in saved(folder).items() if name not in skip}
@@ -214,7 +239,7 @@ def restore(folder, skip=()):
     for name, path in files.items():  # One that fails must not keep the others down.
         try:
             if name not in present:
-                quick('up', path)
+                bring_up(folder, name, path)
                 made.append(name)
             network = forwarded(path)
             if network:
@@ -247,8 +272,12 @@ def listen_port(path):
 
 
 def port_changed(name, port):
-    """The rule of the earlier port is replaced."""
+    """The firewall rule of the earlier port is replaced, and Windows keeps the new port for WireGuard."""
     import win
+    try:
+        win.reserve_udp_port(port)
+    except (OSError, subprocess.SubprocessError):
+        pass
     try:
         win.open_port(name, port)
     except (OSError, subprocess.SubprocessError) as exc:

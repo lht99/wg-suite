@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 119
+
+- **Agent tự dựng lại tunnel trên cổng mới khi cổng cũ bị kẹt**: sau khi khởi động lại máy, Windows đôi khi giữ sẵn cổng UDP của gateway (dịch vụ NAT/Hyper-V), khiến WireGuard không mở được cổng ("Could not bind socket … Access is denied") và tunnel cứ thử lại hoài. Agent nhận ra cổng không mở được, tự chọn một cổng UDP còn trống, dựng lại WireGuard trên cổng đó rồi báo cổng mới cho Controller. Trên Windows agent còn đặt trước cổng mới (netsh excludedportrange) để lần khởi động sau không bị giành lại. Việc đổi cổng không ảnh hưởng đến đăng nhập/đồng bộ với Controller, và cổng vẫn đổi được từ cả hai phía (Controller ra lệnh hoặc agent tự đổi khi kẹt).
+- **Thông báo lỗi quét WireGuard đúng theo máy**: bản Windows không còn hiện câu của Linux ("container … NET_ADMIN"); thay vào đó nói rõ lý do thật và cách khắc phục trên máy Windows.
+
 ## 118
 
 - **DDNS cho gateway** (Gateway → Đặt DDNS): QR, file config và link chia sẻ ghi tên này, nên nhà đổi IP không phải quét lại. Không cần chuyển tiếp port. Tên lệch với IP public thật thì mã QR dùng IP đó và cửa sổ QR báo. Agent và gateway không dùng tên này, chúng tự cập nhật IP.

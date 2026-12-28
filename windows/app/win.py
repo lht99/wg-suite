@@ -82,6 +82,12 @@ def wait_for(test, seconds=25):
     return False
 
 
+def reserve_udp_port(port):
+    """Keep Windows' dynamic allocator (NAT / Hyper-V) from taking this UDP port, so the tunnel keeps it
+    after a reboot. Best-effort: an administered exclusion on a free port needs no service restart."""
+    text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
+
+
 def quick(action, path):
     """'' or the reason why the tunnel service did not start or stop."""
     path = Path(path)
