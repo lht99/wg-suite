@@ -180,8 +180,9 @@ class Phone:
 
     def code(self):
         while True:
-            now = int(time.time()) // totp.STEP
-            step = max(self.last + 1, now - 1)
+            now, past = divmod(time.time(), totp.STEP)
+            now = int(now)
+            step = max(self.last + 1, now - 1 if past < totp.STEP - 10 else now)  # The one before is over as soon as the next begins.
             if step <= now + 1:
                 self.last = step
                 return totp.code(self.secret, step)
