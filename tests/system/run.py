@@ -62,7 +62,7 @@ def main():
     sides = [s for s in ('nas', 'windows') if (s in given or not {'nas', 'windows'} & set(given)) and (s == 'nas' or os.name == 'nt')]
     names = [g for g in given if g in known] or known
     if os.name != 'nt':
-        names = [n for n in names if n != 'client']  # The program of such a computer needs Windows.
+        names = [n for n in names if n not in ('client', 'home')]  # The program of such a computer needs Windows.
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda job: one(*job), [(n, s) for n in names for s in sides]))
     print('%d/%d đạt' % (sum(results), len(results)))

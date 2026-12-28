@@ -4,7 +4,7 @@ import binascii
 from contextlib import contextmanager
 import hashlib
 import hmac
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -12,8 +12,7 @@ from pathlib import Path
 import sqlite3
 import time
 import traceback
-import threading
-from link_presence import Presence, poll as poll_presence
+from link_presence import Presence
 import version
 from wgenv import NETWORK
 from modules.applied import expected
@@ -1265,28 +1264,3 @@ class Handler(BaseHTTPRequestHandler):
         return length
 
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = dispatch
-
-
-def main():
-    token = Path(os.environ.get("ADMIN_TOKEN_FILE", "/state/data/.peer-admin-token")).read_text().strip()
-    minimum = int(os.environ.get("ADMIN_MIN_PASSWORD_LENGTH", "8"))
-    if minimum < 4:
-        raise SystemExit("ADMIN_MIN_PASSWORD_LENGTH must be at least 4")
-    if len(token) < minimum or not token.isascii():
-        raise SystemExit(f"Admin password must contain at least {minimum} ASCII characters")
-    store = Store(os.environ.get("ADMIN_DB", "/state/data/gateway.db"))
-    con = store.connect()
-    con.close()
-    server = HTTPServer(("0.0.0.0", 8080), Handler)
-    stop = threading.Event()
-    runtime_dir = Path(os.environ.get("ADMIN_RUNTIME_DIR", str(store.path.parent)))
-    threading.Thread(target=poll_presence, args=(store.presence, runtime_dir / "wg-runtime-status.json",
-                     store.path.parent / "controller-agent-acks.json", stop), daemon=True).start()
-    server.token, server.store = token, store
-    server.allowed_hosts = {h.strip().lower() for h in os.environ.get("ADMIN_ALLOWED_HOSTS", "localhost:18080,127.0.0.1:18080").split(",") if h.strip()}
-    print("Peer admin web listening on port 8080", flush=True)
-    server.serve_forever()
-
-
-if __name__ == "__main__":
-    main()

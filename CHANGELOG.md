@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 118
+
+- **DDNS cho gateway** (Gateway → Đặt DDNS): QR, file config và link chia sẻ ghi tên này, nên nhà đổi IP không phải quét lại. Không cần chuyển tiếp port. Tên lệch với IP public thật thì mã QR dùng IP đó và cửa sổ QR báo. Agent và gateway không dùng tên này, chúng tự cập nhật IP.
+- **Ở nhà vẫn dùng được VPN** khi router không cho quay lại IP public của chính nó: laptop Windows có agent tự nối thẳng tới gateway trong LAN và tự quay lại khi ra ngoài; điện thoại có QR **Trong nhà**.
+
 ## 117
 
 - **Cài đặt của agent gom về một chỗ**: port, keepalive, địa chỉ VPS, Remote Desktop, đăng nhập hai lớp và đổi mật khẩu nằm trong tab **Cài đặt**. Máy chỉ làm client bấm **Cài đặt** ở đầu trang.

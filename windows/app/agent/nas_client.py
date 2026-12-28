@@ -21,6 +21,7 @@ import time
 import keep
 import nas_install
 import nas_password
+import nas_wake
 import nas_pair
 from flow import transfer
 from nas_interfaces import READER
@@ -32,6 +33,7 @@ from modules.wg_dump import dump
 AVAILABLE = os.name == 'nt'
 FILE = 'client.json'
 EVERY, OUTSIDE_AFTER, TRIAL, PAUSE, LOOK_EVERY = 5, 3, 120, 300, 60
+PROOF, NEAR_AGAIN = 15, 600  # Seconds to see that the way inside the LAN works, and until it is tried again.
 RUNNING = {}
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
 RDP = lambda: {}  # Windows: what the Controller hears about Remote Desktop.
@@ -58,9 +60,19 @@ def checked(config):
             raise ValueError('khóa, địa chỉ hoặc dải mạng của peer %s không đúng' % str(peer.get('wg_ip'))[:15])
         seen |= {peer['public_key'], *nets}
         peers.append({'public_key': peer['public_key'], 'endpoint': peer['endpoint'], 'allowed_ips': nets, 'keepalive': peer['keepalive'],
-                      'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80]})
+                      'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80],
+                      'lan': [str(a) for a in inside(peer)], 'lan_port': peer['lan_port'] if inside(peer) else 0})
     return {'address': str(address), 'network': str(network), 'label': str(config.get('label') or '')[:80], 'dns': dns, 'peers': peers,
             'missing': [str(m)[:15] for m in config.get('missing', [])][:64]}
+
+
+def inside(peer):
+    """The addresses of a gateway in its own LAN, from a Controller of version 118."""
+    try:
+        port, found = peer.get('lan_port'), [ipaddress.IPv4Interface(a) for a in (peer.get('lan') or [])[:8]]
+    except (ValueError, TypeError):
+        return []
+    return found if type(port) is int and 1 <= port <= 65535 else []
 
 
 def text(private, config):
@@ -166,6 +178,7 @@ class Client(threading.Thread):
         self.state, self.message, self.heard, self.failures = self.data.get('held') or 'starting', '', 0, 0
         self.using = ''  # The configuration that runs now, as the Controller calls it.
         self.version = ''  # Of the last answer.
+        self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
 
     # --- The tunnel
@@ -328,6 +341,52 @@ class Client(threading.Thread):
             return 1  # Until the answer was taken; then the next question names it.
         return 0.05
 
+    def nearby(self, now=time.monotonic):
+        """At home the gateway is in the same LAN. Many routers do not lead back to their own public address, so the
+        gateway is then called at its address in the LAN. Another LAN may use the same numbers: only an answer counts, and
+        without one the public address is used again."""
+        if self.state not in ('ok', 'lost') or not self.wanted() or not any(p.get('lan') for p in self.data['config']['peers']):
+            return self.near.clear()
+        tunnels = set(wg_tunnel.interfaces())
+        if self.label not in tunnels:
+            return self.near.clear()
+        here, live, moment = nas_wake.networks(tunnels), dump(self.label), now()
+        for p in self.data['config']['peers']:
+            key, was, seen = p['public_key'], self.near.get(p['public_key']), live.get(p['public_key'])
+            spot = next(('%s:%d' % (a.ip, p['lan_port']) for a in inside(p) if any(a.network == h.network and a.ip != h.ip for h in here)), '')
+            name = p['label'] or p['wg_ip']
+
+            def go(endpoint):
+                subprocess.run(['wg', 'set', self.label, 'peer', key, 'endpoint', endpoint], capture_output=True, text=True, timeout=15, check=True)
+            if seen is None:
+                self.near.pop(key, None)
+            elif was and was['spot'] != spot:  # Another network now.
+                self.near.pop(key)
+                if was['state'] != 'off':
+                    go(p['endpoint'])
+                    self.log('Đã ra khỏi mạng của %s, nối lại qua địa chỉ public' % name)
+                self.wake.set()
+            elif not spot:
+                continue
+            elif was is None or was['state'] == 'off' and moment >= was['until']:
+                go(spot)
+                self.near[key] = {'state': 'trying', 'spot': spot, 'at': moment, 'rx': seen['transfer_rx']}
+            elif was['state'] == 'trying':
+                # What still comes from the public address leads WireGuard back there, so the endpoint tells which way answers.
+                if seen['endpoint'] == spot and seen['transfer_rx'] > was['rx'] and moment - was['at'] >= 3:
+                    was['state'] = 'lan'
+                    self.log('THÀNH CÔNG: đang ở cùng mạng với %s, nối thẳng tới %s' % (name, spot))
+                elif moment - was['at'] > PROOF:
+                    go(p['endpoint'])
+                    self.near[key] = {'state': 'off', 'spot': spot, 'until': moment + NEAR_AGAIN}
+            elif was['state'] == 'lan':
+                if time.time() - seen['latest_handshake'] > 180:
+                    go(p['endpoint'])
+                    self.near[key] = {'state': 'off', 'spot': spot, 'until': moment + PROOF}
+                    self.log('%s không còn trả lời trong mạng này, thử lại qua địa chỉ public' % name)
+                elif seen['endpoint'] != spot:
+                    go(spot)
+
     def listen(self):
         while not self.stopping.is_set():
             try:
@@ -363,6 +422,8 @@ class Client(threading.Thread):
                 self.tick()
                 said = ''
                 self.look()
+                with self.lock:
+                    self.nearby()
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
                 self.state, self.message = 'error', str(exc) if isinstance(exc, wg_tunnel.Failed) else 'Cấu hình từ VPS chưa dùng được (%s).' % type(exc).__name__
                 if self.message != said:
@@ -402,7 +463,7 @@ class Client(threading.Thread):
         now = time.time()
         return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'],
-                'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'],
+                'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
                           for p in data['config']['peers']]}
 

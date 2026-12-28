@@ -5,6 +5,7 @@ machine, in the signed answer that it fetches anyway. The agent switches its cod
 Somebody at the sign-in page of an agent can ask for it; the request waits here beside those of new machines.
 """
 from contextlib import closing
+import ipaddress
 import json
 import re
 import secrets
@@ -19,6 +20,7 @@ from peer_removal import tables
 from reset_password import new_password
 from settings import Invalid
 import version
+from wgenv import NETWORK
 
 VALID, SINCE = 600, 114
 TABLE = 'CREATE TABLE IF NOT EXISTS agent_password_orders (public_key TEXT PRIMARY KEY, id TEXT NOT NULL, sealed TEXT NOT NULL, at INTEGER NOT NULL, done INTEGER NOT NULL)'
@@ -82,7 +84,16 @@ def own_settings(page):
     tuned = tuned if isinstance(tuned, dict) else {}
     keepalive, vps = tuned.get('keepalive'), tuned.get('vps')
     return {'keepalive': keepalive if type(keepalive) is int and 0 <= keepalive <= 65535 else None, 'vps': vps if isinstance(vps, str) and re.fullmatch(r'[A-Za-z0-9.\-\[\]:]{0,260}', vps) else '',
-            'password_at': at if type(at) is int and 0 <= at < 2 ** 40 else 0}
+            'lan': lan_of(tuned.get('lan')), 'password_at': at if type(at) is int and 0 <= at < 2 ** 40 else 0}
+
+
+def lan_of(value):
+    """The addresses of a gateway in its own LAN, from version 118. The first one is that of its way to the Internet."""
+    try:
+        found = [ipaddress.IPv4Interface(v) for v in value[:8]] if isinstance(value, list) else []
+    except (ValueError, TypeError):
+        return []
+    return [str(a) for a in found if 8 <= a.network.prefixlen <= 30 and not a.is_loopback and not a.is_link_local and not a.is_multicast and a not in NETWORK]
 
 
 def changed(before, now):

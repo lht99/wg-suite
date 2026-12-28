@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 
+import gateway_host
 import host
 from modules.gateway_db import address_now, address_orders, db, db_readonly
 from peer_removal import tables
@@ -243,6 +244,20 @@ def relays():
         return set()
 
 
+def lans():
+    """({public key: addresses of a gateway in its own LAN}, {gateway: its UDP port}), as agents from version 118 said it."""
+    places, ports = {}, {}
+    try:
+        with closing(db_readonly()) as con:
+            if 'agent_settings' in tables(con):
+                places = {key: json.loads(text).get('lan') or [] for key, text in con.execute('SELECT public_key,said FROM agent_settings')}
+        reports = json.loads(settings.read_text(DATA / 'controller-agent-acks.json'))['reports']
+        ports = {ip: r['udp']['port'] for ip, r in reports.items() if isinstance(r, dict) and isinstance(r.get('udp'), dict)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return places, ports
+
+
 def name(ip, key, label):
     """The name of any machine, shown wherever it appears."""
     label = ' '.join(str(label or '').split())
@@ -297,12 +312,13 @@ def _gateways(data):
         labels = {}
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
             labels = {(r[0], r[1]): r[2] for r in con.execute('SELECT wg_ip,public_key,label FROM admin_api_labels')}
-    result, reported, relay = [], versions(), relays()
+    result, reported, relay, (places, ports) = [], versions(), relays(), lans()
     for ip, key in found:
         endpoint, stamp = seen.get(key, {}).get('endpoints', ''), seen.get(key, {}).get('latest-handshakes', '0')
         known = ':' in endpoint and stamp.isdigit() and 0 < int(stamp) and now - int(stamp) <= 300
         result.append({'wg_ip': ip, 'public_key': key, 'label': labels.get((ip, key), ''), 'endpoint': endpoint if known else '',
-                       'version': reported.get(ip, ''), 'machine': machine(reported.get(ip, '')), 'relay': ip in relay})
+                       'version': reported.get(ip, ''), 'machine': machine(reported.get(ip, '')), 'relay': ip in relay,
+                       'lan': places.get(key, []) if ports.get(ip) else [], 'lan_port': ports.get(ip, 0)})
     return sorted(result, key=lambda g: ipaddress.ip_address(g['wg_ip']))  # The lowest address is the one suggested for the Internet.
 
 
@@ -450,7 +466,8 @@ def parts(data, kept, own, active):
             continue
         # Short keepalive there, so the direct path stays open and comes back quickly.
         peers.append({'wg_ip': gateway['wg_ip'], 'label': gateway['label'] or gateway.get('machine', ''), 'internet': internet, 'live': bool(gateway['endpoint']), 'public_key': gateway['public_key'], 'endpoint': endpoint,
-                      'allowed_ips': kept['through'] if internet else [gateway['wg_ip'] + '/32'] + extra.get(gateway['wg_ip'], []), 'keepalive': 2 if internet else 25})
+                      'allowed_ips': kept['through'] if internet else [gateway['wg_ip'] + '/32'] + extra.get(gateway['wg_ip'], []), 'keepalive': 2 if internet else 25,
+                      'lan': gateway.get('lan', []), 'lan_port': gateway.get('lan_port', 0)})
     return kept, once(peers, data['address']), missing
 
 
@@ -474,13 +491,20 @@ def for_machine(data, ip, key):
     return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing}
 
 
-def render(data, ip, label, private, kept, own, active, only=None):
+def render(data, ip, label, private, kept, own, active, only=None, home=''):
     """The configuration as it should be now: every gateway that the client belongs to, with current addresses.
-    `only` leaves gateways out of this copy, for a shorter QR code. The device keeps its permission for all of them."""
+    `only` leaves gateways out of this copy, for a shorter QR code. The device keeps its permission for all of them.
+    `home` names the gateway in whose LAN this copy is used: many routers do not lead back to their own public address."""
     given, extra = follow_default(data, kept, own, active)  # As the user chose it; a relay changes it for the configuration only.
     needed = {given['gateway'], *extra}  # The Internet and the DNS server depend on these.
     taken = [g for g in own if only is None or g['wg_ip'] in only or g['wg_ip'] in needed]
-    kept, peers, missing = parts(data, kept, taken, active)
+    names, placed = [], []
+    for g in taken:
+        at, said = gateway_host.endpoint(g)
+        if said and (said['state'] == 'other' or said.get('shifted')):
+            names.append({'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), **said})
+        placed.append(dict(g, endpoint='%s:%d' % (g['lan'][0].partition('/')[0], g['lan_port']) if g['wg_ip'] == home and g.get('lan') else at))
+    kept, peers, missing = parts(data, kept, placed, active)
     shown = [{k: p[k] for k in ('wg_ip', 'label', 'internet')} for p in peers[1:]]
     text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s%s' % (private, ip, 'ListenPort = %d\n' % kept['listen'] if kept.get('listen') else '', 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
     text += ''.join(section(p['public_key'], p['endpoint'], p['allowed_ips'], p['keepalive']) for p in peers)
@@ -490,7 +514,8 @@ def render(data, ip, label, private, kept, own, active, only=None):
         side, drawn = qr.path(text) if text else (0, '')
     except ValueError:
         side, drawn = 0, ''
-    return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s.conf' % ip.rpartition('.')[2],
+    return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s%s.conf' % (ip.rpartition('.')[2], '-nha' if home else ''), 'names': names, 'home': home,
+            'homes': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'lan': g['lan'][0].partition('/')[0]} for g in taken if g.get('lan')],
             'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, **({'public_key': public_key(private)} if private else {}),
             'choices': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'needed': g['wg_ip'] in needed, 'taken': g in taken} for g in own], 'settings': {
                 'gateways': [g['wg_ip'] for g in own],
@@ -635,12 +660,12 @@ def allow(con, ip, key, gateway, now):
                 'ON CONFLICT(gateway_ip,client_ip) DO UPDATE SET enabled=1,updated=excluded.updated', (gateway, ip, now, ip + '/32'))
 
 
-def show(data, ip, key, only=None):
+def show(data, ip, key, only=None, home=''):
     """Open the configuration of a peer made here again, with all its gateways or only some."""
     private, kept = stored(ip, key)
     label = next((r['label'] for r in listed() if r['public_key'] == key), '')
     active = gateways(data)
-    return render(data, ip, label, private, kept, members(ip, key, active), active, only)
+    return render(data, ip, label, private, kept, members(ip, key, active), active, only, home)
 
 
 def tunnel_of(data, ip):

@@ -34,6 +34,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 .secret{position:relative;display:block}.secret input{padding-right:62px!important}.secret button{position:absolute;right:5px;bottom:5px;min-height:38px;padding:4px 10px;border:0;background:none;color:#91c5ff;font-size:14px}
 .gate .actions{margin-top:4px}.gate .actions button.main{width:100%;min-height:50px;font-size:16px;font-weight:600;justify-content:center;border-radius:11px}.gate .actions span:empty{display:none}.gate #error{position:static;margin:0 0 14px}
 .gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
+.nasRow small.warn,#peer_result_body .warn{color:#ffd18c}.nasRow small.ok{color:#8dd9b5}
 @media(max-width:820px){.tabs{flex-wrap:wrap;overflow:visible}.tabs a{padding:10px 11px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px}button{min-height:40px}}
 </style></head><body><main>
 <header><h1>WG Controller <small id="appVersion" style="font-size:14px;font-weight:400;color:#aab9ce"></small></h1><button class="quiet" id="logout" hidden>Đăng xuất</button></header>
@@ -574,7 +575,7 @@ for (const b of document.querySelectorAll("[data-jump]")) b.onclick = () => $(b.
 async function joined() {
   await together();
   const get = async path => { const r = await fetch("/admin/v1/" + path, {headers: {"X-Admin-Request": "1"}}); if (!r.ok) throw new Error(); return r.json(); };
-  const [health, known, {ports, addresses, settings}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
+  const [health, known, {ports, addresses, settings, hosts}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
   $("nasList").replaceChildren(...health.gateways.map(g => {
     const row = el("div", undefined, "request nasRow"), info = el("div"), open = el("a", "Xem thiết bị và quyền", "button"), peer = known.peers.find(p => p.wg_ip === g.wg_ip), label = peer?.label, version = g.agent_version || "", machine = version.endsWith("-win") ? "Windows" : version ? "NAS" : "";
     const online = recent(g.peer_report_age_seconds, 10) || recent(health.controller_snapshot_age_seconds, 120) && recent(g.export_age_seconds, 60) || recent(health.runtime_age_seconds, 120) && recent(g.ack_age_seconds, 90);
@@ -590,13 +591,17 @@ async function joined() {
     }
     const own = settings[peer?.public_key];
     if (own) info.append(...(own.keepalive == null ? [] : [el("small", `Keepalive ${own.keepalive} giây${own.vps ? " · gọi VPS tại " + own.vps : ""}`)]), el("small", [`OTP ${own.otp ? "đang bật" : "đang tắt"}`, own.rdp && "cho phép RDP", own.password_at && `đổi mật khẩu ${new Date(own.password_at * 1000).toLocaleDateString("vi")}`].filter(Boolean).join(" · ")));
+    const ddns = hosts[g.wg_ip], place = el("button", ddns ? "Sửa DDNS" : "Đặt DDNS");
+    if (ddns) info.append(el("small", `DDNS ${ddns.host}${ddns.port ? ":" + ddns.port : ""}`));
+    if (own?.lan?.length) info.append(el("small", `Trong mạng nhà: ${own.lan.map(a => a.split("/")[0]).join(", ")}`));
+    place.onclick = () => { const next = prompt(`Tên DDNS cho ${label || g.wg_ip}, ví dụ nha.duckdns.org hoặc nha.duckdns.org:51820\n\nQR và file config sẽ ghi tên này, nên nhà đổi IP không phải quét lại. Không cần chuyển tiếp port.\n\nĐể trống để bỏ. Thiết bị đang dùng QR cũ phải quét lại một lần.`, ddns ? ddns.host + (ddns.port ? ":" + ddns.port : "") : ""); if (next !== null) busy(place, "Đang tra…", async () => { const h = (await call("gateway-host", {wg_ip: g.wg_ip, host: next.trim()})).host; await joined(); done(h ? "Đã lưu DDNS. QR và file config cho điện thoại từ giờ ghi tên này; thiết bị đang dùng QR cũ phải quét lại một lần." : "Đã bỏ DDNS."); }); };
     const moving = addresses[g.wg_ip], ip = el("button", "Đổi IP"); ip.hidden = !moving;
     if (moving) {
       if (moving.waiting) info.append(el("small", `Đang đổi IP sang ${moving.waiting}…`)); if (moving.problem) info.append(el("small", "Chưa đổi được IP: " + moving.problem, "warn"));
       if (moving.why) info.append(el("small", "Chưa đổi được IP từ đây: " + moving.why, "warn"));
       ip.disabled = !!moving.why; ip.onclick = () => { const next = prompt(`IP mới trong VPN cho ${label || g.wg_ip} (đang là ${g.wg_ip})\n\nQuyền, tên và gateway mặc định được giữ. Laptop Windows chế độ client tự đổi theo. Điện thoại và máy dùng QR hoặc file: nên mở lại QR / config sau khi đổi, bắt buộc nếu DNS của chúng là IP cũ.\n\nKhông liên lạc được qua IP mới thì máy đó tự quay về IP cũ sau 2 phút.` + (moving.waiting ? ` Nhập lại ${g.wg_ip} để hủy.` : ""), moving.waiting || g.wg_ip); if (next !== null && (moving.waiting || next.trim() !== g.wg_ip)) busy(ip, "Đang gửi…", async () => { const a = await call("gateway-address", {wg_ip: g.wg_ip, new_ip: next.trim()}); await joined(); done(a.wg_ip === g.wg_ip ? "Đã hủy yêu cầu đổi IP." : "Đã gửi yêu cầu đổi IP. Máy đó đổi trong vài giây."); for (let i = 0; i < 20 && a.wg_ip !== g.wg_ip; i++) { await new Promise(r => setTimeout(r, 2000)); const now = (await call("gateway-ports")).addresses; if (now[g.wg_ip]?.waiting) continue; if (now[a.wg_ip] ? now[a.wg_ip].why : !now[g.wg_ip]) continue; await issued(); await joined(); if (now[a.wg_ip]) done(`Đã đổi IP sang ${a.wg_ip}.`); return; } }); };
     }
-    const side = el("div"); side.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap"; side.append(mark, rename, port, ip, open); row.append(info, side); return row;
+    const side = el("div"); side.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap"; side.append(mark, rename, port, place, ip, open); row.append(info, side); return row;
   }), ...(health.gateways.length ? [] : [el("p", "Chưa có NAS nào.")]));
 }
 async function load() {

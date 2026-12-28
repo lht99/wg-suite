@@ -679,4 +679,108 @@ def wake(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, mixed, buttons, moving, wake]
+class Names:
+    """A public DNS server that says what the test wants. A name that it does not know gets no answer at all."""
+    def __init__(self, machine, **known):
+        self.known, self.wire, self.on = {k.replace('_', '.'): v for k, v in known.items()}, socket.socket(socket.AF_INET, socket.SOCK_DGRAM), True
+        self.wire.bind(('127.0.0.1', 0))
+        self.wire.settimeout(0.5)
+        Path(str(machine.wireguard) + '.dns').write_text(str(self.wire.getsockname()[1]))
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self):
+        while self.on:
+            try:
+                data, sender = self.wire.recvfrom(1024)
+            except OSError:
+                continue
+            at, parts = 12, []
+            while data[at]:
+                parts.append(data[at + 1:at + 1 + data[at]].decode())
+                at += data[at] + 1
+            address = self.known.get('.'.join(parts))
+            if address is not None:
+                records = b''.join(b'\xc0\x0c\0\x01\0\x01\0\0\0\x3c\0\x04' + socket.inet_aton(a) for a in address.split())
+                self.wire.sendto(data[:2] + b'\x81\x80\0\x01' + bytes([0, len(address.split())]) + b'\0\0\0\0' + data[12:at + 5] + records, sender)
+
+
+def home(folder, windows):
+    """A DDNS name for the place of a gateway, and devices that are in the same LAN as it."""
+    s, g, lan, store = ready(folder, windows)
+    names = None
+    try:
+        v, seen = s.vps, '198.51.100.7:5555'  # What the VPS sees for every machine here.
+        names = Names(s.controller, dung_example_net='203.0.113.1 198.51.100.7', lech_example_net='203.0.113.9', trong_example_net='')
+        made = v('/api/create-peer', {'label': 'Điện thoại', 'gateway': g.ip, 'gateway_allowed': '0.0.0.0/0'})
+        phone = s.peer(made['wg_ip'])
+        open_ = lambda **more: v('/api/peer-config', {**phone, **more})
+        place = lambda host: v('/api/gateway-host', {'wg_ip': g.ip, 'host': host})['host']
+        line = lambda text: re.findall(r'PublicKey = %s\nEndpoint = (\S+)' % re.escape(g.key), text)[0]
+        assert line(open_()['config']) == seen and not open_()['names']
+
+        laptop = s.agent('laptop', windows=True)
+        laptop.start().account()
+        links = lambda machine, address: Path(str(machine.wireguard) + '.lan').write_text(json.dumps({'port': 1, 'links': {'Wi-Fi': address} if address else {}}), encoding='utf-8')
+        links(laptop, '192.168.5.50/24')
+        laptop.web('/api/join', {'mode': 'client', 'controller': '127.0.0.1', 'port': s.sync})
+        request = wait(lambda: v('/api/requests')['requests'])[0]
+        v('/api/approve', {'id': request['id'], 'approve': True, 'label': 'Laptop', 'gateway': g.ip, 'gateway_allowed': '0.0.0.0/0', 'dns': '1.1.1.1', 'wg_ip': '', 'relay': False})
+        tunnel = wait(lambda: (lambda state: state if state.get('client') else None)(laptop.web('/api/join')), what='laptop vào VPN')['interface']
+        wait(lambda: tunnel in laptop.interfaces())
+        files = lambda: ' '.join(f.read_text('utf-8', 'replace') for f in Path(laptop.state).rglob('*') if f.suffix in ('.json', '.log')) + json.dumps(laptop.interfaces())
+
+        assert place('Dung.Example.net') == {'host': 'dung.example.net', 'port': 0}
+        assert line(open_()['config']) == 'dung.example.net:5555' and open_()['qr']['path']
+        token = v('/api/share-peer', {**phone, 'hours': 1, 'once': False})['path'].partition('#')[2]
+        assert line(type(v)(v.port)('/api/share', {'token': token, 'open': True})['config']) == 'dung.example.net:5555'
+        assert place('dung.example.net:51999')['port'] == 51999 and line(open_()['config']) == 'dung.example.net:51999' and not open_()['names']
+
+        for name in ('lech.example.net', 'trong.example.net'):
+            place(name)
+            said = open_()['names'][0]
+            assert line(open_()['config']) == seen and (said['state'], said['seen']) == ('other', '198.51.100.7'), said
+        assert 'lech.example.net trỏ' not in json.dumps(v('/admin/v1/audit'), ensure_ascii=False)  # Only the window of the QR code tells.
+        place('im.example.net')  # No DNS server answers: the name is trusted.
+        assert line(open_()['config']) == 'im.example.net:5555' and v('/api/gateway-ports')['hosts'][g.ip]['host'] == 'im.example.net'
+        for wrong in ('nha', '-x.net', 'http://a.net', 'a.net:70000', 'a.net:x', '192.168.1.11', 'a b.net', 'x' * 300 + '.net', '11.11'):
+            v.refused('/api/gateway-host', {'wg_ip': g.ip, 'host': wrong})
+        v.refused('/api/gateway-host', {'wg_ip': '10.66.0.99', 'host': 'a.net'})
+        place('dung.example.net')
+        time.sleep(6)
+        assert 'example.net' not in files() + g.machine.log(), 'tên DDNS không được sang agent'
+        s.said('DDNS: ghi vào QR, file, link; chỉ khi lệch mới dùng IP public và báo ở cửa sổ QR; agent không nhận tên')
+
+        links(g.machine, '192.168.1.11/24')
+        g.restart()
+        wait(lambda: open_()['homes'] == [{'wg_ip': g.ip, 'label': 'NAS nhà', 'lan': '192.168.1.11'}], 90, 'địa chỉ LAN của gateway')
+        port = v('/api/gateway-ports')['ports'][g.ip]['port']
+        inside = '192.168.1.11:%d' % port
+        at_home = open_(home=g.ip)
+        assert line(at_home['config']) == inside and at_home['file'].endswith('-nha.conf') and at_home['qr']['path']
+        assert line(open_()['config']) == 'dung.example.net:5555' and line(open_(home='10.66.0.99')['config']) == 'dung.example.net:5555'
+        way = lambda: laptop.interfaces()[tunnel].get('ep', {}).get(g.key, seen)
+        near = lambda: next(p for i in laptop.web('/api/interfaces')['interfaces'] if i.get('client') for p in i['client']['peers'] if p['wg_ip'] == g.ip)['near']
+        time.sleep(6)
+        assert way() == seen and not near()  # Somewhere else.
+
+        links(laptop, '192.168.1.50/24')
+        times = [fast(lambda: way() == inside, 20), fast(near, 20)]
+        links(laptop, '192.168.5.50/24')
+        times.append(fast(lambda: way() == seen and not near(), 20))
+        s.said('laptop: về nhà nối thẳng vào LAN, ra ngoài quay lại IP public; giây:', times)
+
+        Path(str(laptop.wireguard) + '.still').write_text(json.dumps([inside]))  # Another house with the same numbers: nobody answers there.
+        links(laptop, '192.168.1.50/24')
+        wait(lambda: way() == inside, 20)
+        wait(lambda: way() == seen, 40, 'quay lại IP public')
+        time.sleep(8)
+        assert way() == seen and not near()
+        assert place('') is None and line(open_()['config']) == seen
+        s.said('laptop: mạng lạ trùng số thì quay lại IP public; bỏ DDNS thì dùng IP như cũ')
+    finally:
+        if names:
+            names.on = False
+        s.close()
+
+
+ALL = [routes, sign_in, copies, client, daily, odd, mixed, buttons, moving, wake, home]

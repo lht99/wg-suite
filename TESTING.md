@@ -30,6 +30,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | `moving` | Chuyển Controller sang VPS khác, gateway tự đi theo, xóa dữ liệu ở VPS cũ |
 | `daily` | Thiết bị và QR, hạn dùng, chẩn đoán, đổi IP, WoL, nhật ký, sao lưu VPS, khóa riêng, port và IP của gateway, OTP và mật khẩu của Controller, mọi trang mở được |
 | `wake` | WoL từ Controller tới máy trong LAN: đúng máy, IP lạ cùng dây mạng, LAN thứ hai, nhiều máy liền nhau, sau router, agent khởi động lại, không có LAN |
+| `home` | DDNS của gateway: ghi vào QR, lệch thì dùng IP public, nhập sai, không lọt sang agent; QR trong nhà; laptop về nhà, ra ngoài, mạng lạ trùng số |
 | `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
 | `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
 
@@ -65,6 +66,7 @@ WireGuard giả không cho biết những việc này:
 - [ ] Bật máy từ xa (WoL): máy tính thật khởi động. Người dùng đã xác nhận 2026-12-28: qua tunnel, NAS thật phát được gói ra cả LAN. Chưa thử với gateway Windows.
 - [ ] Quét QR OTP của agent bằng ứng dụng trên điện thoại.
 - [ ] Bật RDP trên máy Windows Pro, vào được từ máy khác trong VPN; tắt thì không vào được nữa.
+- [ ] Ở nhà, router không có hairpin NAT: laptop có agent tự nối vào IP LAN của NAS; điện thoại dùng QR có DDNS và bản ghi DNS trên router.
 - [ ] Tốc độ trên trang agent và Controller khớp với một lượt tải file lớn.
 - [ ] Bấm Thiết bị trên điện thoại thật: menu còn thấy, mọi nút bấm được.
 - [ ] Máy mới thay máy cũ: điện thoại nối lại mà không quét QR.

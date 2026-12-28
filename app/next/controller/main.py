@@ -26,6 +26,7 @@ import time
 import traceback
 
 import admin_api
+import link_presence
 import agent_enroll
 import care
 import connection_code
@@ -33,6 +34,7 @@ import daily_backup
 import device_limit
 import diagnose
 import gateway_address
+import gateway_host
 import gateway_keys
 import gateway_port
 import host
@@ -675,7 +677,7 @@ def delete_peer(form):
 def open_config(form):
     ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
     only = form.get('only')
-    answer = peer_issue.show(config(), ip, key, {str(o) for o in only} if isinstance(only, list) else None)
+    answer = peer_issue.show(config(), ip, key, {str(o) for o in only} if isinstance(only, list) else None, str(form.get('home') or ''))
     audit('peer_config_opened', ip, {})
     return answer
 
@@ -1229,6 +1231,18 @@ def set_gateway_port(form):
     return {'port': port}
 
 
+def set_gateway_host(form):
+    data = config()
+    gateway = next((g for g in peer_issue.gateways(data) if g['wg_ip'] == str(form.get('wg_ip') or '')), None)
+    if gateway is None:
+        raise Invalid('Gateway này không còn hoạt động. Hãy tải lại trang.')
+    with LOCK:
+        data, line = gateway_host.choose(config(), gateway, form.get('host'))
+        settings.write('settings.json', data)
+    web_action(line)
+    return {'host': gateway_host.chosen(gateway['public_key'])}
+
+
 def set_gateway_address(form):
     ip = str(form.get('wg_ip') or '')
     with LOCK:
@@ -1263,7 +1277,7 @@ def gateway_settings():
     """The UDP port and the ordered address of each gateway."""
     settle_addresses()
     data = config()
-    return dict(gateway_port.view(data), addresses=gateway_address.view(data), settings=agent_password.said())
+    return dict(gateway_port.view(data), addresses=gateway_address.view(data), settings=agent_password.said(), hosts={g['wg_ip']: gateway_host.chosen(g['public_key']) for g in peer_issue.gateways(data)})
 
 
 def set_default_gateway(form):
@@ -1384,7 +1398,7 @@ POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': i
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
 WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
-             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
+             '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-host': 'tên DDNS của gateway', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface',
              '/api/log-days': 'thời hạn nhật ký', '/api/daily-backup': 'tự sao lưu', '/api/backup-now': 'bản sao lưu', '/api/backup-file': 'bản sao lưu tải về', '/api/two-factor': 'đăng nhập hai lớp', '/api/agent-password': 'mật khẩu của agent', '/api/agent-otp': 'yêu cầu hai lớp cho agent', '/api/agent-restore': 'khôi phục agent', '/api/own-keys': 'khóa riêng của gateway', '/api/wake': 'bật máy từ xa', '/api/device-limit': 'hạn dùng của thiết bị'}
 
@@ -1410,7 +1424,7 @@ def web_action(text):
 
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
-                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/change-address': change_address,
+                   '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
                    '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/own-keys': set_own_keys, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
 
@@ -1895,7 +1909,7 @@ def run():
             begin_moving()
         except Invalid as exc:  # A port is taken: say so on the page instead of not starting.
             mover.fail(str(exc))
-    threading.Thread(target=admin_api.poll_presence, args=(STORE.presence, RUNTIME / 'wg-runtime-status.json',
+    threading.Thread(target=link_presence.poll, args=(STORE.presence, RUNTIME / 'wg-runtime-status.json',
                                                            DATA / 'controller-agent-acks.json', STOPPING), daemon=True).start()
     threading.Thread(target=watch_firewall, daemon=True).start()
     threading.Thread(target=take_care, daemon=True).start()

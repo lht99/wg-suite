@@ -15,6 +15,11 @@ KEPT = 20
 
 def places(own):
     """[(address of this machine, broadcast address)] of the networks that are no tunnel."""
+    return [(str(a.ip), str(a.network.broadcast_address)) for a in networks(own)]
+
+
+def networks(own):
+    """The addresses of this machine with their networks, without tunnels and those of containers."""
     found = []
     for link in json.loads(wg_tunnel.run('ip', '-j', '-4', 'address', 'show') or '[]'):
         name = link.get('ifname', '')
@@ -23,7 +28,7 @@ def places(own):
         for item in link.get('addr_info', ()):
             address = ipaddress.ip_interface('%s/%s' % (item['local'], item.get('prefixlen', 32)))
             if address.network.prefixlen <= 30 and not address.is_loopback and not address.is_link_local:
-                found.append((str(address.ip), str(address.network.broadcast_address)))
+                found.append(address)
     return found
 
 
@@ -95,3 +100,20 @@ def report():
 def reports():
     """The same for every order of late."""
     return [{'order': w['order'], 'problem': w['problem'][:300]} for w in store.setting('woken') or []]
+
+
+LAN = {'at': 0, 'found': []}
+
+
+def lan():
+    """Where devices in the same LAN reach this machine, the way to the Internet first. Looked up once a minute."""
+    if not LAN['at'] or time.monotonic() - LAN['at'] > 60:
+        try:
+            found = networks(set(wg_tunnel.interfaces()))
+            ways = json.loads(wg_tunnel.run('ip', '-j', '-4', 'route', 'get', '1.1.1.1') or '[]')
+            first = ways[0].get('prefsrc') if ways else ''
+            LAN['found'] = [str(a) for a in sorted(found, key=lambda a: str(a.ip) != first)][:8]
+        except (OSError, ValueError, KeyError, IndexError, wg_tunnel.subprocess.SubprocessError):
+            pass  # The last ones stay.
+        LAN['at'] = time.monotonic()
+    return LAN['found']

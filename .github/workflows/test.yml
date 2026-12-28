@@ -22,7 +22,7 @@ jobs:
         include:
           - {os: ubuntu-latest, side: nas}
           - {os: windows-latest, side: windows}
-          - {os: windows-latest, side: nas client}
+          - {os: windows-latest, side: nas client home}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

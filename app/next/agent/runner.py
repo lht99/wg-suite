@@ -273,7 +273,7 @@ agent.address_report = lambda: nas_address.report(agent) if INSTALLED_BY_WIZARD 
 def tuned():
     """What is set on this machine only, so that the Controller can show it."""
     path = wg_tunnel.saved(store.ROOT).get(agent.cfg["interface"])
-    return {"keepalive": agent.cfg.get("persistent_keepalive", 25), "vps": wg_tunnel.endpoint(path) if path else ""}
+    return {"keepalive": agent.cfg.get("persistent_keepalive", 25), "vps": wg_tunnel.endpoint(path) if path else "", "lan": nas_wake.lan()}
 agent.password_report = lambda: {**nas_password.report(), **nas_rdp.report(), "tuned": tuned(), "woken": nas_wake.reports(), "restored": store.setting(nas_backup.DONE) or ""} if INSTALLED_BY_WIZARD else {}
 agent.wake_report = lambda: nas_wake.report() if INSTALLED_BY_WIZARD else None
 if INSTALLED_BY_WIZARD and MODE == "active":

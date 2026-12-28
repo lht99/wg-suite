@@ -75,7 +75,7 @@ def show(words):
     away = open(FILE + '.dead', encoding='utf-8').read().split() if os.path.exists(FILE + '.dead') else []
     value = {'peers': lambda key: '', 'preshared-keys': lambda key: '(none)', 'endpoints': lambda key: link.get('ep', {}).get(key, '198.51.100.7:5555'), 'persistent-keepalive': lambda key: link.get('ka', {}).get(key, '25'),
              'allowed-ips': lambda key: peers[key].replace(',', ' '), 'latest-handshakes': lambda key: '0' if any(a in peers[key] for a in away) else str(now - 20),
-             'transfer': lambda key: '%d\t%d' % (time.time() % 9999 * 100000, time.time() % 9999 * 90000)}[field]  # 100000 and 90000 bytes per second
+             'transfer': lambda key: '%d\t%d' % (*((5, 5) if link.get('ep', {}).get(key) in read(FILE + '.still', []) else (time.time() % 9999 * 100000, time.time() % 9999 * 90000)),)}[field]  # 100000 and 90000 bytes per second
     return answer(''.join(('%s\t%s' % (key, value(key))).rstrip('\t') + '\n' for key in peers))
 
 
@@ -140,6 +140,11 @@ def on_lan(base):
                     self.cable = name, ipaddress.ip_interface(own).network
                     return super().bind(('127.0.0.1', 0))
             return super().bind(address)
+
+        def connect(self, address):
+            """Public DNS servers, where the test has some of its own."""
+            own = read(FILE + '.dns', 0) if isinstance(address, tuple) and address[1] == 53 else 0
+            return super().connect(('127.0.0.1', own) if own else address)
 
         def sendto(self, data, address):
             if not self.cable:

@@ -13,7 +13,8 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 - **Route thủ công** ngay trên agent, không chờ Controller.
 - **Bật máy từ xa (WoL)** trong mạng LAN của gateway.
 - **Remote Desktop qua VPN**: người dùng Windows tự bật, chỉ mở cho dải VPN.
-- **Laptop Windows** tự nhận cấu hình mới, không cần quét lại QR.
+- **Laptop Windows** tự nhận cấu hình mới, không cần quét lại QR; về nhà tự nối thẳng trong LAN.
+- **DDNS cho gateway**: nhà đổi IP, điện thoại không phải quét lại.
 - **An toàn**: đăng nhập hai lớp, khóa riêng từng gateway, nhật ký.
 - **Sao lưu** mỗi ngày, khôi phục agent, chuyển sang VPS khác.
 - Dùng được trên **điện thoại**, máy tính bảng và máy tính.
@@ -27,7 +28,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:117
+    image: lht99/wg-suite:118
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped
@@ -143,6 +144,8 @@ Trong tab **Cài đặt** của agent, mặc định tắt. Người dùng máy 
 
 | Muốn | Bấm ở đâu |
 |---|---|
+| Đặt DDNS cho nhà | **Gateway → Đặt DDNS** |
+| QR dùng khi ở nhà | **Thiết bị → QR / config → Dùng ở đâu** |
 | Tìm lỗi kết nối của một máy | **Thiết bị → Khác → Chẩn đoán** |
 | Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
 | Cho một dải mạng nằm sau một máy | **Thiết bị → Quyền**, sửa AllowedIPs |
