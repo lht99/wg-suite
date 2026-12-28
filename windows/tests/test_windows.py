@@ -102,6 +102,18 @@ class PortTests(unittest.TestCase):
             win.reserve_udp_port('51830')
         self.assertEqual(calls, [['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=51830', 'numberofports=1', 'store=persistent']])
 
+    def test_reclaim_restarts_the_nat_service_around_the_reservation(self):
+        calls = []
+        def note(command, **options):
+            calls.append(' '.join(str(c) for c in command))
+            return SimpleNamespace(returncode=0, stdout='', stderr='')
+        with patch.object(win, 'native', note), patch.object(win, 'text_of', lambda command, timeout=30: note(command)):
+            win.reclaim_port('51820')
+        self.assertEqual([c for c in calls if 'winnat' in c or 'excludedportrange' in c],
+                         ['net stop winnat',
+                          'netsh int ipv4 add excludedportrange protocol=udp startport=51820 numberofports=1 store=persistent',
+                          'net start winnat'])
+
 
 class AddressTests(unittest.TestCase):
     def test_tunnel_is_started_again_only_for_another_address(self):

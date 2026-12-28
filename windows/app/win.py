@@ -88,6 +88,17 @@ def reserve_udp_port(port):
     text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
 
 
+def reclaim_port(port):
+    """The NAT service (winnat) can reserve a block of UDP ports after a reboot, WireGuard's among them, so the
+    bind is refused. Stop it to release the block, mark this port as administered so the allocator leaves it for
+    WireGuard (now and after a reboot), then start it again. Shared Internet blinks for a second."""
+    native(['net', 'stop', 'winnat'])
+    try:
+        reserve_udp_port(port)
+    finally:
+        native(['net', 'start', 'winnat'])
+
+
 def quick(action, path):
     """'' or the reason why the tunnel service did not start or stop."""
     path = Path(path)

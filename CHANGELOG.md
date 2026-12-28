@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 120
+
+- **Đòi lại cổng khi Windows giữ cả một khối cổng**: bản 119 chỉ đổi sang cổng trống khác, nhưng dịch vụ NAT của Windows đôi khi đặt chỗ nguyên một khối cổng (không còn cổng trống nào để chuyển sang, báo "Không tìm được port UDP trống"). Nay agent đòi lại đúng cổng đang dùng: tạm dừng dịch vụ winnat để nhả khối đặt chỗ, đặt trước cổng cho WireGuard rồi bật winnat lại, nên tunnel giữ nguyên cổng cũ và chạy lại được; chỉ khi vẫn không được mới chuyển sang cổng khác. Internet chia sẻ chớp tắt một giây khi làm việc này.
+- **Trang "Tất cả interface" không còn vỡ khi hết cổng gợi ý**: trước đây nếu không tìm được cổng UDP trống để gợi ý thì cả trang báo lỗi quét WireGuard; nay chỉ để trống ô gợi ý, trang vẫn mở.
+
 ## 119
 
 - **Agent tự dựng lại tunnel trên cổng mới khi cổng cũ bị kẹt**: sau khi khởi động lại máy, Windows đôi khi giữ sẵn cổng UDP của gateway (dịch vụ NAT/Hyper-V), khiến WireGuard không mở được cổng ("Could not bind socket … Access is denied") và tunnel cứ thử lại hoài. Agent nhận ra cổng không mở được, tự chọn một cổng UDP còn trống, dựng lại WireGuard trên cổng đó rồi báo cổng mới cho Controller. Trên Windows agent còn đặt trước cổng mới (netsh excludedportrange) để lần khởi động sau không bị giành lại. Việc đổi cổng không ảnh hưởng đến đăng nhập/đồng bộ với Controller, và cổng vẫn đổi được từ cả hai phía (Controller ra lệnh hoặc agent tự đổi khi kẹt).

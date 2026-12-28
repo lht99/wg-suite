@@ -147,6 +147,14 @@ def suggest_port(taken):
     raise Invalid('Không tìm được port trống. Hãy nhập port.')
 
 
+def suggest_udp():
+    """A free UDP port to prefill for a new interface, or 0 when none is free right now (the page still opens)."""
+    try:
+        return wg_tunnel.free_udp()
+    except wg_tunnel.Failed:
+        return 0
+
+
 def udp_closed(path):
     """Whether the firewall of a Linux machine drops the WireGuard port. Windows has its own view."""
     look = getattr(wg_forward, 'port_open', None)
@@ -721,7 +729,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with LOCK:
                     taken = {i['port'] for i in store.manager()['instances']} | {PORT}
-                    return self.reply(200, {'step': 'interfaces', 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
+                    return self.reply(200, {'step': 'interfaces', 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': suggest_udp(), 'forwarding': wg_forward.enabled()})
             except (Invalid, ValueError, OSError, subprocess.SubprocessError) as exc:
                 return self.reply(500, {'error': scan_problem(exc)})
         self.reply(404, {'error': 'Không tìm thấy'})
@@ -797,6 +805,8 @@ def serve():
     data = store.manager()
     if data is None:
         new_code()
+    threading.Thread(target=server.serve_forever, daemon=True).start()  # First, so the page opens even when a tunnel cannot start.
+    print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
     for name in nas_client.names():
         try:
             nas_client.start(name)
@@ -805,8 +815,6 @@ def serve():
     restore()
     for item in (data or {}).get('instances', ()):
         start(item['interface'], item['port'])
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
     return server
 
 

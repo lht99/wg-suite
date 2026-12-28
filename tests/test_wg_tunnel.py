@@ -94,6 +94,25 @@ class TunnelTests(unittest.TestCase):
         self.assertIn('wgs0', machine.links)
         self.assertTrue(said and '51821' in said[0])
 
+    def test_restore_reclaims_the_same_port(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)
+        del machine.links['wgs0']  # Reboot: the port is held so the bind is refused.
+        held, real_quick, said = {51820}, tunnel.quick, []
+
+        def quick(action, path):
+            if action == 'up' and tunnel.listen_port(path) in held:
+                raise tunnel.Failed('bind refused')
+            if action == 'down' and path.stem not in machine.links:
+                return ''
+            return real_quick(action, path)
+        with patch.object(tunnel, 'quick', quick), patch.object(tunnel, 'reclaim_port', held.discard), \
+                patch.object(tunnel, 'udp_free', lambda port: port not in held), patch.object(tunnel, 'say', said.append):
+            self.assertEqual(tunnel.restore(self.folder), ['wgs0'])
+        self.assertEqual(tunnel.listen_port(tunnel.saved(self.folder)['wgs0']), 51820)  # Reclaimed; no move.
+        self.assertIn('wgs0', machine.links)
+        self.assertTrue(said and 'đòi lại' in said[0])
+
     def test_restore_passes_a_real_failure_through(self):
         machine = self.machine()
         tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)

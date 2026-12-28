@@ -210,24 +210,38 @@ def say(message):
     print(message, flush=True)
 
 
+def reclaim_port(port):
+    """Platform hook: try to make a held UDP port bindable again and keep it. On Windows this frees the port
+    from the NAT service (which can grab a whole block after a reboot) and reserves it. Elsewhere it does nothing."""
+    import win
+    try:
+        win.reclaim_port(port)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def bring_up(folder, name, path):
-    """Start the interface. If its UDP port cannot be bound because something holds it (on Windows the
-    NAT service often grabs the port after a reboot), move to a free port and start on that instead.
-    change_port rewrites the file and, on Windows, reserves the new port; report() then tells the Controller."""
+    """Start the interface. If its UDP port cannot be bound because something holds it (on Windows the NAT
+    service often grabs a block of ports after a reboot), first try to reclaim that exact port; if it still
+    cannot be had, move to a free one. change_port rewrites the file and, on Windows, reserves the new port;
+    either way report() then tells the Controller the port in use."""
     try:
         quick('up', path)
     except Failed:
         port = listen_port(path)
         if not port or udp_free(port):
             raise  # Not a held-port problem; let the real reason through.
-        fresh = free_udp()
-        change_port(folder, name, fresh)
+        reclaim_port(port)
+        moved = None if udp_free(port) else free_udp()  # Got it back, or take a free one (freed by the reclaim).
+        if moved:
+            change_port(folder, name, moved)
         try:
-            quick('down', path)  # Drop a stuck service / half-up interface so it re-reads the new port.
+            quick('down', path)  # Drop a stuck service / half-up interface so it re-reads the port.
         except Failed:
             pass
         quick('up', path)
-        say('Cổng UDP %d của %s bị máy giữ mất; đã chuyển sang cổng %d và sẽ báo Controller.' % (port, name, fresh))
+        say('Cổng UDP %d của %s bị máy giữ mất; %s.'
+            % (port, name, ('đã chuyển sang cổng %d và sẽ báo Controller' % moved) if moved else 'đã đòi lại và bật lại trên cổng cũ'))
 
 
 def restore(folder, skip=()):
