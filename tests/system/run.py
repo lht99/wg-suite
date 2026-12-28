@@ -32,6 +32,8 @@ def one(name, side):
     start = time.time()
     done = subprocess.run([sys.executable, '-X', 'utf8', '-B', str(Path(__file__).resolve()), '--one', name, side], capture_output=True, encoding='utf-8', errors='replace', timeout=600)
     print('%s %s · %s · %d giây\n%s' % ('ĐẠT ' if done.returncode == 0 else 'LỖI', name, side, time.time() - start, done.stdout + (done.stderr[-3000:] if done.returncode else '')), flush=True)
+    if done.returncode and os.environ.get('GITHUB_ACTIONS'):  # Everybody can read this line; the log needs an account.
+        print('::error::%s · %s: %s' % (name, side, (done.stdout[-600:] + done.stderr[-1500:]).replace('%', '%25').replace('\r', '').replace('\n', '%0A')), flush=True)
     return done.returncode == 0
 
 

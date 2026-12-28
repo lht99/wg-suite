@@ -14,6 +14,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -21,6 +22,7 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path[:0] = [str(REPO / 'app/common')]
+import process
 import totp
 
 PASSWORD = 'long enough 1'
@@ -28,12 +30,22 @@ NETWORK = '10.66.0'
 
 
 def free_port():
-    """Far from each other: an agent takes the next ones for the pages of its interfaces, and several systems run at once."""
+    """Far from each other: an agent takes the next ones for the pages of its interfaces, and several systems run at once.
+    Below 32768: Linux gives the ones above to outgoing connections, and then the Controller finds its port in use."""
+    taken = Path(tempfile.gettempdir()) / 'wg-suite-ports'
+    taken.mkdir(exist_ok=True)
     while True:
-        port = random.randrange(20000, 48000, 20)
-        with socket.socket() as probe:
-            if probe.connect_ex(('127.0.0.1', port)):
-                return port
+        port = random.randrange(20000, 32700, 20)
+        mark = taken / str(port)
+        try:
+            if mark.exists() and time.time() - mark.stat().st_mtime > 1800:
+                mark.unlink()  # Of a run that is over.
+            mark.touch(exist_ok=False)  # No other system of this moment gets it.
+            with socket.socket() as probe:
+                probe.bind(('0.0.0.0', port))
+            return port
+        except OSError:
+            continue
 
 
 def wait(look, seconds=40, what=''):
@@ -128,10 +140,10 @@ class Machine:
         for _ in range(3):
             for file in list(numbers.glob('*')) if numbers.exists() else []:
                 try:
-                    os.kill(int(file.name), 9)
-                except OSError:
-                    pass
-                file.unlink(missing_ok=True)
+                    process.end(file)
+                    file.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    pass  # It is signing just now; the next round sees it.
             time.sleep(0.2)
 
     def log(self):
@@ -209,8 +221,9 @@ class System:
     def install(self):
         self.controller.start().account()
         self.vps('/api/make-interface', {'address': NETWORK + '.1/24', 'udp_port': str(free_port()), 'name': 'vpntest', 'forward': True})
-        assert self.vps('/api/install', {'public_host': '127.0.0.1', 'port': self.sync, 'agents': '', 'web_public': False, 'web_allow': '', 'web_hosts': '', 'interface': 'vpntest', 'network': NETWORK + '.0/24',
-                                         'import': False, 'key': ''})['ok']
+        result = self.vps('/api/install', {'public_host': '127.0.0.1', 'port': self.sync, 'agents': '', 'web_public': False, 'web_allow': '', 'web_hosts': '', 'interface': 'vpntest', 'network': NETWORK + '.0/24',
+                                         'import': False, 'key': ''})
+        assert result['ok'], [step for step in result['steps'] if not step['ok']]
 
     def restart_controller(self, password=PASSWORD):
         self.controller.start()

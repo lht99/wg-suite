@@ -41,6 +41,8 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | Import vòng giữa các module mới | mọi kịch bản; `tests/run.py` |
 | Dọn import làm mất tên mà module khác dùng | `static.py` |
 | Trang agent của máy chỉ làm client không hiện tốc độ và lưu lượng | `client` |
+| Bộ thử tắt nhầm tiến trình của bài khác vì Windows dùng lại số tiến trình | `tests/system/process.py` |
+| Bộ thử chọn port trên 32768, trùng với port tạm của Linux nên lúc đạt lúc không | `harness.free_port` |
 | WoL: Windows có Hyper-V bỏ qua card LAN `vEthernet`; bấm hai máy liền nhau thì máy đầu bị quên | `wake`, `test_care` |
 | Bấm Thiết bị trên điện thoại thì trang nhảy xuống, che menu | `static.py` (tên mục trùng tên phần tử) |
 | API từ chối một trường mới vì chưa khai báo kiểu | `daily` |

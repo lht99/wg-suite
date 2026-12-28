@@ -4,9 +4,11 @@ import runpy
 import subprocess
 import sys
 
-open(os.path.join(os.environ['PIDS'], str(os.getpid())), 'w').close()  # So that the test can end what it started, and nothing else.
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pretend
+import process
+
+process.sign(os.environ['PIDS'])
 
 subprocess.run = pretend.run
 if os.name == 'posix':

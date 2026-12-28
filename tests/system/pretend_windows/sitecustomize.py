@@ -8,9 +8,11 @@ import zlib
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-open(os.path.join(os.environ['PIDS'], str(os.getpid())), 'w').close()  # So that the test can end what it started, and nothing else.
 sys.path.insert(1, os.path.dirname(HERE))
 import pretend
+import process
+
+process.sign(os.environ['PIDS'])
 
 
 def tunnel(action, path):
