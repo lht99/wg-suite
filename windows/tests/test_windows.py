@@ -102,17 +102,50 @@ class PortTests(unittest.TestCase):
             win.reserve_udp_port('51830')
         self.assertEqual(calls, [['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=51830', 'numberofports=1', 'store=persistent']])
 
-    def test_reclaim_restarts_the_nat_service_around_the_reservation(self):
+    def listing(self, reserved):
+        head = 'Protocol udp Port Exclusion Ranges\n\nStart Port    End Port\n----------    --------\n'
+        return head + ('     51820       51820\n' if reserved else '      2869        2869    *\n')
+
+    def spy(self, reserved):
         calls = []
         def note(command, **options):
-            calls.append(' '.join(str(c) for c in command))
-            return SimpleNamespace(returncode=0, stdout='', stderr='')
+            words = [str(c) for c in command]
+            calls.append(' '.join(words))
+            out = self.listing(reserved) if words[:5] == ['netsh', 'int', 'ipv4', 'show', 'excludedportrange'] else ''
+            return SimpleNamespace(returncode=0, stdout=out, stderr='')
+        return calls, note
+
+    def test_reclaim_restarts_winnat_only_when_windows_holds_the_port(self):
+        calls, note = self.spy(reserved=True)
         with patch.object(win, 'native', note), patch.object(win, 'text_of', lambda command, timeout=30: note(command)):
             win.reclaim_port('51820')
-        self.assertEqual([c for c in calls if 'winnat' in c or 'excludedportrange' in c],
+        self.assertEqual([c for c in calls if 'winnat' in c or 'add excludedportrange' in c],
                          ['net stop winnat',
                           'netsh int ipv4 add excludedportrange protocol=udp startport=51820 numberofports=1 store=persistent',
                           'net start winnat'])
+
+    def test_reclaim_leaves_winnat_alone_for_a_port_a_real_program_holds(self):
+        calls, note = self.spy(reserved=False)  # Nothing in the excluded ranges: held by a real program.
+        with patch.object(win, 'native', note), patch.object(win, 'text_of', lambda command, timeout=30: note(command)):
+            win.reclaim_port('51820')
+        self.assertFalse([c for c in calls if 'winnat' in c])  # winnat is never touched.
+
+    def test_claim_ports_reclaims_held_and_reserves_free(self):
+        import keep
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        keep.write_tunnel(root / 'wireguard' / 'wgs0.conf', 'ListenPort = 51820\n')  # Held by Windows.
+        keep.write_tunnel(root / 'wireguard' / 'wgs1.conf', 'ListenPort = 51830\n')  # Free.
+        done = []
+        with patch.object(win, 'udp_excluded', lambda port: int(port) == 51820), \
+                patch.object(win, 'reclaim_port', lambda port: done.append(('reclaim', int(port)))), \
+                patch.object(win, 'reserve_udp_port', lambda port: done.append(('reserve', int(port)))), \
+                patch('builtins.print'):
+            win.claim_ports(root)
+        self.assertIn(('reclaim', 51820), done)
+        self.assertIn(('reserve', 51830), done)
+        self.assertNotIn(('reserve', 51820), done)  # The held one is reclaimed, not just reserved.
 
 
 class AddressTests(unittest.TestCase):

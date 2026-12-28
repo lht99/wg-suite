@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 121
+
+- **Chỉ tạm dừng winnat khi đúng là Windows giữ cổng**: bản 120 cứ cổng không mở được là tạm dừng dịch vụ winnat, kể cả khi cổng bị một tunnel/chương trình thật khác giữ (lúc đó dừng winnat vô ích mà vẫn chớp tắt Internet chia sẻ). Nay agent đọc `excludedportrange` trước: chỉ dừng winnat khi cổng nằm trong vùng Windows đặt chỗ; nếu bị chương trình khác giữ thì chuyển cổng luôn, không đụng winnat.
+- **Kiểm tra & sửa cổng wg ngay khi cài (Install.cmd)**: lúc agent khởi động (do cài kích hoạt), nó rà từng tunnel: cổng nào bị Windows giữ thì đòi lại và đặt trước ngay, cổng còn lại cũng đặt trước để lần khởi động sau không bị giành. Cửa sổ cài hiện lại ghi chú về cổng WireGuard nếu có.
+
 ## 120
 
 - **Đòi lại cổng khi Windows giữ cả một khối cổng**: bản 119 chỉ đổi sang cổng trống khác, nhưng dịch vụ NAT của Windows đôi khi đặt chỗ nguyên một khối cổng (không còn cổng trống nào để chuyển sang, báo "Không tìm được port UDP trống"). Nay agent đòi lại đúng cổng đang dùng: tạm dừng dịch vụ winnat để nhả khối đặt chỗ, đặt trước cổng cho WireGuard rồi bật winnat lại, nên tunnel giữ nguyên cổng cũ và chạy lại được; chỉ khi vẫn không được mới chuyển sang cổng khác. Internet chia sẻ chớp tắt một giây khi làm việc này.

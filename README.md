@@ -28,7 +28,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:120
+    image: lht99/wg-suite:121
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped

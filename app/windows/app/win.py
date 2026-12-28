@@ -88,15 +88,46 @@ def reserve_udp_port(port):
     text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
 
 
+def udp_excluded(port):
+    """True when Windows has reserved this UDP port out of its dynamic range (the NAT service or Hyper-V after a
+    reboot), so a bind is refused. An administered exclusion (marked * in the listing) is ours and does not count:
+    it only keeps the port free for WireGuard to bind."""
+    port = int(port)
+    for line in text_of(['netsh', 'int', 'ipv4', 'show', 'excludedportrange', 'udp']).stdout.splitlines():
+        match = re.match(r'\s*(\d+)\s+(\d+)\s*(\*?)\s*$', line)
+        if match and not match[3] and int(match[1]) <= port <= int(match[2]):
+            return True
+    return False
+
+
 def reclaim_port(port):
     """The NAT service (winnat) can reserve a block of UDP ports after a reboot, WireGuard's among them, so the
-    bind is refused. Stop it to release the block, mark this port as administered so the allocator leaves it for
-    WireGuard (now and after a reboot), then start it again. Shared Internet blinks for a second."""
+    bind is refused. Only then is it worth stopping winnat (which blinks shared Internet): a port held by a real
+    program is not helped that way. Stop winnat to release the block, mark this port as administered so the
+    allocator leaves it for WireGuard now and after a reboot, then start winnat again."""
+    if not udp_excluded(port):
+        return  # Held by a real program, not a Windows reservation: nothing winnat can do.
     native(['net', 'stop', 'winnat'])
     try:
         reserve_udp_port(port)
     finally:
         native(['net', 'start', 'winnat'])
+
+
+def claim_ports(folder):
+    """At startup (install runs this): make sure Windows leaves each tunnel's UDP port for WireGuard. Reclaim any
+    port the NAT service grabbed after a reboot, and reserve the rest so it will not grab them next time. Done once
+    per port — an administered reservation then lasts — with a line for the log so the installer can show it."""
+    for path in keep.tunnels(Path(folder) / 'wireguard'):
+        found = re.search(r'^ListenPort = (\d+)$', keep.read_tunnel(path), re.M)
+        if not found:
+            continue
+        port = found[1]
+        if udp_excluded(port):
+            reclaim_port(port)
+            print('Cổng UDP %s của %s bị Windows giữ sau khi khởi động; đã đòi lại và đặt trước cho WireGuard.' % (port, path.stem), flush=True)
+        else:
+            reserve_udp_port(port)  # Keep Windows from grabbing it on a later reboot.
 
 
 def quick(action, path):

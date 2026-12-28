@@ -136,6 +136,11 @@ $new = -not (Test-Path -LiteralPath (Join-Path $Data 'manager.json')) -and $link
 if ($new) { $url = $link.Matches[0].Value }
 Write-Host ''
 Write-Host 'ĐÃ CÀI XONG.' -ForegroundColor Green
+# Show any note the agent wrote about the WireGuard UDP port, so a reclaimed/moved port is visible here.
+try {
+    $portNotes = Get-Content -LiteralPath $log -Encoding UTF8 -Tail 40 -ErrorAction Stop | Select-String -Pattern 'cổng UDP|WireGuard|winnat' | Select-Object -Last 3
+    if ($portNotes) { Write-Host ''; Write-Host 'Về cổng WireGuard:' -ForegroundColor Cyan; $portNotes | ForEach-Object { Write-Host ('    ' + $_.Line) } }
+} catch { }
 Write-Host ''
 Write-Host 'Mở trang quản trị trên chính máy này:'
 Write-Host "    $url" -ForegroundColor Yellow

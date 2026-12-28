@@ -76,6 +76,10 @@ def run(state):
         win.open_ports(state)
     except (OSError, ValueError) as exc:
         print('Không kiểm tra được Windows Firewall: ' + type(exc).__name__, flush=True)
+    try:  # Test each tunnel's UDP port now and free it if Windows grabbed it, so the tunnel comes up at install.
+        win.claim_ports(state)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print('Không kiểm tra được cổng UDP cho WireGuard: ' + type(exc).__name__, flush=True)
     sys.argv = [str(HERE / 'agent' / 'nas_manager.py')]
     runpy.run_path(sys.argv[0], run_name='__main__')
 
