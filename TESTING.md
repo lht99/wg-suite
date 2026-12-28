@@ -29,6 +29,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | `buttons` | Chia sẻ link, đổi port, chuyển tiếp, sao lưu, gói Windows, đổi port đồng bộ; agent: port, tạm dừng, chạy lại, ngừng quản lý, thêm lại, xóa |
 | `moving` | Chuyển Controller sang VPS khác, gateway tự đi theo, xóa dữ liệu ở VPS cũ |
 | `daily` | Thiết bị và QR, hạn dùng, chẩn đoán, đổi IP, WoL, nhật ký, sao lưu VPS, khóa riêng, port và IP của gateway, OTP và mật khẩu của Controller, mọi trang mở được |
+| `wake` | WoL từ Controller tới máy trong LAN: đúng máy, IP lạ cùng dây mạng, LAN thứ hai, nhiều máy liền nhau, sau router, agent khởi động lại, không có LAN |
 | `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
 | `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
 
@@ -40,6 +41,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | Import vòng giữa các module mới | mọi kịch bản; `tests/run.py` |
 | Dọn import làm mất tên mà module khác dùng | `static.py` |
 | Trang agent của máy chỉ làm client không hiện tốc độ và lưu lượng | `client` |
+| WoL: Windows có Hyper-V bỏ qua card LAN `vEthernet`; bấm hai máy liền nhau thì máy đầu bị quên | `wake`, `test_care` |
 | Bấm Thiết bị trên điện thoại thì trang nhảy xuống, che menu | `static.py` (tên mục trùng tên phần tử) |
 | API từ chối một trường mới vì chưa khai báo kiểu | `daily` |
 | Nhiều gateway thì báo “cấu hình quá dài”, không có mã QR | `tests/next/controller/test_qr.py` |
@@ -56,7 +58,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 WireGuard giả không cho biết những việc này:
 
 - [ ] Route thủ công: máy Windows hoặc laptop mở được `11.11.11.11` sau NAS, và ngừng được khi xóa.
-- [ ] Bật máy từ xa (WoL): máy tính thật khởi động.
+- [ ] Bật máy từ xa (WoL): máy tính thật khởi động. Người dùng đã xác nhận 2026-12-28: qua tunnel, NAS thật phát được gói ra cả LAN. Chưa thử với gateway Windows.
 - [ ] Quét QR OTP của agent bằng ứng dụng trên điện thoại.
 - [ ] Bật RDP trên máy Windows Pro, vào được từ máy khác trong VPN; tắt thì không vào được nữa.
 - [ ] Tốc độ trên trang agent và Controller khớp với một lượt tải file lớn.

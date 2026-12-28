@@ -574,7 +574,7 @@ for (const b of document.querySelectorAll("[data-jump]")) b.onclick = () => $(b.
 async function joined() {
   await together();
   const get = async path => { const r = await fetch("/admin/v1/" + path, {headers: {"X-Admin-Request": "1"}}); if (!r.ok) throw new Error(); return r.json(); };
-  const [health, known, {ports, addresses}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
+  const [health, known, {ports, addresses, settings}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
   $("nasList").replaceChildren(...health.gateways.map(g => {
     const row = el("div", undefined, "request nasRow"), info = el("div"), open = el("a", "Xem thiết bị và quyền", "button"), peer = known.peers.find(p => p.wg_ip === g.wg_ip), label = peer?.label, version = g.agent_version || "", machine = version.endsWith("-win") ? "Windows" : version ? "NAS" : "";
     const online = recent(g.peer_report_age_seconds, 10) || recent(health.controller_snapshot_age_seconds, 120) && recent(g.export_age_seconds, 60) || recent(health.runtime_age_seconds, 120) && recent(g.ack_age_seconds, 90);
@@ -588,6 +588,8 @@ async function joined() {
       info.append(el("small", udp.waiting ? `UDP ${udp.port}, đang đổi sang ${udp.waiting}…` : `UDP ${udp.port}`)); if (udp.problem) info.append(el("small", "Chưa đổi được port: " + udp.problem, "warn"));
       port.onclick = () => { const next = prompt(`Port UDP mới cho ${label || g.wg_ip} (1024 đến 65535)\n\nKết nối ngắt vài giây. Nếu router ở đó chuyển tiếp port ${udp.port} thì phải sửa cả ở router. Không liên lạc được qua port mới thì máy đó tự quay về port cũ sau 2 phút.`, udp.waiting || udp.port); if (next !== null && next.trim() !== String(udp.port)) busy(port, "Đang gửi…", async () => { await call("gateway-port", {wg_ip: g.wg_ip, port: next.trim()}); await joined(); done("Đã gửi yêu cầu đổi port. Máy đó đổi trong vài giây."); }); };
     }
+    const own = settings[peer?.public_key];
+    if (own) info.append(...(own.keepalive == null ? [] : [el("small", `Keepalive ${own.keepalive} giây${own.vps ? " · gọi VPS tại " + own.vps : ""}`)]), el("small", [`OTP ${own.otp ? "đang bật" : "đang tắt"}`, own.rdp && "cho phép RDP", own.password_at && `đổi mật khẩu ${new Date(own.password_at * 1000).toLocaleDateString("vi")}`].filter(Boolean).join(" · ")));
     const moving = addresses[g.wg_ip], ip = el("button", "Đổi IP"); ip.hidden = !moving;
     if (moving) {
       if (moving.waiting) info.append(el("small", `Đang đổi IP sang ${moving.waiting}…`)); if (moving.problem) info.append(el("small", "Chưa đổi được IP: " + moving.problem, "warn"));

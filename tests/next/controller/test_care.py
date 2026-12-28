@@ -364,12 +364,25 @@ class CareTests(base.AddressTests):
         order = gateway_manager.export_gateway(OLD)['wake']
         self.assertEqual(order['mac'], row['mac'])
         with closing(sqlite3.connect(self.path)) as con:
-            self.assertEqual(wake.order(con, KEY, lambda: time.time() + 61), {})
-        said = {'order': order['id'], 'problem': ''}
+            self.assertEqual(wake.order(con, KEY, lambda: time.time() + 61), {'wakes': [{'name': 'PC nhà', 'mac': 'aa:bb:cc:dd:ee:0f'}]})  # The order is over; its page still names the computer.
+            self.assertEqual(wake.order(con, 'other'), {'wakes': []})
+        said = {order['id']: ''}
         with patch.object(wake, 'reports', lambda: {OLD: said}):
             self.assertEqual(wake.view(self.data)['machines'][0]['state'], 'Đã gửi tín hiệu bật')
-            said['problem'] = 'x'
+            said[order['id']] = 'x'
             self.assertEqual(wake.view(self.data)['machines'][0]['state'], 'LỖI: x')
+        second = dict(add, name='PC 2', mac='aa:bb:cc:dd:ee:10')
+        wake.change(self.data, second)
+        other = next(m for m in wake.view(self.data)['machines'] if m['name'] == 'PC 2')
+        for number in (row['id'], other['id'], row['id']):  # One after the other: nobody is forgotten, and pressing twice counts once.
+            wake.change(self.data, {'action': 'send', 'id': number})
+        found = gateway_manager.export_gateway(OLD)
+        self.assertEqual([o['mac'] for o in found['wake_orders']], [other['mac'], row['mac']])
+        self.assertEqual(found['wake'], found['wake_orders'][-1])
+        with patch.object(wake, 'reports', lambda: {OLD: {found['wake_orders'][0]['id']: 'x', found['wake']['id']: ''}}):
+            self.assertEqual({m['name']: m['state'] for m in wake.view(self.data)['machines']}, {'PC 2': 'LỖI: x', 'PC nhà': 'Đã gửi tín hiệu bật'})
+        wake.change(self.data, {'action': 'remove', 'id': other['id']})  # Before the gateway heard of it.
+        self.assertEqual([o['mac'] for o in gateway_manager.export_gateway(OLD)['wake_orders']], [row['mac']])
         wake.change(self.data, {'action': 'remove', 'id': row['id']})
         self.assertEqual(wake.view(self.data)['machines'], [])
 

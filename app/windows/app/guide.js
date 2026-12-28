@@ -167,14 +167,14 @@
         steps(`Trong router, thêm chuyển tiếp port (Port Forwarding): **UDP ${v.listen || "port UDP của interface"}** → IP LAN của NAS${v.lan && data.role === "nas" ? ` \`${v.lan}\`` : ""}, cùng số port.`, "Đặt IP LAN của NAS cố định trong router.", "Trong ứng dụng WireGuard trên thiết bị, sửa **Endpoint** của peer NAS thành IP công khai của nhà và port đó."),
         note("Nếu IP WAN trong router khác IP mà trang như whatismyip hiện ra, nhà mạng đang dùng chung IP (CGNAT). Chuyển tiếp port sẽ không có tác dụng; hãy xin nhà mạng cấp IP công khai.")]],
       ["5. Kiểm tra chuyển tiếp gói tin", "forward", [p("Trên NAS, kết quả phải là 1:"), cmd("cat /proc/sys/net/ipv4/ip_forward"), p("DSM thường tự bật khi có Docker. Rule forward và NAT của interface do agent tạo được thêm tự động.")]],
-      manualPart(6), addressPart(7), relayPart(8), accountPart(9, "trang Tất cả interface, mục Tài khoản ở cuối trang"), eventsPart(10),
+      manualPart(6), addressPart(7), relayPart(8), accountPart(9, "tab Cài đặt, mục Cài đặt chung"), eventsPart(10),
       ["11. Nâng cấp", "care", [points("Nâng VPS trước. **Tổng quan** của agent sẽ hiện có bản mới.", "Sửa số bản ở dòng `image` trong stack, bật Re-pull image rồi cập nhật.", "Giữ nguyên thư mục gắn vào `/state`: khóa và cài đặt nằm ở đó.", "Tunnel vẫn chạy trong lúc container dừng.")]],
       ["12. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Controller: không kết nối được", `VPS chưa mở TCP ${v.sync}, hoặc tunnel tới VPS mất`, "Thử lệnh ở mục 2, xem Bắt tay với VPS ở Tổng quan"],
         ["Danh sách từ Controller trống", "VPS chưa cấp thiết bị nào cho máy này", "Trên VPS: Thiết bị → Quyền"],
         ["Có bắt tay, chỉ nhận được vài trăm byte", "Tường lửa DSM chặn dải VPN", "Làm mục 3"],
         ["Mở được IP, không mở được tên miền", "DNS của thiết bị không trả lời qua VPN", "Kiểm tra máy DNS cho phép dải VPN, hoặc đổi DNS sang 1.1.1.1"],
-        ["VPS đổi IP", "Tunnel còn trỏ địa chỉ cũ", "Trang agent → Port, keepalive và địa chỉ VPS"]])]]],
+        ["VPS đổi IP", "Tunnel còn trỏ địa chỉ cũ", "Tab Cài đặt của agent → Port, keepalive và địa chỉ VPS"]])]]],
     windows: v => [featurePart("agent"),
       ["1. Cài và lấy mã", "code", [
         steps("Cài WireGuard từ wireguard.com và Python 64-bit từ python.org.", "Tải gói trên web VPS: **Gateway** → **Tạo gói Windows**. Giải nén cả file zip ra một thư mục.", "Bấm chuột phải `Install.cmd` → **Run as administrator**.", "Cửa sổ cài hiện đường link kèm mã. Bấm shortcut **WG Agent** trên desktop, hoặc chép link vào trình duyệt."),
@@ -186,7 +186,7 @@
         p("Agent tự mở port UDP của interface và cho dải IP VPN đi vào máy, kiểm tra lại mỗi lần khởi động. Trang agent hiện trạng thái và lệnh mở tay. Xem quy tắc:"), cmd(`Get-NetFirewallRule -DisplayName "WG Agent *" | Format-Table DisplayName, Enabled, Direction, Action, Profile`),
         p("Không thấy quy tắc thì mở tay bằng PowerShell quyền Administrator:"), cmd(`New-NetFirewallRule -DisplayName "WG Agent ${v.name}" -Direction Inbound -Protocol UDP -LocalPort ${v.listen || 51820} -Action Allow -Profile Any`),
         ...(v.listen ? [] : [note("Thay 51820 bằng port UDP hiện ở trang agent.")]),
-        h("Remote Desktop (RDP) tới máy này"), steps("Mở trang **Tất cả interface** của agent, mục **Remote Desktop (RDP)**, bấm **Bật RDP**.", "Đọc cảnh báo rồi bấm **Tôi hiểu, bật RDP**.", "Trên máy khác trong VPN, mở `mstsc`, nhập IP VPN của máy này, dùng tài khoản và mật khẩu Windows. Mã PIN không dùng được."), p("Agent chỉ mở tường lửa cho dải VPN. Tắt thì Windows trở lại như trước. Windows bản Home không dùng được. Hai máy không nối thẳng được với nhau thì bật chuyển tiếp ở VPS hoặc NAS."),
+        h("Remote Desktop (RDP) tới máy này"), steps("Trên trang agent, mở tab **Cài đặt**, mục **Cài đặt chung** → **Remote Desktop (RDP)**. Máy chỉ làm client thì bấm **Cài đặt** ở đầu trang. Bấm **Bật RDP**.", "Đọc cảnh báo rồi bấm **Tôi hiểu, bật RDP**.", "Trên máy khác trong VPN, mở `mstsc`, nhập IP VPN của máy này, dùng tài khoản và mật khẩu Windows. Mã PIN không dùng được."), p("Agent chỉ mở tường lửa cho dải VPN. Tắt thì Windows trở lại như trước. Windows bản Home không dùng được. Hai máy không nối thẳng được với nhau thì bật chuyển tiếp ở VPS hoặc NAS."),
         warn("Máy cài thêm phần mềm diệt virus có tường lửa riêng thì phải mở port cả ở đó.")]],
       ["4. Chia sẻ mạng qua máy Windows", "forward", [p("Để thiết bị vào LAN và ra Internet qua máy này, agent bật chuyển tiếp và tạo NAT. Kiểm tra:"), cmd("Get-NetNat | Format-Table Name, InternalIPInterfaceAddressPrefix, Active"), p("Phải có một dòng `wg-agent-…` đang Active. Nếu lệnh báo không có, bật Hyper-V hoặc Containers trong Windows Features rồi khởi động lại máy."), note("Máy Windows ngủ (Sleep) thì thiết bị mất kết nối. Tắt Sleep trong cài đặt nguồn nếu dùng làm gateway.")]],
       ["5. Laptop chỉ dùng VPN (chế độ client)", "client", [
@@ -194,7 +194,7 @@
         steps("Trên trang agent, chọn **Chỉ làm client**, nhập địa chỉ VPS rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt."),
         points("Sửa máy này trên Controller thì nó tự đổi theo, không cần QR.", "Trang agent có nút bật, tắt và gỡ VPN.", "**Cho máy khác vào** mở tường lửa Windows của máy này cho dải VPN.", "**Remote Desktop (RDP)**: xem mục 3.", "Controller tạm khóa hoặc xóa máy này thì VPN tự tắt."),
         note("Trước bản 111, Controller nhận nhầm máy client thành gateway nên không vào được. Gặp vậy thì nâng VPS, xóa máy đó trên Controller rồi gửi lại yêu cầu.")]],
-      manualPart(6), addressPart(7), relayPart(8), accountPart(9, "trang Tất cả interface, mục Tài khoản ở cuối trang", '& "$env:ProgramFiles\\WG Agent\\python\\python.exe" -X utf8 -B "$env:ProgramFiles\\WG Agent\\app\\reset_password.py"'), eventsPart(10),
+      manualPart(6), addressPart(7), relayPart(8), accountPart(9, "tab Cài đặt, mục Cài đặt chung", '& "$env:ProgramFiles\\WG Agent\\python\\python.exe" -X utf8 -B "$env:ProgramFiles\\WG Agent\\app\\reset_password.py"'), eventsPart(10),
       ["11. Nâng cấp và gỡ", "care", [points("**Nâng cấp**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan. Hoặc chạy `Install.cmd` của gói mới. Khóa và cài đặt được giữ.", "**Gỡ**: chạy `Uninstall.cmd` trong `C:\\Program Files\\WG Agent`. Thêm `-RemoveData` để xóa cả khóa.")]],
       ["12. Lỗi thường gặp", "trouble", [table(["Hiện tượng", "Nguyên nhân thường gặp", "Cách xử lý"], [
         ["Không mở được trang", "Agent chưa chạy", "Task Scheduler → WG-Agent → Run, rồi xem file log"],

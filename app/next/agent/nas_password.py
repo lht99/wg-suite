@@ -25,7 +25,7 @@ def carried_out():
 def report():
     """What the Controller hears about this page."""
     data = store.manager() or {}
-    return {'password': str(data.get('password_order') or '')[:32], 'help': asked(), 'otp': bool((data.get('auth') or {}).get('totp'))}
+    return {'password': str(data.get('password_order') or '')[:32], 'help': asked(), 'otp': bool((data.get('auth') or {}).get('totp')), 'password_at': data.get('password_at') or 0}
 
 
 def wanted(answer, name):
@@ -119,7 +119,7 @@ def take(write):
         return False
     order, data = nas_install.read_record(path), store.manager()
     if order and data and order['id'] != data.get('password_order'):
-        write(dict(data, auth={'username': data['auth']['username'], 'salt': order['salt'], 'hash': order['hash']}, password_order=order['id']))
+        write(dict(data, auth={'username': data['auth']['username'], 'salt': order['salt'], 'hash': order['hash']}, password_order=order['id'], password_at=int(time.time())))
         close('done')
     path.unlink()
     return True

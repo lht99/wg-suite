@@ -13,6 +13,7 @@ import time
 import gateway_keys
 import pairing_crypto
 import peer_issue
+from modules import applied
 from modules.gateway_db import db, db_readonly
 from peer_removal import tables
 from reset_password import new_password
@@ -25,6 +26,7 @@ HELP = 'CREATE TABLE IF NOT EXISTS agent_help (public_key TEXT PRIMARY KEY, id T
 HOUR = 3600
 PAGES = 'CREATE TABLE IF NOT EXISTS agent_pages (public_key TEXT PRIMARY KEY, otp INTEGER NOT NULL)'
 REMOTE = 'CREATE TABLE IF NOT EXISTS agent_rdp (public_key TEXT PRIMARY KEY, port INTEGER NOT NULL)'
+SETTINGS = 'CREATE TABLE IF NOT EXISTS agent_settings (public_key TEXT PRIMARY KEY, said TEXT NOT NULL)'
 _HEARD = {}  # public key -> what this agent said last
 
 
@@ -45,19 +47,23 @@ def heard(key, page):
     asks = (wanted['id'], wanted['code']) if isinstance(wanted, dict) and re.fullmatch('[0-9a-f]{16}', str(wanted.get('id'))) and re.fullmatch('[0-9]{8}', str(wanted.get('code'))) else None
     rdp = page.get('rdp')
     rdp = rdp if type(rdp) is int and 0 <= rdp < 65536 else 0  # From version 115, only Windows: the port of Remote Desktop, 0 while it is off.
-    if _HEARD.get(key) == (done, asks, otp, rdp):
+    now = dict(own_settings(page), otp=otp, rdp=rdp)
+    if _HEARD.get(key) == (done, asks, now):
         return
+    changes = []
     with closing(db()) as con, con:
         con.execute(TABLE)
         con.execute(HELP)
         con.execute(PAGES)
         con.execute('INSERT OR REPLACE INTO agent_pages VALUES(?,?)', (key, int(otp)))
         con.execute(REMOTE)
-        before = con.execute('SELECT port FROM agent_rdp WHERE public_key=?', (key,)).fetchone()
-        if (before[0] if before else 0) != rdp:
-            con.execute('INSERT OR REPLACE INTO agent_rdp VALUES(?,?)', (key, rdp))
-            machine = next((p for p in peer_issue.listed() if p['public_key'] == key), {})
-            print(version.now(), 'Máy Windows %s %s' % (machine.get('label') or machine.get('wg_ip') or key[:12], 'cho phép Remote Desktop từ VPN' if rdp else 'đã tắt Remote Desktop'), flush=True)
+        con.execute('INSERT OR REPLACE INTO agent_rdp VALUES(?,?)', (key, rdp))
+        con.execute(SETTINGS)
+        before = con.execute('SELECT said FROM agent_settings WHERE public_key=?', (key,)).fetchone()
+        if before is None or json.loads(before[0]) != now:
+            con.execute('INSERT OR REPLACE INTO agent_settings VALUES(?,?)', (key, json.dumps(now)))
+            changes = changed(json.loads(before[0]), now) if before else []  # The first report is not news.
+        address = con.execute('SELECT wg_ip FROM wg_peer_registry WHERE public_key=? AND active=1', (key,)).fetchone()
         con.execute("UPDATE agent_password_orders SET done=1,sealed='' WHERE public_key=? AND id=?", (key, done))
         known = con.execute('SELECT id FROM agent_help WHERE public_key=?', (key,)).fetchone()
         if known and (asks is None or known[0] != asks[0]):
@@ -65,7 +71,39 @@ def heard(key, page):
         if asks and (known is None or known[0] != asks[0]):
             con.execute('INSERT INTO agent_help VALUES(?,?,?,?,0)', (key, *asks, int(time.time())))
             print(version.now(), 'Một agent xin đặt lại mật khẩu, chờ duyệt ở mục Gateway', flush=True)
-    _HEARD[key] = done, asks, otp, rdp
+    _HEARD[key] = done, asks, now
+    for text in changes if address else ():
+        applied.note(address[0], address[0], 'Trên agent {peer}: ' + text)
+
+
+def own_settings(page):
+    """From version 117: what somebody set on that machine itself. Shown and told, never applied."""
+    tuned, at = page.get('tuned'), page.get('password_at')
+    tuned = tuned if isinstance(tuned, dict) else {}
+    keepalive, vps = tuned.get('keepalive'), tuned.get('vps')
+    return {'keepalive': keepalive if type(keepalive) is int and 0 <= keepalive <= 65535 else None, 'vps': vps if isinstance(vps, str) and re.fullmatch(r'[A-Za-z0-9.\-\[\]:]{0,260}', vps) else '',
+            'password_at': at if type(at) is int and 0 <= at < 2 ** 40 else 0}
+
+
+def changed(before, now):
+    said = []
+    if now['keepalive'] is not None and before.get('keepalive') not in (None, now['keepalive']):
+        said.append('keepalive tới thiết bị đổi từ %d sang %d giây' % (before['keepalive'], now['keepalive']))
+    if now['vps'] and before.get('vps') not in (None, '', now['vps']):
+        said.append('địa chỉ VPS đổi từ %s sang %s' % (before['vps'], now['vps']))
+    if now['password_at'] > (before.get('password_at') or 0):
+        said.append('mật khẩu trang agent đã được đổi')
+    if before.get('otp') != now['otp']:
+        said.append('đăng nhập hai lớp đã %s' % ('bật' if now['otp'] else 'tắt'))
+    if before.get('rdp') != now['rdp']:
+        said.append('đã cho phép Remote Desktop từ VPN, port %d' % now['rdp'] if now['rdp'] else 'đã tắt Remote Desktop')
+    return said
+
+
+def said():
+    """{public key: what each agent has set}"""
+    with closing(db_readonly()) as con:
+        return {key: json.loads(text) for key, text in con.execute('SELECT public_key,said FROM agent_settings')} if 'agent_settings' in tables(con) else {}
 
 
 def remote_desktop():

@@ -48,3 +48,5 @@ if os.name == 'nt':
             def bind(self, address):
                 return None if self.pretended else super().bind(address)
         socket.socket = Socket
+import socket as _socket
+_socket.socket = pretend.on_lan(_socket.socket)

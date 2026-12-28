@@ -1,5 +1,13 @@
 # Thay đổi
 
+## 117
+
+- **Cài đặt của agent gom về một chỗ**: port, keepalive, địa chỉ VPS, Remote Desktop, đăng nhập hai lớp và đổi mật khẩu nằm trong tab **Cài đặt**. Máy chỉ làm client bấm **Cài đặt** ở đầu trang.
+- **Sửa gì trên agent thì Controller biết**: keepalive, địa chỉ VPS, đăng nhập hai lớp, Remote Desktop và lần đổi mật khẩu hiện ở mục **Gateway** và ghi vào nhật ký. Mật khẩu không được gửi đi.
+- Tổng quan của gateway hiện **Bật máy từ xa (WoL)**: các máy nó bật được và lần bật gần nhất.
+- Sửa: máy Windows có Hyper-V không gửi được tín hiệu WoL vì card mạng LAN mang tên `vEthernet` bị bỏ qua.
+- Sửa: bấm bật hai máy liền nhau trên cùng gateway, máy đầu có thể không được bật.
+
 ## 116
 
 - Bảng của Controller gọn hơn: mỗi thiết bị chỉ hiện tốc độ và lưu lượng qua gateway ra Internet. Bấm **Xem thêm** để có bảng từng gateway và VPS. Tổng quan chỉ hiện tốc độ và lưu lượng tổng của VPS.

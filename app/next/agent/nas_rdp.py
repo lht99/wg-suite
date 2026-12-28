@@ -1,4 +1,7 @@
 """Remote Desktop to this computer: only where the program of Windows has the part for it."""
+import re
+
+import keep
 import nas_client
 import store
 import wg_tunnel
@@ -18,8 +21,17 @@ def networks():
     return sorted((found | {nas_client.load(name)['config']['network'] for name in clients}) - {'None'})
 
 
+def addresses():
+    """Where a device of the VPN finds this computer."""
+    clients, found = nas_client.names(), []
+    for name, path in wg_tunnel.saved(store.ROOT).items():
+        if name not in clients:
+            found += re.findall(r'^Address = ([0-9.]+)', keep.read_tunnel(path), re.M)
+    return sorted({*found, *(nas_client.load(name)['config']['address'] for name in clients)})
+
+
 def view():
-    return win_rdp and win_rdp.view(store.ROOT / FILE)
+    return win_rdp and dict(win_rdp.view(store.ROOT / FILE), at=addresses())
 
 
 def report():
@@ -36,3 +48,4 @@ def switch(on):
 def keep_up(again=False):
     if win_rdp:
         win_rdp.keep_up(store.ROOT / FILE, networks(), again)
+

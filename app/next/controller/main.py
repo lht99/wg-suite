@@ -1263,7 +1263,7 @@ def gateway_settings():
     """The UDP port and the ordered address of each gateway."""
     settle_addresses()
     data = config()
-    return dict(gateway_port.view(data), addresses=gateway_address.view(data))
+    return dict(gateway_port.view(data), addresses=gateway_address.view(data), settings=agent_password.said())
 
 
 def set_default_gateway(form):

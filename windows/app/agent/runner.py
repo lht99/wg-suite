@@ -23,6 +23,7 @@ import nas_tabs
 import nas_backup
 import nas_chain
 import nas_database
+import nas_machine
 import nas_manual
 import nas_move
 import nas_address
@@ -192,6 +193,7 @@ def console_snapshot():
             p.update(rates.get(key, {}))
             p["online"] = key in online_keys
             p["activity"] = activity.get(key, 0)
+    status["wake"] = nas_wake.view() if INSTALLED_BY_WIZARD else []
     status["moving"] = nas_move.view() if INSTALLED_BY_WIZARD else ""
     status["update"] = nas_update.view(agent.CONTROLLER["version"])
     events = JOURNAL.snapshot()
@@ -277,7 +279,11 @@ def managed_revocation_allowed():
 agent.managed_revocation_allowed = managed_revocation_allowed
 agent.udp_report = lambda: nas_port.report(agent) if INSTALLED_BY_WIZARD else None
 agent.address_report = lambda: nas_address.report(agent) if INSTALLED_BY_WIZARD else None
-agent.password_report = lambda: {**nas_password.report(), **nas_rdp.report(), "restored": store.setting(nas_backup.DONE) or ""} if INSTALLED_BY_WIZARD else {}
+def tuned():
+    """What is set on this machine only, so that the Controller can show it."""
+    path = wg_tunnel.saved(store.ROOT).get(agent.cfg["interface"])
+    return {"keepalive": agent.cfg.get("persistent_keepalive", 25), "vps": wg_tunnel.endpoint(path) if path else ""}
+agent.password_report = lambda: {**nas_password.report(), **nas_rdp.report(), "tuned": tuned(), "woken": nas_wake.reports(), "restored": store.setting(nas_backup.DONE) or ""} if INSTALLED_BY_WIZARD else {}
 agent.wake_report = lambda: nas_wake.report() if INSTALLED_BY_WIZARD else None
 if INSTALLED_BY_WIZARD and MODE == "active":
     agent.signed_in = lambda answer, nonce: nas_key.signed_in(agent, answer, nonce, record_event)
@@ -352,7 +358,7 @@ agent.register = tracked_register
 def own_tunnels(result):
     """Asked only when there is a computer to be switched on."""
     try:
-        return set(wg_tunnel.interfaces()) if result.get("wake") else set()
+        return set(wg_tunnel.interfaces()) if result.get("wake") or result.get("wake_orders") else set()
     except (OSError, ValueError, subprocess.SubprocessError):
         return {agent.cfg["interface"]}
 
@@ -512,6 +518,8 @@ def serve():
             expected = accept(self.headers)
             if self.path == "/settings/controller" and INSTALLED_BY_WIZARD:
                 return nas_switch.post(self, expected, SWITCH)
+            if self.path.startswith("/settings/machine/") and INSTALLED_BY_WIZARD:
+                return nas_machine.handle(self, expected, agent.cfg["interface"])
             if self.path == "/settings/routes" and INSTALLED_BY_WIZARD:
                 return nas_manual.post(self, expected, agent, device_names, record_event, CONTROL_LOCK, PAUSE_FILE.exists, MODE == "active")
             if self.path == "/settings/log" and INSTALLED_BY_WIZARD:
@@ -555,6 +563,15 @@ def serve():
                 return nas_interfaces.handle(self)
             if path == "/settings/controller" and INSTALLED_BY_WIZARD:
                 return nas_switch.respond(self, 200, SWITCH.view())
+            if path.startswith("/settings/machine/") and INSTALLED_BY_WIZARD:
+                return nas_machine.handle(self, expected, agent.cfg["interface"])
+            if path == "/settings.js":
+                body = (Path(__file__).parent / "nas_settings.js").read_bytes()
+                self.send_response(200)
+                for name, value in (("Content-Type", "application/javascript; charset=utf-8"), ("Cache-Control", "no-cache"), ("X-Content-Type-Options", "nosniff"), ("Content-Length", str(len(body)))):
+                    self.send_header(name, value)
+                self.end_headers()
+                return self.wfile.write(body)
             if path == "/settings/routes" and INSTALLED_BY_WIZARD:
                 return nas_manual.respond(self, 200, nas_manual.listing(agent, device_names(), PAUSE_FILE.exists()))
             if path == "/database" and INSTALLED_BY_WIZARD:

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import parse_qs
 
 import healthcheck
 import keep
@@ -399,6 +400,12 @@ def tune(form):
     return {'ok': True}
 
 
+def tunnel(name):
+    """What tune() changes, or None for an interface that was made elsewhere."""
+    path = wg_tunnel.saved(store.ROOT).get(name)
+    return path and {'listen_port': wg_tunnel.listen_port(path), 'vps': wg_tunnel.endpoint(path), 'keepalive': store.keepalive(store.ROOT / name / 'agent.db')}
+
+
 def relay(form):
     """Let devices reach each other through this machine, or stop it."""
     name, on = str(form.get('interface') or ''), form.get('on')
@@ -668,7 +675,8 @@ def change_password(form, source):
         check_password(data['auth']['username'], str(form.get('old') or ''), source)
         good_password(password)
         kept = {k: v for k, v in data['auth'].items() if k in ('totp', 'totp_since')}
-        write(dict(data, auth=dict(store.hash_login(data['auth']['username'], password), **kept)))
+        write(dict(data, auth=dict(store.hash_login(data['auth']['username'], password), **kept), password_at=int(time.time())))
+    nas_client.hurry()
 
 
 def create_account(form):
@@ -729,6 +737,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, suite.shared('guide.js'), 'application/javascript')
         if path == '/api/guide':
             return self.reply(200, guide(self.signed_in()))
+        if path == '/settings.js':
+            return self.reply(200, (HERE / 'nas_settings.js').read_bytes(), 'application/javascript')
+        if path == '/api/settings':
+            if not self.signed_in():
+                return self.reply(401, {'error': 'Hãy đăng nhập lại.'})
+            return self.reply(200, {'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'rdp': nas_rdp.view(), 'tunnel': tunnel(parse_qs(self.path.partition('?')[2]).get('interface', [''])[0])})
         if path == '/suite.js':
             return self.reply(200, suite.script(), 'application/javascript')
         if path == '/api/suite':
@@ -747,7 +761,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with LOCK:
                     taken = {i['port'] for i in store.manager()['instances']} | {PORT}
-                    return self.reply(200, {'step': 'interfaces', 'retired': [r['interface'] for r in store.manager().get('retired', [])], 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'rdp': nas_rdp.view(), 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
+                    return self.reply(200, {'step': 'interfaces', 'retired': [r['interface'] for r in store.manager().get('retired', [])], 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
             except (Invalid, ValueError, OSError, subprocess.SubprocessError):
                 return self.reply(500, {'error': 'Không quét được WireGuard. Kiểm tra container có quyền NET_ADMIN và mạng host.'})
         self.reply(404, {'error': 'Không tìm thấy'})

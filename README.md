@@ -4,13 +4,80 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 
 *Self-hosted WireGuard management: a controller on your VPS, agents on NAS and Windows. The interface is in Vietnamese.*
 
-![Tổng quan của Controller](docs/images/tong-quan.png)
-
-[Cài trên VPS](#cài-trên-vps) · [NAS](#cài-trên-nas) · [Windows](#cài-trên-windows) · [Cập nhật](#cập-nhật) · [Thay đổi từng bản](CHANGELOG.md)
-
 ## Tính năng
 
+- **Thiết bị**: thêm bằng QR, file hoặc link có hạn; tạm khóa, hạn dùng, đổi IP, chẩn đoán.
+- **Nhiều gateway**: NAS và máy Windows đưa thiết bị vào mạng nhà và ra Internet, nối thẳng khi mạng cho phép.
+- **Quyền theo từng gateway**: sửa AllowedIPs và thấy ngay agent đang dùng gì.
+- **Tốc độ và lưu lượng trực tiếp**, kèm biểu đồ 30 ngày.
+- **Route thủ công** ngay trên agent, không chờ Controller.
+- **Bật máy từ xa (WoL)** trong mạng LAN của gateway.
+- **Remote Desktop qua VPN**: người dùng Windows tự bật, chỉ mở cho dải VPN.
+- **Laptop Windows** tự nhận cấu hình mới, không cần quét lại QR.
+- **An toàn**: đăng nhập hai lớp, khóa riêng từng gateway, nhật ký.
+- **Sao lưu** mỗi ngày, khôi phục agent, chuyển sang VPS khác.
+- Dùng được trên **điện thoại**, máy tính bảng và máy tính.
+
+[Cài trên VPS](#cài-trên-vps) · [NAS](#cài-trên-nas) · [Windows](#cài-trên-windows) · [Cập nhật](#cập-nhật) · [Xem ảnh](#ảnh-từng-tính-năng) · [Bấm ở đâu](#bấm-ở-đâu) · [Thay đổi từng bản](CHANGELOG.md)
+
+## Cài trên VPS
+
+Tạo file `compose.yml`:
+
+```yaml
+services:
+  wg-suite:
+    image: lht99/wg-suite:117
+    container_name: wg-suite
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 20s
+    tmpfs: [/tmp, /run]
+    environment:
+      WG_MODE: "controller"
+    volumes:
+      - ./state:/state
+```
+
+```bash
+mkdir -p state && sudo docker compose up -d && sudo docker logs wg-suite
+```
+
+Log hiện địa chỉ trang web và mã cài đặt. Trang web chỉ mở trong VPS; log có sẵn lệnh SSH tunnel để mở từ máy của bạn.
+
+Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng bộ) và port UDP của WireGuard mà trang hiện ra.
+
+## Cài trên NAS
+
+Dùng cùng file, đổi `WG_MODE` thành `"agent"` và `volumes` thành thư mục trên NAS, ví dụ `/volume1/docker/wg-suite/state:/state`.
+Nhân của NAS phải hỗ trợ WireGuard. Mở trang trong log, nhập địa chỉ VPS, rồi duyệt trên web của VPS sau khi so mã.
+
+## Cài trên Windows
+
+Trên web của VPS: **Gateway → Tạo gói Windows**. Máy cần có [WireGuard](https://www.wireguard.com/install/) và Python 64-bit. Xem [windows/README.md](windows/README.md).
+
+## Cập nhật
+
+Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ báo cho bạn; không có gì được cài khi bạn chưa bấm. Nâng VPS trước.
+
+- **VPS, NAS**: đổi số bản ở dòng `image:`, kéo lại image, giữ nguyên thư mục `state`.
+- **Windows**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan của agent. Khóa và cài đặt được giữ.
+
+Thư mục `state` chứa khóa riêng và tài khoản. Hãy giữ kín và sao lưu.
+
+## Ảnh từng tính năng
+
 Ảnh chụp từ hệ thống chạy thử với dữ liệu giả.
+
+### Tổng quan
+
+Tốc độ và lưu lượng qua VPS, trạng thái từng gateway, việc cần xử lý.
+
+![Tổng quan của Controller](docs/images/tong-quan.png)
 
 ### Danh sách thiết bị
 
@@ -64,7 +131,7 @@ Chế độ **chỉ làm client** tự nhận thay đổi từ Controller, khôn
 
 ### Remote Desktop (RDP) qua VPN
 
-Mặc định tắt. Người dùng máy Windows đọc cảnh báo rồi tự bật; agent chỉ mở tường lửa cho dải VPN, tắt thì trả lại như trước. Controller ghi máy nào cho phép RDP. Windows bản Home không dùng được.
+Trong tab **Cài đặt** của agent, mặc định tắt. Người dùng máy Windows đọc cảnh báo rồi tự bật; agent chỉ mở tường lửa cho dải VPN, tắt thì trả lại như trước. Controller ghi máy nào cho phép RDP. Windows bản Home không dùng được.
 
 ![Cảnh báo trước khi bật RDP](docs/images/rdp.png)
 
@@ -72,7 +139,7 @@ Mặc định tắt. Người dùng máy Windows đọc cảnh báo rồi tự b
 
 <p><img src="docs/images/dien-thoai-1.png" width="300" alt="Tổng quan trên điện thoại"> <img src="docs/images/dien-thoai-2.png" width="300" alt="Danh sách thiết bị trên điện thoại"></p>
 
-### Còn có
+## Bấm ở đâu
 
 | Muốn | Bấm ở đâu |
 |---|---|
@@ -85,57 +152,9 @@ Mặc định tắt. Người dùng máy Windows đọc cảnh báo rồi tự b
 | Quên mật khẩu agent | Trang đăng nhập của agent → **Gửi yêu cầu hỗ trợ**, rồi duyệt trên Controller |
 | Khôi phục agent, thay máy hỏng | **Gateway → Sao lưu agent** |
 | Tự sao lưu, chuyển sang VPS khác | **Cài đặt → Sao lưu và chuyển VPS** |
+| Port, keepalive, RDP, OTP, mật khẩu của agent | Trang agent, tab **Cài đặt** |
 
 Thay đổi trên Controller tới agent gần như ngay lập tức. Hướng dẫn đầy đủ nằm trong trang **Hướng dẫn** của Controller và agent.
-
-## Cài trên VPS
-
-Tạo file `compose.yml`:
-
-```yaml
-services:
-  wg-suite:
-    image: lht99/wg-suite:116
-    container_name: wg-suite
-    network_mode: host
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    cap_add: [NET_ADMIN, NET_RAW]
-    security_opt: ["no-new-privileges:true"]
-    stop_grace_period: 20s
-    tmpfs: [/tmp, /run]
-    environment:
-      WG_MODE: "controller"
-    volumes:
-      - ./state:/state
-```
-
-```bash
-mkdir -p state && sudo docker compose up -d && sudo docker logs wg-suite
-```
-
-Log hiện địa chỉ trang web và mã cài đặt. Trang web chỉ mở trong VPS; log có sẵn lệnh SSH tunnel để mở từ máy của bạn.
-
-Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng bộ) và port UDP của WireGuard mà trang hiện ra.
-
-## Cài trên NAS
-
-Dùng cùng file, đổi `WG_MODE` thành `"agent"` và `volumes` thành thư mục trên NAS, ví dụ `/volume1/docker/wg-suite/state:/state`.
-Nhân của NAS phải hỗ trợ WireGuard. Mở trang trong log, nhập địa chỉ VPS, rồi duyệt trên web của VPS sau khi so mã.
-
-## Cài trên Windows
-
-Trên web của VPS: **Gateway → Tạo gói Windows**. Máy cần có [WireGuard](https://www.wireguard.com/install/) và Python 64-bit. Xem [windows/README.md](windows/README.md).
-
-## Cập nhật
-
-Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ báo cho bạn; không có gì được cài khi bạn chưa bấm. Nâng VPS trước.
-
-- **VPS, NAS**: đổi số bản ở dòng `image:`, kéo lại image, giữ nguyên thư mục `state`.
-- **Windows**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan của agent. Khóa và cài đặt được giữ.
-
-Thư mục `state` chứa khóa riêng và tài khoản. Hãy giữ kín và sao lưu.
 
 ## Phát triển
 

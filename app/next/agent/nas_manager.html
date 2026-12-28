@@ -32,7 +32,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 .gate .actions{margin-top:4px}.gate .actions button.main{width:100%;min-height:50px;font-size:16px;font-weight:600;justify-content:center;border-radius:11px}.gate .actions span:empty{display:none}.gate #error{position:static;margin:0 0 14px}
 .gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
 </style></head><body><main>
-<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="links" hidden><a href="/guide" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" style="color:#91c5ff">Giới thiệu</a></p><div id="error" role="alert" hidden></div>
+<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="links" hidden><a href="/guide" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" style="color:#91c5ff">Giới thiệu</a> · <a href="#settings" style="color:#91c5ff">Cài đặt</a></p><div id="error" role="alert" hidden></div>
 <section data-step="account" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>Tạo tài khoản quản trị</b><small class="where" data-where="Agent trên NAS"></small></div></div>
 <p>Nhập mã 8 số trong log của container để xác nhận bạn là chủ máy. Chỉ cần làm một lần.</p>
 <p class="wrongSide">Trang này dành cho NAS. Nếu máy này là VPS, tạo tài khoản xong hãy chọn <b>Đổi chế độ</b> ở cuối trang.</p>
@@ -68,12 +68,9 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <section data-step="join" hidden><h2>Chờ bạn duyệt trên VPS</h2><p id="joinText"></p><p id="joinCode" style="font-size:40px;letter-spacing:.1em;color:#e4eaf4;text-align:center;margin:4px 0 14px"></p>
 <p>Mở web VPS, vào mục <b>Gateway</b>, phần <b>Chờ duyệt</b>. Hai mã giống nhau thì duyệt. NAS sẽ tự tạo interface rồi chạy tiếp.</p>
 <div class="actions"><button id="joinBack">Quay lại</button></div></section>
-<section data-step="interfaces" id="rdpBox" hidden style="margin-bottom:16px"><h2>Remote Desktop (RDP)</h2><div id="rdp"></div></section>
-<section data-step="interfaces" hidden><h2>Tài khoản</h2><details id="passwordBox"><summary>Đổi mật khẩu</summary><label>Mật khẩu hiện tại<input id="oldPassword" type="password" autocomplete="current-password"></label>
-<div class="half"><label>Mật khẩu mới<input id="newPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự, không dấu. Các trình duyệt khác phải đăng nhập lại.</small></label><label>Nhập lại mật khẩu mới<input id="newAgain" type="password" autocomplete="new-password"></label></div>
-<div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><details id="phone"><summary id="phoneTitle">Đăng nhập hai lớp</summary><div id="phoneBox"></div></details><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
+<section data-step="interfaces" hidden id="settings"><h2>Cài đặt</h2><div id="machine"></div><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
 <section id="suite" hidden style="margin-top:16px"></section>
-</main><script nonce="__NONCE__">
+</main><script nonce="__NONCE__" src="/settings.js"></script><script nonce="__NONCE__">
 "use strict";
 const $ = id => document.getElementById(id);
 function show(step) { gate(step); for (const s of document.querySelectorAll("[data-step]")) s.hidden = s.dataset.step !== step; }
@@ -124,10 +121,9 @@ async function load() {
   }
   if (data.step !== "interfaces") return document.querySelector(`[data-step=${data.step}] input`).focus();
   $("links").hidden = false; $("subtitle").textContent = "Quản lý đồng bộ WireGuard · phiên bản " + data.version;
-  $("forwardWarn").hidden = data.forwarding !== false; if (phoneShown !== `${data.two_factor}${data.otp_required}`) phone(data.two_factor, data.otp_required);
+  $("forwardWarn").hidden = data.forwarding !== false; drawSettings().catch(e => fail(e.message));
   if (!$("joinUdp").value) $("joinUdp").value = data.udp_port;
   if (data.suggested && !$("joinHost").value) { $("joinHost").value = data.suggested.controller; $("joinPort").value = data.suggested.port; }
-  remote(data);
   $("wayClientBox").hidden = !data.client_mode; replaceable = data.interfaces.filter(i => i.own && (i.port || i.client));
   const rows = data.interfaces.map(i => {
     if ("client" in i) return [clientRow(i), 1];
@@ -172,7 +168,7 @@ async function load() {
         via.onclick = () => (i.relay || confirm("Cho các máy trong VPN kết nối với nhau qua máy này?\n\nMáy này chuyển tiếp tới mọi thiết bị nó thấy, ví dụ Remote Desktop từ laptop tới PC. Máy nhận thấy IP của máy này thay vì IP của máy gọi, nên quyền theo từng gateway không áp dụng cho đường này.")) &&
           busy(via, "Đang lưu…", async () => { await call("relay", {interface: i.interface, on: !i.relay}); await load(); });
       }
-      box.append(pair, c, el("p", "Số nhỏ như 2 giữ đường punch luôn mở và nối lại nhanh hơn, nhưng điện thoại tốn pin hơn. Kết nối tới VPS dùng 25 giây."), save); row.append(box);
+      box.append(pair, c, el("p", "Số nhỏ như 2 giữ đường punch luôn mở và nối lại nhanh hơn, nhưng điện thoại tốn pin hơn. Kết nối tới VPS dùng 25 giây."), save); if (i.state !== "ok") row.append(box);  // Otherwise in the settings of the interface; here for one that cannot be opened.
     }
     return [row, i.port];
   });
@@ -183,41 +179,8 @@ async function load() {
   way();
   if (!data.interfaces.length) $("list").append(el("p", "Chưa thấy interface WireGuard nào. Trong WGDashboard trên NAS, bật interface có sẵn rồi bấm Quét lại, hoặc chọn Tạo interface mới."));
 }
-let replaceable = [], phoneShown = null;
-// Remote Desktop to this computer. Nobody but its user switches it on.
-function remote(data) {
-  const d = data.rdp; $("rdpBox").hidden = !d; if (!d) return;
-  const mine = data.interfaces.filter(i => i.own).flatMap(i => i.client ? [i.client.address] : (i.addresses || []).map(a => a.split("/")[0])), at = mine.map(a => d.port === 3389 ? a : `${a}:${d.port}`);
-  const act = (label, cls, wait, run) => { const b = el("button", label, cls); b.onclick = () => busy(b, wait, run); return b; }, line = (...b) => { const n = el("div", "", "actions"); n.append(...b); return n; };
-  const send = async body => remote({...data, ...await call("rdp", body)}), box = $("rdp");
-  if (d.on) return box.replaceChildren(el("p", `Đang bật. Máy trong VPN mở Remote Desktop Connection (mstsc), nhập ${at.join(" hoặc ") || "IP VPN của máy này"}, đăng nhập bằng tài khoản và mật khẩu Windows của máy này. Mã PIN không dùng được.`, "ok"), line(act("Tắt RDP", "", "Đang tắt…", () => send({on: false}))));
-  if (d.refusal) return box.replaceChildren(el("p", d.refusal, "warn"));
-  box.replaceChildren(el("p", "Đang tắt. Bật để máy khác trong VPN điều khiển được máy này. Controller sẽ thấy máy này cho phép RDP."), ...(d.before ? [el("p", "Remote Desktop của Windows đang bật sẵn. Nút này chỉ thêm rule cho dải VPN.")] : []), line(act("Bật RDP", "main", "…", async () => {
-    const warn = el("div", "", "warn warnbox"), list = el("ul"); warn.setAttribute("role", "alert"); warn.style.marginBottom = "12px";
-    for (const text of ["Ai ở trong VPN mà biết tài khoản và mật khẩu Windows của máy này thì điều khiển được toàn bộ máy: xem file, cài phần mềm, đọc dữ liệu.", "Máy khác trong VPN bị nhiễm mã độc có thể dò mật khẩu. Hãy đặt mật khẩu Windows dài, khó đoán.", "Agent chỉ mở tường lửa cho dải VPN, không mở ra Internet. Đừng tự chuyển tiếp port RDP trên router.", "Xong việc thì quay lại đây tắt."]) list.append(el("li", text));
-    warn.append(el("b", "Nguy cơ khi bật RDP"), list);
-    box.replaceChildren(warn, line(act("Để tắt", "quiet", "…", async () => remote(data)), act("Tôi hiểu, bật RDP", "main", "Đang bật…", () => send({on: true, agree: true}))));
-  })));
-}
-// Codes of an authenticator app, off until somebody switches it on.
-function picture(d) {
-  const ns = "http://www.w3.org/2000/svg", make = (tag, values) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(values)) n.setAttribute(k, v); return n; };
-  const image = make("svg", {viewBox: `0 0 ${d.qr.side} ${d.qr.side}`, role: "img", "aria-label": "Mã QR cho ứng dụng xác thực"}), by = el("details"); image.style.cssText = "display:block;width:min(100%,240px);margin:0 auto 12px";
-  image.append(make("rect", {width: d.qr.side, height: d.qr.side, fill: "#fff"}), make("path", {d: d.qr.path})); by.append(el("summary", "Không quét được? Nhập khóa này vào ứng dụng"), copyRow(d.secret));
-  return [el("p", "Quét mã này bằng ứng dụng xác thực trên điện thoại, ví dụ Google Authenticator, Microsoft Authenticator hoặc Aegis."), image, by];
-}
-function phone(on, must) {
-  const field = (label, type) => { const row = el("label", label), input = el("input"); input.type = type; input.autocomplete = type === "password" ? "current-password" : "one-time-code"; if (type === "text") { input.inputMode = "numeric"; input.maxLength = 7; } row.append(input); row.input = input; return row; };
-  const act = (label, cls, wait, run) => { const b = el("button", label, cls); b.type = "button"; b.onclick = () => busy(b, wait, run); return b; }, line = (...b) => { const n = el("div", "", "actions"); n.append(...b); return n; };
-  const password = field("Mật khẩu hiện tại", "password"), code = field("Mã 6 số trên điện thoại", "text"), send = body => call("two-factor", body); phoneShown = `${on}${must}`; $("phoneTitle").textContent = "Đăng nhập hai lớp: " + (on ? "đang bật" : "đang tắt");
-  if (on && must) return $("phoneBox").replaceChildren(el("p", "Controller đang yêu cầu đăng nhập hai lớp cho mọi agent nên không tắt ở đây được. Mất điện thoại thì đặt lại mật khẩu agent từ Controller."));
-  if (on) return $("phoneBox").replaceChildren(el("p", "Mỗi lần đăng nhập cần mật khẩu và mã 6 số trên điện thoại."), password, code, line(act("Tắt", "", "Đang tắt…", async () => { await send({action: "off", password: password.input.value, code: code.input.value}); phone(false); })));
-  $("phoneBox").replaceChildren(el("p", "Không bắt buộc. Khi bật, người biết mật khẩu cũng không vào được nếu không có điện thoại của bạn."), password, line(act("Hiện mã QR", "main", "Đang tạo…", async () => {
-    const d = await send({action: "start", password: password.input.value});
-    $("phoneBox").replaceChildren(...picture(d), code, line(act("Hủy", "quiet", "…", async () => phone(false)), act("Bật", "main", "Đang bật…", async () => { await send({action: "on", code: code.input.value}); phone(true); })),
-      el("p", "Mất điện thoại: trên Controller bấm Thiết bị → Khác → Mật khẩu, OTP agent. Đăng nhập hai lớp cũng được tắt.")); code.input.focus();
-  })));
-}
+let replaceable = [];
+const drawSettings = machineSettings($("machine"), call);
 const wayNow = () => document.querySelector("[name=way]:checked").value;
 function way() {
   const now = wayNow(), before = $("replace").value; $("wayNew").hidden = now === "use"; $("wayUse").hidden = now !== "use"; $("gatewayOptions").hidden = now === "client";
@@ -290,11 +253,6 @@ $("join").onclick = () => busy($("join"), "Đang gửi…", async () => {
 });
 $("joinBack").onclick = () => busy($("joinBack"), "Đang tải…", load);
 $("scan").onclick = () => busy($("scan"), "Đang quét…", load);
-$("changePassword").onclick = () => busy($("changePassword"), "Đang đổi…", async () => {
-  if ($("newPassword").value !== $("newAgain").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
-  await call("password", {old: $("oldPassword").value, password: $("newPassword").value});
-  for (const id of ["oldPassword", "newPassword", "newAgain"]) $(id).value = ""; $("passwordBox").open = false; fail("");
-});
 $("logout").onclick = () => busy($("logout"), "Đang thoát…", async () => { await call("logout", {}); await load(); });
 for (const [field, button] of [["again", "create"], ["loginPassword", "login"], ["loginCode", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
 const code = location.hash.match(/^#ma=(\d{8})$/); if (code) { $("code").value = code[1]; history.replaceState(null, "", location.pathname); }

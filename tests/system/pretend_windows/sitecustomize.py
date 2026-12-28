@@ -72,10 +72,12 @@ def run(command, **options):
 
 
 def addresses():
-    return {'Ethernet': [('10.0.0.24', 24)], **pretend.networks()}
+    return {'Ethernet': [('10.0.0.24', 24)], **{n: [(a.split('/')[0], int(a.split('/')[1]))] for n, a in pretend.lan()['links'].items()}, **pretend.networks()}
 
 
 subprocess.run = run
+import socket
+socket.socket = pretend.on_lan(socket.socket)
 sys.modules['win_adapters'] = types.SimpleNamespace(addresses=addresses, indexes=lambda: {name: 7 for name in addresses()}, outgoing=lambda: ('Ethernet', '10.0.0.24'))
 
 

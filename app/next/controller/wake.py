@@ -18,19 +18,24 @@ from wgenv import DATA
 
 VALID, SINCE = 60, 113
 MACHINES = 'CREATE TABLE IF NOT EXISTS wake_machines (id INTEGER PRIMARY KEY, gateway_key TEXT NOT NULL, name TEXT NOT NULL, mac TEXT NOT NULL, UNIQUE(gateway_key,mac))'
-ORDERS = 'CREATE TABLE IF NOT EXISTS wake_orders (gateway_key TEXT PRIMARY KEY, id TEXT NOT NULL, mac TEXT NOT NULL, at INTEGER NOT NULL)'
+ORDERS = 'CREATE TABLE IF NOT EXISTS wake_sent (id TEXT PRIMARY KEY, gateway_key TEXT NOT NULL, mac TEXT NOT NULL, at INTEGER NOT NULL)'
 
 
 def order(con, key, now=time.time):
     """What the signed list of this gateway carries."""
-    row = 'wake_orders' in tables(con) and con.execute('SELECT id,mac,at FROM wake_orders WHERE gateway_key=?', (key,)).fetchone()
-    return {'wake': {'id': row[0], 'mac': row[1]}} if row and 0 <= now() - row[2] <= VALID else {}
+    since = int(now()) - VALID
+    rows = con.execute('SELECT id,mac FROM wake_sent WHERE gateway_key=? AND at>=? ORDER BY at,rowid', (key, since)).fetchall()[-20:] if 'wake_sent' in tables(con) else []
+    names = con.execute('SELECT name,mac FROM wake_machines WHERE gateway_key=? ORDER BY name', (key,)).fetchall() if 'wake_machines' in tables(con) else []
+    return {'wakes': [{'name': n, 'mac': m} for n, m in names],  # From version 117: for the page of that agent.
+            # An agent before 117 only knows `wake`, the last one.
+            **({'wake': {'id': rows[-1][0], 'mac': rows[-1][1]}, 'wake_orders': [{'id': i, 'mac': m} for i, m in rows]} if rows else {})}
 
 
 def reports():
+    """{gateway: {order: what stopped it}}"""
     try:
         found = json.loads((DATA / 'controller-agent-acks.json').read_text(encoding='utf-8'))['reports']
-        return {ip: r['wake'] for ip, r in found.items() if isinstance(r, dict) and isinstance(r.get('wake'), dict)}
+        return {ip: {w['order']: w['problem'] for w in [r.get('wake'), *(r.get('woken') or [])] if w} for ip, r in found.items() if isinstance(r, dict)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -53,13 +58,13 @@ def view(data):
     with closing(db_readonly()) as con:
         have = tables(con)
         machines = con.execute('SELECT id,gateway_key,name,mac FROM wake_machines ORDER BY name').fetchall() if 'wake_machines' in have else []
-        orders = {r[0]: r[1:] for r in con.execute('SELECT gateway_key,id,mac,at FROM wake_orders')} if 'wake_orders' in have else {}
+        orders = {(r[0], r[1]): r[2:] for r in con.execute('SELECT gateway_key,mac,id,at FROM wake_sent ORDER BY at,rowid')} if 'wake_sent' in have else {}
     by_key, result = {g['public_key']: g for g in active}, []
     for number, key, name, mac in machines:
-        g, last, state = by_key.get(key), orders.get(key), ''
-        if g and last and last[1] == mac and now - last[2] < 600:
+        g, last, state = by_key.get(key), orders.get((key, mac)), ''
+        if g and last and now - last[1] < 600:
             done = said.get(g['wg_ip'], {})
-            state = ('LỖI: ' + done['problem'] if done['problem'] else 'Đã gửi tín hiệu bật') if done.get('order') == last[0] else 'Đang gửi…' if now - last[2] <= VALID else 'Gateway chưa trả lời'
+            state = ('LỖI: ' + done[last[0]] if done[last[0]] else 'Đã gửi tín hiệu bật') if last[0] in done else 'Đang gửi…' if now - last[1] <= VALID else 'Gateway chưa trả lời'
         result.append({'id': number, 'name': name, 'mac': mac, 'gateway': g['wg_ip'] if g else '', 'state': state, 'why': why_not(g) if g else 'Gateway này không còn hoạt động.'})
     return {'machines': result, 'gateways': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g['machine'] or 'Gateway', 'why': why_not(g)} for g in active]}
 
@@ -88,6 +93,7 @@ def change(data, form):
             raise Invalid('Máy này không còn trong danh sách. Hãy tải lại trang.')
         if action == 'remove':
             con.execute('DELETE FROM wake_machines WHERE id=?', (form['id'],))
+            con.execute('DELETE FROM wake_sent WHERE gateway_key=? AND mac=?', (row[0], row[2]))
             return 'Đã xóa %s khỏi danh sách bật từ xa' % row[1]
         if action != 'send':
             raise Invalid('Yêu cầu không hợp lệ.')
@@ -95,5 +101,6 @@ def change(data, form):
         problem = why_not(gateway) if gateway else 'Gateway của máy này không còn hoạt động.'
         if problem:
             raise Invalid(problem)
-        con.execute('INSERT OR REPLACE INTO wake_orders VALUES(?,?,?,?)', (row[0], secrets.token_hex(8), row[2], int(time.time())))
+        con.execute('DELETE FROM wake_sent WHERE at<? OR gateway_key=? AND mac=?', (int(time.time()) - 86400, row[0], row[2]))
+        con.execute('INSERT INTO wake_sent VALUES(?,?,?,?)', (secrets.token_hex(8), row[0], row[2], int(time.time())))
         return 'Đã nhờ gateway %s bật máy %s' % (gateway['label'] or gateway['wg_ip'], row[1])

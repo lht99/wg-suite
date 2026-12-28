@@ -173,6 +173,9 @@ def handle_ack(req):
         if wake is not None:  # From version 113: what became of a computer that was to be switched on.
             if not isinstance(wake, dict) or set(wake) != {"order", "problem"} or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in wake.values()):
                 return error
+        woken = req.get("woken")
+        if woken is not None and (not isinstance(woken, list) or len(woken) > 20 or not all(isinstance(w, dict) and set(w) == {"order", "problem"} and all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in w.values()) for w in woken)):
+            return error
         manual = req.get("manual")
         if manual is not None:
             manual = manual_routes(manual)
@@ -206,7 +209,7 @@ def handle_ack(req):
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
                     speeds(peer, prior if consecutive else {}, (measured or 0) - (old.get("measured") or 0) if measured and old.get("measured") else None)
-                record.update(measured=measured, peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake, manual=manual or [])
+                record.update(measured=measured, peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake, woken=woken or [], manual=manual or [])
                 if "address" not in req:
                     del record["address"]  # Not said, which is something else than None: the address is not set there.
                 # Agents that do not report AllowedIPs leave the remembered values alone.

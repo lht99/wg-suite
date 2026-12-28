@@ -22,7 +22,7 @@ ERROR = {'status': 'error', 'message': 'session expired or invalid'}
 def version(gateway):
     export = export_gateway(gateway)
     peers = sorted(export['peers'], key=lambda p: p['wg_ip'])
-    return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp'), export.get('address'), export.get('wake'), export.get('password'), export.get('help_refused'), export.get('need_otp'), export.get('otp_off'), export.get('restore')], sort_keys=True).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp'), export.get('address'), export.get('wake'), export.get('wakes'), export.get('wake_orders'), export.get('password'), export.get('help_refused'), export.get('need_otp'), export.get('otp_off'), export.get('restore')], sort_keys=True).encode()).hexdigest()[:32]
 
 
 def glance(con):

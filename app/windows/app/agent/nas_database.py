@@ -5,6 +5,7 @@ import hmac
 from urllib.parse import parse_qs, urlsplit
 
 import nas_console
+import nas_machine
 import nas_manual
 import nas_switch
 import nas_traffic_view as view
@@ -51,7 +52,7 @@ def page(live=()):
             + stat('Đồng bộ mỗi', '%s giây' % config['sync_interval'])
             + stat('Keepalive tới thiết bị', '%s giây' % config.get('persistent_keepalive', 25))
             + stat('Lưu lúc', moment(store.setting('installed_at'))) + '</div>'
-            '<small>Bấm Sửa cài đặt sẽ tạm dừng đồng bộ cho tới khi bạn lưu hoặc hủy. Thiết bị hiện có vẫn hoạt động. Port WireGuard và keepalive đổi ở trang Tất cả interface.</small></section>' + nas_manual.panel() + nas_switch.panel().replace('%', '%%') +
+            '<small>Bấm Sửa cài đặt sẽ tạm dừng đồng bộ cho tới khi bạn lưu hoặc hủy. Thiết bị hiện có vẫn hoạt động.</small></section>' + nas_machine.panel() + nas_manual.panel() + nas_switch.panel().replace('%', '%%') +
             '<div id="live"><section class="panel"><div class="head"><h2>Thiết bị từ Controller (%d)</h2></div>' % len(peers)
             + table(('Thiết bị', 'AllowedIPs', 'Nhận từ Controller', 'Địa chỉ kết nối', 'Trạng thái', 'Đổi lần cuối'), [device(p, now.get(p['public_key'], {}), mode, own.get(p['public_key'], ())) for p in peers],
                     'Controller chưa cấp quyền cho thiết bị nào trên gateway này.')

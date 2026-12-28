@@ -137,6 +137,10 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         cards += stat('Kế hoạch', ' · '.join(str(k) + ': ' + str(v) for k, v in planned.items()))
 
     link, offer = state.get('controller') or {}, state.get('update')
+    wakes = state.get('wake') or []
+    wake = ('<section class="panel"><div class="head"><h2>Bật máy từ xa (WoL)</h2><span class="pill">Đang bật · ' + e(len(wakes)) + ' máy</span></div>'
+            + table(['Máy trong mạng LAN', 'MAC', 'Lần bật gần nhất'], ['<tr><td>' + e(name) + '</td><td>' + e(mac.upper()) + '</td><td>' + ('LỖI ' + e(timestamp(at)) + ': ' + e(problem) if problem else 'Đã gửi tín hiệu ' + e(timestamp(at)) if at else 'Chưa bật lần nào') + '</td></tr>' for name, mac, at, problem in wakes])
+            + '<small>Controller nhờ gateway này gửi tín hiệu. Bấm bật ở Controller: Thiết bị → Bật máy (WoL).</small></section>') if wakes else ''
     update = '<section class="panel" style="border-color:#8a6a24"><p>' + e(state['moving']) + '</p></section>' if state.get('moving') else ''
     if offer:
         new = e(offer['version'])
@@ -177,7 +181,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '</div></details>'
         + '<div id="agent-result" role="status"></div>'
         + ('<pre class="event">' + e(cli_result) + '</pre>' if cli_result else '') + '</section>'
-        + '<section class="panel"><div class="head"><h2>Thiết bị</h2>'
+        + '<div id="live-wake">' + wake + '</div><section class="panel"><div class="head"><h2>Thiết bị</h2>'
         + '<label>Interface <select id="wg-interface" data-current="' + e(state.get('interface')) + '"></select></label></div>'
         + '<div class="peer-tools" id="peer-tools"><input type="search" id="peer-find" placeholder="Tìm tên hoặc IP" aria-label="Tìm thiết bị">'
         + ''.join('<button type="button" data-show="' + k + '" aria-pressed="' + ('true' if not k else 'false') + '">' + v + ' <span></span></button>'
@@ -191,7 +195,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + table(['Thời gian', 'Sự kiện'], log_rows(recent[::-1]), 'logs') + '</details></div></section></main><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
         'const r=await fetch("/console",{cache:"no-store"});if(r.status===401)return top.location.assign("/");if(!r.ok)return;'
         'const doc=new DOMParser().parseFromString(await r.text(),"text/html");'
-        'for(const id of ["live-update","live-link","live-chain","live-stats","live-peers","live-logs"]){const a=document.getElementById(id),b=doc.getElementById(id);'
+        'for(const id of ["live-update","live-link","live-chain","live-stats","live-wake","live-peers","live-logs"]){const a=document.getElementById(id),b=doc.getElementById(id);'
         'if(!a||!b||a.innerHTML===b.innerHTML||(id==="live-peers"&&selecting(a)))continue;const held=a.contains(document.activeElement)&&document.activeElement.closest("tr[data-key]")?.dataset.key;'
         'const open=[...a.querySelectorAll("details")].map(d=>d.open),box=a.querySelector(".scroll"),top=box?box.scrollTop:0,left=box?box.scrollLeft:0;'
         'a.innerHTML=b.innerHTML;a.querySelectorAll("details").forEach((d,i)=>{d.open=!!open[i]});'

@@ -226,7 +226,7 @@ sub(AGENT / 'nas_manager.html', ('      use.append(label, pick);\n', """      us
   $("managed").replaceChildren("""),
     ('  if (rows.length && rows.every(r => r[1]))', '  if (rows.length && rows.every(r => r[1]))'))
 sub(AGENT / 'nas_manager.py', ('    for _ in range(40):  # Answer once', '    for _ in range(100):  # Looking for the earlier agent takes some seconds. Answer once'))
-for path in list(AGENT.glob('nas_*.py')) + list(AGENT.glob('*.html')) + [runner]:
+for path in list(AGENT.glob('nas_*.py')) + list(AGENT.glob('*.html')) + list(AGENT.glob('*.js')) + [runner]:
     rename(path)
 for path in OUT.rglob('*.py'):
     compile(path.read_text(encoding='utf-8'), str(path), 'exec')

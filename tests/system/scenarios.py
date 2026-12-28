@@ -1,7 +1,10 @@
 """What people do with the suite, one function for each part. All run on a NAS and on Windows, and need nothing of each other."""
+import http.client
 import json
 from pathlib import Path
 import re
+import socket
+import threading
 import time
 
 from harness import NETWORK, PASSWORD, Gateway, Phone, Refused, free_port, ready, wait
@@ -222,7 +225,7 @@ def client(folder, windows):
         assert live[1][0] < 3 and live[3][0] - live[1][0] < 4, [at for at, _ in live]
         type(web)(laptop.port).refused('/api/flow')
 
-        assert web('/api/interfaces')['rdp']['on'] is False and me['public_key'] not in s.vps('/api/issued')['rdp']
+        assert web('/api/settings')['rdp']['on'] is False and me['public_key'] not in s.vps('/api/issued')['rdp']
         assert 'cảnh báo' in web.refused('/api/rdp', {'on': True})['error']
         assert web('/api/rdp', {'on': True, 'agree': True})['rdp']['on']
         wait(lambda: s.vps('/api/issued')['rdp'].get(me['public_key']) == 3389)
@@ -273,7 +276,7 @@ def client(folder, windows):
         s.vps('/api/delete-peer', {'wg_ip': NETWORK + '.55', 'public_key': me['public_key']})
         wait(lambda: look()['state'] == 'gone' and not up())
         press('remove')
-        wait(lambda: not web('/api/interfaces')['rdp']['on'], 30)  # Without a VPN nobody may come in.
+        wait(lambda: not web('/api/settings')['rdp']['on'], 30)  # Without a VPN nobody may come in.
         assert all('client' not in i for i in web('/api/interfaces')['interfaces'])
         s.said('client: mất VPS, khởi động lại, đổi IP, bị xóa')
     finally:
@@ -319,9 +322,13 @@ def daily(folder, windows):
 
         v('/api/wake', {'action': 'add', 'name': 'PC', 'mac': 'AA-BB-CC-DD-EE-01', 'gateway': g.ip})
         machine = s.extras('wake')['machines'][0]
+        front = lambda: g.web('/console', port=g.page)
+        wait(lambda: 'AA:BB:CC:DD:EE:01' in front() and 'Chưa bật lần nào' in front(), 30)
         v('/api/wake', {'action': 'send', 'id': machine['id']})
         wait(lambda: s.extras('wake')['machines'][0]['state'] not in ('', 'Đang gửi…'))
+        assert 'Chưa bật lần nào' not in front()
         v('/api/wake', {'action': 'remove', 'id': machine['id']})
+        wait(lambda: 'AA:BB:CC:DD:EE:01' not in front(), 30)
         assert v('/api/log-days', {'days': 30}) and v('/api/backup-now', {}) and v('/api/daily-backup', {'on': True, 'keep': 3})
         v('/api/default-gateway', {'wg_ip': g.ip})
         assert v('/api/own-keys', {'state': 'only'})['state'] == 'only'
@@ -478,6 +485,42 @@ def buttons(folder, windows):
                      *('/api/v1/agent/' + n for n in ('status', 'debug', 'check', 'logs?limit=20', 'help'))):
             assert ask(path), path
         assert ask('/api/v1/agent/debug')['peers']
+        inside = lambda name, body=None, **more: ask('/settings/machine/' + name, body, **({'X_CSRF_Token': token} if body else {}), **more)
+        assert 'machineSettings' in ask('/settings.js') and 'machineSettings' in a('/settings.js') and '/settings.js' in ask('/database')
+        found = inside('settings')
+        assert found == a('/api/settings?interface=' + name) and a('/api/settings')['tunnel'] is None and found['tunnel']['listen_port'] == udp and found['tunnel']['keepalive'] == 5 and (found['rdp'] is not None) == windows and not found['two_factor'], found
+        if windows:
+            assert found['rdp']['at'] == [g.ip] and 'cảnh báo' in a.refused('/settings/machine/rdp', {'on': True}, port=look()['port'], X_CSRF_Token=token)['error']
+            assert inside('rdp', {'on': True, 'agree': True})['rdp']['on']
+            wait(lambda: v('/api/issued')['rdp'].get(g.key) == 3389)
+            assert not inside('rdp', {'on': False})['rdp']['on']
+        a.refused('/settings/machine/tune', {'listen_port': 'x', 'keepalive': '5'}, port=look()['port'], X_CSRF_Token=token)
+        udp = free_port()
+        assert inside('tune', {'listen_port': str(udp), 'keepalive': '5', 'vps': found['tunnel']['vps'], 'interface': 'other'})['ok'] and inside('settings')['tunnel']['listen_port'] == udp
+        try:
+            inside('tune', {'listen_port': str(udp), 'keepalive': '7', 'vps': ''})
+        except (OSError, http.client.HTTPException):
+            pass  # The program of this page starts again.
+        wait(lambda: a('/api/settings?interface=' + name)['tunnel']['keepalive'] == 7 and look()['state'] == 'ok', 60)
+        token = wait(lambda: re.findall(r"'X-CSRF-Token':'([^']+)'", ask('/database')))[-1]
+        told = lambda: v('/api/gateway-ports')['settings'][g.key]
+        wait(lambda: told()['keepalive'] == 7 and told()['vps'] == found['tunnel']['vps'] and told()['password_at'] == 0, 30)
+        for wrong in ({'X_CSRF_Token': 'x'}, {}):
+            a.refused('/settings/machine/password', {'old': PASSWORD, 'password': 'another good 2'}, port=look()['port'], **wrong)
+        a.refused('/settings/machine/interfaces', port=look()['port'])
+        a.refused('/settings/machine/password', {'old': 'wrong', 'password': 'another good 2'}, port=look()['port'], X_CSRF_Token=token)
+        phone = Phone(inside('two-factor', {'action': 'start', 'password': PASSWORD})['secret'])
+        assert inside('two-factor', {'action': 'on', 'code': phone.code()})['two_factor'] and inside('settings')['two_factor']
+        assert not inside('two-factor', {'action': 'off', 'password': PASSWORD, 'code': phone.code()})['two_factor']
+        assert inside('password', {'old': PASSWORD, 'password': 'another good 2'})
+        assert inside('settings') and a('/api/interfaces')['step'] == 'interfaces'  # This browser stays signed in.
+        type(a)(a.port).login('another good 2')
+        wait(lambda: told()['password_at'] and not told()['otp'], 30)
+        journal = json.dumps(v('/admin/v1/audit'), ensure_ascii=False)
+        for words in ('keepalive tới thiết bị đổi từ 5 sang 7 giây', 'mật khẩu trang agent đã được đổi', *(['đã cho phép Remote Desktop', 'đã tắt Remote Desktop'] if windows else [])):
+            assert words in journal, words
+        assert 'another good 2' not in journal + s.controller.log()
+        s.said('agent: RDP, đăng nhập hai lớp, đổi mật khẩu ngay trong tab Cài đặt')
         control('stop')
         assert ask('/api/v1/agent/status')['paused']
         a.refused('/api/v1/agent/control', {'action': 'start'}, port=look()['port'], X_CSRF_Token='x')
@@ -534,4 +577,106 @@ def moving(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, mixed, buttons, moving]
+class Lan:
+    """The networks behind a gateway: a switch for each cable, and computers that are switched off. Like a real one, a
+    network card has no IP address then. It only looks for its own MAC address in what everybody on the cable gets."""
+    def __init__(self, machine, links, computers):
+        self.computers, self.woken, self.seen = computers, {}, []  # Computers: {name: (cable, MAC)}.
+        self.wire = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.wire.bind(('127.0.0.1', 0))
+        self.wire.settimeout(0.5)
+        self.file = Path(str(machine.wireguard) + '.lan')
+        self.file.write_text(json.dumps({'port': self.wire.getsockname()[1], 'links': links}), encoding='utf-8')
+        self.on = True
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self):
+        while self.on:
+            try:
+                data = self.wire.recv(4096)
+            except OSError:
+                continue
+            head, _, frame = data.partition(b'\n')
+            cable, port = json.loads(head)
+            self.seen.append((cable, port, frame))
+            for name, (where, mac) in self.computers.items():
+                if where == cable and b'\xff' * 6 + bytes.fromhex(mac.replace(':', '')) * 16 in frame:
+                    self.woken[name] = self.woken.get(name, 0) + 1
+
+    def forget(self):
+        time.sleep(0.5)
+        self.woken, self.seen = {}, []
+
+
+def wake(folder, windows):
+    """Wake-on-LAN from the page of the Controller to computers in the LAN of the gateway."""
+    s, g, lan, store = ready(folder, windows)
+    net = None
+    try:
+        v, port = s.vps, 'vEthernet (LAN)' if windows else 'eth0'  # So Windows calls the card of the LAN with Hyper-V.
+        links = {port: '192.168.1.11/24', 'eth1': '192.168.7.1/24', 'docker0': '172.17.0.1/16'}
+        # The second one has an address that does not belong to this LAN; it hangs on the same cable. The last one is behind a router.
+        net = Lan(g.machine, links, {'PC': (port, 'aa:bb:cc:dd:ee:01'), 'PC 99.99.99.9': (port, 'aa:bb:cc:dd:ee:02'), 'TV': ('eth1', 'aa:bb:cc:dd:ee:03'), 'Container': ('docker0', 'aa:bb:cc:dd:ee:04'), 'Sau router': ('router', 'aa:bb:cc:dd:ee:05')})
+        for name, (_, mac) in net.computers.items():
+            v('/api/wake', {'action': 'add', 'name': name, 'mac': mac.upper().replace(':', '-'), 'gateway': g.ip})
+        rows = lambda: {m['name']: m for m in s.extras('wake')['machines']}
+        press = lambda name: v('/api/wake', {'action': 'send', 'id': rows()[name]['id']})
+        front = lambda: g.web('/console', port=g.page)
+        wait(lambda: all(mac.upper() in front() for _, mac in net.computers.values()), 30)
+
+        times = []
+        for name in ('PC', 'PC 99.99.99.9', 'TV'):
+            net.forget()
+            press(name)
+            times.append(fast(lambda: net.woken.get(name)))
+            wait(lambda: rows()[name]['state'] == 'Đã gửi tín hiệu bật')
+            time.sleep(0.5)
+            assert net.woken == {name: 6}, net.woken  # Three times to each of two ports, and nobody else.
+            assert {(c, p) for c, p, _ in net.seen} == {(c, p) for c in (port, 'eth1') for p in (7, 9)}, net.seen  # No tunnel, no container.
+        s.said('WoL: máy trong LAN nhận được, kể cả máy mang IP 99.99.99.9 cùng dây mạng; giây từ lúc bấm:', times)
+
+        net.forget()
+        press('Sau router')  # The packet does not pass a router. The gateway can only say that it was sent.
+        press('Container')
+        wait(lambda: rows()['Sau router']['state'] == 'Đã gửi tín hiệu bật' and rows()['Container']['state'] == 'Đã gửi tín hiệu bật')
+        time.sleep(0.5)
+        assert not net.woken, net.woken
+        for name in ('PC', 'PC 99.99.99.9', 'TV'):
+            press(name)
+        wait(lambda: len(net.woken) == 3)
+        press('PC')
+        wait(lambda: net.woken['PC'] == 12)
+        s.said('WoL: ba máy bấm liền nhau đều được bật; bấm lại thì gửi lại; máy sau router không nhận được')
+
+        net.forget()
+        g.restart()
+        time.sleep(3)
+        assert not net.woken, net.woken  # What was sent before is not sent again.
+        g.machine.stop()
+        press('PC')
+        press('TV')
+        v('/api/wake', {'action': 'remove', 'id': rows()['TV']['id']})
+        assert rows()['PC']['state'] == 'Đang gửi…'
+        g.machine.start()
+        wait(lambda: net.woken.get('PC'), 50, 'gói WoL sau khi agent chạy lại')
+        time.sleep(1)
+        assert set(net.woken) == {'PC'}, net.woken  # The other one was taken off the list meanwhile.
+        wait(lambda: g.web.login(PASSWORD))
+        s.said('WoL: agent khởi động lại không gửi trùng; tắt rồi bật trong một phút vẫn gửi; máy đã xóa thì không')
+
+        net.file.write_text(json.dumps({'port': 1, 'links': {}}), encoding='utf-8')
+        if not windows:
+            press('PC')
+            wait(lambda: 'không gửi được vào mạng LAN nào' in rows()['PC']['state'])
+            wait(lambda: 'không gửi được vào mạng LAN nào' in front())
+        for wrong in ({'action': 'send', 'id': 999}, {'action': 'send'}, {'action': 'add', 'name': 'x', 'mac': '99.99.99.9', 'gateway': g.ip}, {'action': 'add', 'name': 'x', 'mac': 'aa:bb:cc:dd:ee:01', 'gateway': g.ip}, {'action': 'add', 'name': 'x', 'mac': 'aa:bb:cc:dd:ee:09', 'gateway': '10.66.0.99'}):
+            v.refused('/api/wake', wrong)
+        g.wait_ok()
+        s.said('WoL: không có LAN thì báo lỗi ở cả hai trang; nhập sai bị từ chối kèm lý do')
+    finally:
+        if net:
+            net.on = False
+        s.close()
+
+
+ALL = [routes, sign_in, copies, client, daily, odd, mixed, buttons, moving, wake]

@@ -103,6 +103,37 @@ def change(name, words):
     return answer()
 
 
+def lan():
+    """The networks beside the tunnels: {'port': of the switch, 'links': {name: 'address/length'}}"""
+    return read(FILE + '.lan', {'port': 0, 'links': {}})
+
+
+def on_lan(base):
+    """A socket that reaches the pretended LAN. What it broadcasts there goes to the switch of the test, with the name of the cable."""
+    import ipaddress
+    import socket
+
+    class Wire(base):
+        cable = None
+
+        def bind(self, address):
+            for name, own in lan()['links'].items() if isinstance(address, tuple) else ():
+                if address[0] == own.split('/')[0]:
+                    self.cable = name, ipaddress.ip_interface(own).network
+                    return super().bind(('127.0.0.1', 0))
+            return super().bind(address)
+
+        def sendto(self, data, address):
+            if not self.cable:
+                return super().sendto(data, address)
+            if not self.getsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST):
+                raise PermissionError('broadcast')
+            if address[0] != str(self.cable[1].broadcast_address):
+                return len(data)  # Nobody there.
+            return super().sendto(json.dumps([self.cable[0], address[1]]).encode() + b'\n' + data, ('127.0.0.1', lan()['port']))
+    return Wire
+
+
 def ip(words):
     data = read()
     if 'link' in words:
@@ -115,7 +146,7 @@ def ip(words):
             write(data)
             return answer()
         return answer(json.dumps([{'ifname': name, 'addr_info': [{'family': 'inet', 'local': a.split('/')[0], 'prefixlen': int(a.split('/')[1])} for a in link['addr'].split(',') if a]}
-                                  for name, link in data.items() if words[-1] in (name, 'show')]))
+                                  for name, link in [*data.items(), *((n, {'addr': a}) for n, a in lan()['links'].items())] if words[-1] in (name, 'show')]))
     if 'get' in words:
         return answer(json.dumps([{'dev': 'eth0', 'prefsrc': '10.0.0.24'}]))
     if 'route' in words:

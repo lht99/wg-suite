@@ -57,3 +57,8 @@ jobs:
           set -o pipefail
           sudo apt-get update -q && sudo apt-get install -yq wireguard-tools iptables
           sudo bash tests/relay_netns.sh 2>&1 | tee relay.txt || { echo "::error::$(tail -5 relay.txt | tr '\n' ' ')"; exit 1; }
+      - name: Computers in the LAN of a gateway get the Wake-on-LAN packet, on real network interfaces
+        run: |
+          set -o pipefail
+          pip install --quiet "cryptography>=42,<47" --break-system-packages || true
+          sudo env "PATH=$PATH" bash tests/wake_netns.sh 2>&1 | tee wake.txt || { echo "::error::$(tail -5 wake.txt | tr '\n' ' ')"; exit 1; }
