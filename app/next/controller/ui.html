@@ -64,9 +64,9 @@
     .permissionRow>input{width:100%;min-width:0}.permissionRow>input:disabled{opacity:.45}.permissionRow>small{grid-column:2;overflow-wrap:anywhere;min-height:18px}
     @media(max-width:600px){.permissionRow{grid-template-columns:minmax(0,1fr)}.permissionRow>small{grid-column:1}#peerDialogBody,.dialogHead,.dialogFoot{padding-left:12px;padding-right:12px}}
     :focus-visible{outline:2px solid #60a5fa;outline-offset:2px}[aria-invalid=true]{border-color:#ff9c9c}
-    .solo .nasOnly,body:not(.solo) .soloOnly{display:none!important}.big{font-size:19px;font-weight:700}.usage small,.usage>span{display:block}.usage small{color:#aab9ce}.usage{font-variant-numeric:tabular-nums;white-space:nowrap}tr.paused td:not(:last-child){opacity:.55}
+    .solo .nasOnly,body:not(.solo) .soloOnly{display:none!important}.big{font-size:19px;font-weight:700}.usage small{display:block;color:#aab9ce}.usage,.flowWays,#wgSpeed,#wgTotal{font-variant-numeric:tabular-nums;white-space:nowrap}.flowNumber{display:inline-block;min-width:92px}.flowTotal{color:#aab9ce;font-size:13px}.flowMore{background:none;border:0;padding:4px 0;color:#91c5ff;font-size:13px;min-height:0!important}.flowMore:hover{text-decoration:underline}.flowWays{width:auto;margin:4px 0}.flowWays th,.flowWays td{padding:5px 14px 5px 0;font-size:13px;vertical-align:top}.flowWays td small{display:block;color:#8dd9b5}.usage .flowWays .flowNumber{display:block}tr.paused td:not(:last-child){opacity:.55}
     .shareOnce{display:flex;gap:7px;align-items:center}.shareWarn{color:#ffd18c}.primary{background:#12664f;border-color:#24876c}
-    .grow{flex:1}.plainLink{border:1px solid #41536c;border-radius:7px;padding:7px 12px;text-decoration:none;color:#e2e8f0}.filters{margin:10px 0}#peerRows td:first-child b{display:block}#peerRows td:first-child small{color:#aab9ce}#peerRows td:last-child{text-align:right;min-width:0}
+    .grow{flex:1}.plainLink{border:1px solid #41536c;border-radius:7px;padding:7px 12px;text-decoration:none;color:#e2e8f0}.filters{margin:10px 0}#peerRows>tr>td:first-child b,#peerRows>tr>td:first-child small{display:block}#peerRows>tr>td:first-child small:not([class]){color:#aab9ce}#peerRows>tr>td:last-child{text-align:right;min-width:0}
     .moreActions{display:inline-block;text-align:right}.moreActions summary{display:inline-block;cursor:pointer;border:1px solid #41536c;border-radius:7px;padding:7px 11px;list-style:none}.moreActions summary::-webkit-details-marker{display:none}.moreActions[open]{display:block;margin-top:4px}h3{font-size:14px;margin:14px 0 6px}
     [hidden]{display:none!important}.pageHeader{align-items:center}a{color:#91c5ff}.advanced{margin-top:16px}.advanced>summary{cursor:pointer;padding:8px 2px}
     .addPeer{background:#12664f;border:1px solid #24876c;border-radius:7px;padding:7px 12px;color:#fff;text-decoration:none}
@@ -78,7 +78,7 @@
       #peerManagement .scroll{overflow:visible}#peerManagement table,#peerRows{display:block;width:100%}#peerManagement thead{display:none}
       #peerRows tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px 12px;padding:13px 0;border-top:1px solid #314158}#peerRows tr:first-child{border-top:0}
       #peerRows td{display:block;border:0;padding:0;min-width:0;overflow-wrap:anywhere}#peerRows td:nth-child(n+3){grid-column:1/-1}#peerRows td:last-child{text-align:left;display:flex;flex-wrap:wrap;gap:8px}
-      .usage{white-space:normal}.usingRoutes{max-width:none}.moreActions[open]{flex:1 1 100%;margin:0;text-align:left}.moreActions[open]>button{margin:8px 8px 0 0}}
+      #peerRows .flowWays{display:table}#peerRows .flowWays tr{display:table-row}#peerRows .flowWays td,#peerRows .flowWays th{display:table-cell;padding:6px 14px 6px 0}#peerRows .flowWays td:last-child{display:table-cell}.flowMore{padding:9px 0}.usingRoutes{max-width:none}.moreActions[open]{flex:1 1 100%;margin:0;text-align:left}.moreActions[open]>button{margin:8px 8px 0 0}}
   </style>
 </head>
 <body><main>
@@ -92,11 +92,10 @@
   <section class="panel" data-view="overview"><div class="row"><h2>WireGuard <span id="wgState" class="muted"></span></h2><span class="grow"></span><a class="addPeer" href="/settings#add">Thêm thiết bị</a><a class="plainLink" href="/settings#system">Cài đặt interface</a></div>
     <div class="overviewGrid" style="margin-top:10px">
       <div class="detailItem"><small>Đã kết nối</small><span id="wgOnline" class="big">—</span></div>
-      <div class="detailItem"><small>Tốc độ</small><span id="wgSpeed">—</span></div>
-      <div class="detailItem"><small>Đã tải xuống / tải lên</small><span id="wgTotal">—</span></div>
+      <div class="detailItem"><small>Tốc độ qua VPS</small><span id="wgSpeed">—</span></div>
+      <div class="detailItem"><small>Lưu lượng qua VPS</small><span id="wgTotal">—</span></div>
       <div class="detailItem"><small>Địa chỉ VPS</small><span id="wgEndpoint">—</span></div>
     </div><p class="muted" id="wgFirst" hidden>Chưa có thiết bị nào. Bấm Thêm thiết bị để tạo QR cho điện thoại hoặc file config cho máy tính.</p>
-    <p class="muted nasOnly">Dòng VPS là phần đi qua VPS này. Dòng mang tên gateway là phần thiết bị nối thẳng tới gateway đó, gồm cả Internet.</p>
   </section>
   <section class="panel" id="controllerOverviewPanel" data-view="overview"><div class="row"><h2>Đồng bộ NAS</h2><span class="grow"></span><a class="plainLink" href="/settings#agents">Kết nối NAS</a></div>
     <div class="overviewGrid">

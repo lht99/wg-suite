@@ -243,7 +243,7 @@ function showFlow() {
 function listen() {  // Only while someone looks. The agent sends new numbers every second.
   const wanted = !document.hidden && !!document.querySelector("[data-flow]");
   if (!wanted) { flowLine?.close(); flowLine = null; }
-  else if (!flowLine || flowLine.readyState === 2) { flowLine?.close(); flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { flowing = JSON.parse(e.data); showFlow(); }; }
+  else if (!flowLine || flowLine.readyState === 2) { flowLine?.close(); flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { const now = JSON.parse(e.data); for (const k in now) if (now[k][2] === null && flowing[k]) now[k].splice(2, 2, ...flowing[k].slice(2)); flowing = now; showFlow(); }; }
 }
 document.addEventListener("visibilitychange", listen); setInterval(listen, 3000);
 function clientRow(i) {

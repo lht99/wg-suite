@@ -369,7 +369,7 @@ def mixed(folder, windows, before):
             else:
                 now = s.vps.listen('/api/flow', 3)[-1][1]
                 exact(now['vps'])
-                assert all(row[0] > 0 and row[2:] == [None, None] for row in now['gateways'][g.ip].values()), now  # It says the totals only.
+                exact(now['gateways'][g.ip])
                 word = s.vps('/api/agent-password', {'action': 'reset', 'wg_ip': g.ip, 'public_key': g.key})
                 wait(lambda: s.vps('/api/agent-password', {'action': 'state', 'public_key': g.key, 'order': word['id']})['state'] == 'done')
                 g.web.login(word['password'])

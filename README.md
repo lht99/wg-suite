@@ -1,44 +1,90 @@
 # WG Suite
 
-Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **agent** trên NAS hoặc máy Windows làm gateway. Một image Docker dùng cho cả VPS và NAS.
+Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **agent** trên NAS hoặc máy Windows. Một image Docker dùng cho cả VPS và NAS.
 
-*A web-managed WireGuard controller (VPS) with gateway agents (NAS, Windows). The interface is in Vietnamese.*
+*Self-hosted WireGuard management: a controller on your VPS, agents on NAS and Windows. The interface is in Vietnamese.*
 
-<!-- Ảnh giới thiệu: đặt file vào docs/images/ đúng tên bên dưới, rồi bỏ dấu chú thích ở dòng đó.
-![Tổng quan Controller](docs/images/controller.png)
-![Danh sách thiết bị](docs/images/devices.png)
-![Trang agent](docs/images/agent.png)
-![Laptop chỉ làm client](docs/images/client.png)
--->
+![Tổng quan của Controller](docs/images/tong-quan.png)
 
-## Tính năng và cách dùng
+[Cài trên VPS](#cài-trên-vps) · [NAS](#cài-trên-nas) · [Windows](#cài-trên-windows) · [Cập nhật](#cập-nhật) · [Thay đổi từng bản](CHANGELOG.md)
 
-Trên web của VPS (**Controller**):
+## Tính năng
+
+Ảnh chụp từ hệ thống chạy thử với dữ liệu giả.
+
+### Danh sách thiết bị
+
+Mỗi thiết bị hiện tốc độ và lưu lượng qua gateway đưa nó ra Internet, cập nhật mỗi giây. Bấm **Xem thêm** để có bảng từng gateway và VPS.
+
+![Danh sách thiết bị, mở phần Xem thêm](docs/images/thiet-bi.png)
+
+### Thêm thiết bị bằng QR, file hoặc link
+
+**Thiết bị → Thêm thiết bị**: đặt tên, chọn gateway rồi quét QR bằng ứng dụng WireGuard. Có thể gửi link chia sẻ có hạn, đặt ngày hết hạn, tạm khóa.
+
+![Form thêm thiết bị](docs/images/them-thiet-bi.png)
+
+Thiết bị được dùng nhiều gateway thì chọn vài cái cần dùng cho mã QR; quyền của nó không đổi.
+
+![Chọn gateway cho mã QR](docs/images/qr-chon-gateway.png)
+
+### Nhiều gateway: NAS và máy Windows
+
+Thiết bị nối thẳng tới gateway khi mạng cho phép. Chọn gateway mặc định ra Internet, đổi tên, IP và port UDP từ xa.
+
+![Mục Gateway](docs/images/gateway.png)
+
+### Quyền và AllowedIPs theo từng gateway
+
+**Thiết bị → Quyền**: mỗi dòng ghi luôn agent đang dùng gì và đã khớp chưa.
+
+![Quyền của một thiết bị](docs/images/quyen.png)
+
+### Biểu đồ lưu lượng 30 ngày
+
+**Thiết bị → Khác → Lưu lượng**, gồm cả phần đi thẳng tới gateway.
+
+![Biểu đồ lưu lượng](docs/images/bieu-do.png)
+
+### Trang của agent
+
+Agent có trang riêng: trạng thái đồng bộ, từng thiết bị đang nối vào, tốc độ trực tiếp.
+
+![Thiết bị trên trang agent](docs/images/agent.png)
+
+**Route thủ công**: cho một IP hoặc dải mạng đi qua một máy trong VPN, có hiệu lực ngay, không chờ Controller. Tab **Cài đặt** của agent.
+
+![Route thủ công](docs/images/route-thu-cong.png)
+
+### Laptop Windows tự cập nhật
+
+Chế độ **chỉ làm client** tự nhận thay đổi từ Controller, không cần quét lại QR.
+
+![Agent Windows chỉ làm client](docs/images/agent-windows.png)
+
+### Remote Desktop (RDP) qua VPN
+
+Mặc định tắt. Người dùng máy Windows đọc cảnh báo rồi tự bật; agent chỉ mở tường lửa cho dải VPN, tắt thì trả lại như trước. Controller ghi máy nào cho phép RDP. Windows bản Home không dùng được.
+
+![Cảnh báo trước khi bật RDP](docs/images/rdp.png)
+
+### Dùng được trên điện thoại
+
+<p><img src="docs/images/dien-thoai-1.png" width="300" alt="Tổng quan trên điện thoại"> <img src="docs/images/dien-thoai-2.png" width="300" alt="Danh sách thiết bị trên điện thoại"></p>
+
+### Còn có
 
 | Muốn | Bấm ở đâu |
 |---|---|
-| Thêm điện thoại, máy tính bằng QR hoặc file | **Thiết bị → Thêm thiết bị** |
-| Sửa, đổi IP, tạm khóa, hạn dùng, chia sẻ link | **Thiết bị**, nút trên dòng của máy hoặc **Khác** |
-| Cho một dải mạng đi qua một máy | **Thiết bị → Quyền**, sửa AllowedIPs; dòng bên dưới ghi agent đã áp dụng chưa |
-| Thêm NAS, máy Windows làm gateway | Gửi yêu cầu từ agent, so mã ở **Gateway → Chờ duyệt** |
-| Laptop Windows tự cập nhật, không cần QR | **Gateway → Tạo gói Windows**, loại chỉ làm client |
+| Tìm lỗi kết nối của một máy | **Thiết bị → Khác → Chẩn đoán** |
 | Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
-| Xem tốc độ trực tiếp qua VPS và qua từng gateway | **Tổng quan** và **Thiết bị**, tự cập nhật mỗi giây |
-| Mã QR chỉ gồm vài gateway | **Thiết bị → QR / config → Chọn gateway cho mã QR này** |
-| Tìm lỗi, xem lưu lượng | **Thiết bị → Khác → Chẩn đoán**, **Lưu lượng** |
-| Đặt lại mật khẩu, OTP của agent | **Thiết bị → Khác → Mật khẩu, OTP agent** |
+| Cho một dải mạng nằm sau một máy | **Thiết bị → Quyền**, sửa AllowedIPs |
+| Đăng nhập hai lớp cho Controller | **Cài đặt → Tài khoản** |
 | Bắt buộc hoặc tắt OTP trên mọi agent | **Gateway → Đăng nhập hai lớp trên agent** |
+| Đặt lại mật khẩu, OTP của agent | **Thiết bị → Khác → Mật khẩu, OTP agent** |
+| Quên mật khẩu agent | Trang đăng nhập của agent → **Gửi yêu cầu hỗ trợ**, rồi duyệt trên Controller |
 | Khôi phục agent, thay máy hỏng | **Gateway → Sao lưu agent** |
-| Sao lưu hoặc chuyển sang VPS khác | **Cài đặt → Sao lưu và chuyển VPS** |
-
-Trên trang của **agent** (NAS, Windows):
-
-| Muốn | Bấm ở đâu |
-|---|---|
-| Đi tới một IP hoặc dải mạng qua một máy khác, không chờ Controller | Tab **Cài đặt → Route thủ công** |
-| Bật hoặc tắt OTP, đổi mật khẩu | **Tất cả interface → Tài khoản** |
-| Quên mật khẩu, mất điện thoại | Trang đăng nhập → **Gửi yêu cầu hỗ trợ**, rồi duyệt trên Controller |
-| Đổi port, keepalive, địa chỉ VPS | **Tất cả interface → Port, keepalive và địa chỉ VPS** |
+| Tự sao lưu, chuyển sang VPS khác | **Cài đặt → Sao lưu và chuyển VPS** |
 
 Thay đổi trên Controller tới agent gần như ngay lập tức. Hướng dẫn đầy đủ nằm trong trang **Hướng dẫn** của Controller và agent.
 
@@ -49,7 +95,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:115
+    image: lht99/wg-suite:116
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped

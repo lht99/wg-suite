@@ -74,7 +74,7 @@ function listen(){  // Only while someone looks. The agent sends new numbers eve
   const name=document.getElementById('wg-interface').value||document.getElementById('wg-interface').dataset.current;
   if(document.hidden||name!==flowOf){flowLine?.close();flowLine=null;flowing={}}
   if(document.hidden||flowLine&&flowLine.readyState!==2)return;
-  flowOf=name;flowLine=new EventSource('/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{flowing=JSON.parse(e.data);showFlow()};
+  flowOf=name;flowLine=new EventSource('/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{const now=JSON.parse(e.data);for(const k in now)if(now[k][2]===null&&flowing[k])now[k].splice(2,2,...flowing[k].slice(2));flowing=now;showFlow()};
 }
 document.addEventListener('visibilitychange',listen);document.getElementById('wg-interface').addEventListener('change',listen);setInterval(listen,3000);listen();
 '''

@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 116
+
+- Bảng của Controller gọn hơn: mỗi thiết bị chỉ hiện tốc độ và lưu lượng qua gateway ra Internet. Bấm **Xem thêm** để có bảng từng gateway và VPS. Tổng quan chỉ hiện tốc độ và lưu lượng tổng của VPS.
+- Số đổi mỗi giây nhưng dòng không còn nhảy hay đổi độ cao; tốc độ không còn chớp về 0 khi trang nối lại.
+- Sửa: dòng “Cho phép RDP” dính liền vào dòng phía trên.
+
 ## 115
 
 - **Tốc độ và lưu lượng trực tiếp**: Controller và agent tự đẩy số lên trang mỗi giây, có ngay khi mở. Tốc độ tính theo đúng lúc đọc bộ đếm nên không còn nhảy lung tung.

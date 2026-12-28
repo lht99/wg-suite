@@ -601,35 +601,59 @@ async function refreshTraffic() {
   try { known = await vps("wireguard"); } catch { return; }
   blocked = known.blocked; drawTraffic(); listen();
 }
-function drawTraffic() {
-  const w = known, at = new Map(Object.keys(reached).map(g => [g, {down: 0, up: 0, downSpeed: 0, upSpeed: 0}])), told = new Map();
-  for (const [gateway, devices] of Object.entries(reached)) for (const [ip, [received, sent, up, down]] of Object.entries(devices)) {
-    if (ip === known?.address) continue;  // The tunnel to this VPS.
-    const sum = at.get(gateway), row = {gateway, down: sent, up: received, downSpeed: down || 0, upSpeed: up || 0}; for (const k in sum) sum[k] += row[k];
-    told.set(ip, [...(told.get(ip) || []), row]);
+const flowOpen = new Set();  // Devices whose table of all ways is open.
+const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+const amounts = r => r ? [`↓ ${size(r.down)}`, `↑ ${size(r.up)}`] : ["—", ""], paces = r => r ? [`↓ ${size(r.downSpeed)}/s`, `↑ ${size(r.upSpeed)}/s`] : ["—", ""];
+function pair(node, words) {  // Two numbers with a place of their own, so that nothing moves when they change.
+  if (node.children.length !== 2) node.replaceChildren(make("span", "flowNumber"), make("span", "flowNumber"));
+  words.forEach((w, k) => put(node.children[k], w));
+}
+function drawWays(table, ways, main) {  // One row for the VPS and for each gateway. Rows are made again only when the ways change.
+  const key = JSON.stringify(ways.map(w => [w.name, !!main && w.gateway === main]));
+  if (table.dataset.ways !== key) {
+    table.dataset.ways = key; const head = make("tr"); head.append(make("th", "", "Đi qua"), make("th", "", "Tốc độ"), make("th", "", "Đã tải"));
+    table.replaceChildren(head, ...ways.map(w => { const row = make("tr"), who = make("td", "", w.name); if (main && w.gateway === main) who.append(make("small", "", "ra Internet")); row.append(who, make("td"), make("td")); return row; }));
   }
-  const amounts = r => `↓ ${size(r.down)}  ↑ ${size(r.up)}`, paces = r => `↓ ${size(r.downSpeed)}/s  ↑ ${size(r.upSpeed)}/s`, ways = [...at].filter(([, r]) => r.down + r.up);
-  const total = {down: 0, up: 0, downSpeed: 0, upSpeed: 0, online: 0}; if (!w) return;
-  const count = Object.keys(w.peers).length, rows = new Map([...$("peerRows").querySelectorAll("tr[data-key]")].map(r => [r.dataset.key, r]));
+  ways.forEach((w, k) => { const [, speed, total] = table.rows[k + 1].cells; pair(speed, paces(w)); pair(total, amounts(w)); });
+}
+function drawTraffic() {
+  const w = known; if (!w) return;
+  const rows = new Map([...$("peerRows").querySelectorAll("tr[data-key]")].map(r => [r.dataset.key, r])), count = Object.keys(w.peers).length, none = () => ({down: 0, up: 0, downSpeed: 0, upSpeed: 0});
+  const add = (sum, r) => { for (const k of ["down", "up", "downSpeed", "upSpeed"]) sum[k] += r[k]; }, told = new Map(), total = none(); let online = 0;
+  for (const [gateway, devices] of Object.entries(reached)) {
+    for (const [ip, [received, sent, up, down]] of Object.entries(devices)) {
+      if (ip === w.address) continue;  // The tunnel to this VPS.
+      told.set(ip, [...(told.get(ip) || []), {name: nameOf(gateway), gateway, down: sent, up: received, downSpeed: down || 0, upSpeed: up || 0}]);
+    }
+  }
+  const machines = new Map(peers.map(p => [p.public_key, p]));
   for (const [key, p] of Object.entries(w.peers)) {
-    const [received, sent, up, down] = flowing[key] || [p.received, p.sent, 0, 0];
-    const age = p.handshake ? Math.max(0, w.now - p.handshake) : null, online = age != null && age <= 180;
-    total.down += sent; total.up += received; total.downSpeed += down; total.upSpeed += up; total.online += online;
+    const [received, sent, up, down] = flowing[key] || [p.received, p.sent, 0, 0], own = {name: "VPS", gateway: "", down: sent, up: received, downSpeed: down || 0, upSpeed: up || 0};
+    const age = p.handshake ? Math.max(0, w.now - p.handshake) : null, others = told.get(machines.get(key)?.wg_ip) || []; add(total, own); online += age != null && age <= 180;
+    // The gateway for the Internet as it was chosen; for a device that was made elsewhere the one that it used most.
+    const gateway = ["gateway", "dual"].includes(machines.get(key)?.role), wanted = through.get(key)?.gateway || "";  // A gateway goes out by itself.
+    const chosen = gateway ? "" : wanted || others.reduce((best, r) => r.down + r.up > (best ? best.down + best.up : 0) ? r : best, null)?.gateway || "", main = chosen ? others.find(r => r.gateway === chosen) : own;
     const cell = rows.get(key)?.querySelector(".usage"); if (!cell) continue;
-    const mine = {down: sent, up: received, downSpeed: down, upSpeed: up}, main = through.get(key)?.gateway;  // The one for the Internet, and any other that is busy now.
-    const others = (told.get(cell.closest("tr").dataset.peer) || []).filter(r => r.gateway === main || !main && r.down + r.up || r.downSpeed + r.upSpeed > 100).sort((a, b) => (b.gateway === main) - (a.gateway === main));
-    const lines = (words, r) => [make("span", "", `${words}${amounts(r)}`), ...(r.downSpeed + r.upSpeed > 100 ? [make("small", "", paces(r))] : [])];
-    cell.replaceChildren(...lines(at.size ? "VPS " : "", mine), ...others.flatMap(r => lines(nameOf(r.gateway) + " ", r)), make("small", "", age == null ? "Chưa kết nối lần nào" : "Bắt tay " + formatAge(age)));
-    cell.title = p.endpoint ? "Kết nối từ " + p.endpoint : "";
+    if (!cell.querySelector(".flowMore")) {
+      const more = make("button", "flowMore"); more.type = "button"; more.onclick = () => { flowOpen.has(key) ? flowOpen.delete(key) : flowOpen.add(key); drawTraffic(); };
+      cell.replaceChildren(make("div", "flowSpeed"), make("div", "flowTotal"), more, make("table", "flowWays"), make("small", "flowSeen"));
+    }
+    const [speed, sum, more, table, seen] = cell.children, open = flowOpen.has(key); pair(speed, paces(main)); pair(sum, amounts(main)); put(more, open ? "Thu gọn" : "Xem thêm"); more.setAttribute("aria-expanded", open);
+    table.hidden = seen.hidden = !open; if (open) { drawWays(table, [...others].sort((a, b) => (b.gateway === chosen) - (a.gateway === chosen) || a.name.localeCompare(b.name)).concat(own), wanted && chosen); put(seen, age == null ? "Chưa bắt tay với VPS lần nào" : "Bắt tay với VPS " + formatAge(age)); }
+    cell.title = chosen ? "Lưu lượng qua " + nameOf(chosen) : "Lưu lượng qua VPS";
   }
   for (const [key, row] of rows) if (!w.peers[key]) row.querySelector(".usage").textContent = "—";
   $("wgState").textContent = `· ${w.interface} · ${w.running ? "đang chạy" : "đang tắt"}`; $("wgState").style.color = w.running ? "#8dd9b5" : "#ff9c9c";
-  $("wgOnline").textContent = `${total.online}/${count}`; $("wgSpeed").replaceChildren(make("div", "", (ways.length ? "VPS " : "") + (Object.values(flowing).some(f => f[2] !== null) || !count ? paces(total) : "đang đo…")), ...ways.map(([g, r]) => make("div", "", `${nameOf(g)} ${paces(r)}`))); $("wgTotal").replaceChildren(make("div", "", (ways.length ? "VPS " : "") + amounts(total)), ...ways.map(([g, r]) => make("div", "", `${nameOf(g)} ${amounts(r)}`))); $("wgEndpoint").textContent = `${w.host}:${w.udp_port || "?"}`; $("wgFirst").hidden = count > 0;
+  put($("wgOnline"), `${online}/${count}`); pair($("wgSpeed"), paces(total)); pair($("wgTotal"), amounts(total)); put($("wgEndpoint"), `${w.host}:${w.udp_port || "?"}`); $("wgFirst").hidden = count > 0;
+}
+function flowed(now, before) {  // A new line has no speed for a moment. The last one stays meanwhile.
+  for (const [key, row] of Object.entries(now)) if (row[2] === null && before[key]) row.splice(2, 2, ...before[key].slice(2));
+  return now;
 }
 function listen() {  // Only while someone looks. The Controller sends new numbers every second.
-  if (document.hidden) { flowLine?.close(); flowLine = null; flowing = {}; reached = {}; return; }
+  if (document.hidden) { flowLine?.close(); flowLine = null; return; }
   if (flowLine && flowLine.readyState !== 2) return;
-  flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { ({vps: flowing, gateways: reached} = JSON.parse(e.data)); drawTraffic(); };
+  flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { const now = JSON.parse(e.data); flowing = flowed(now.vps, flowing); reached = Object.fromEntries(Object.entries(now.gateways).map(([g, d]) => [g, flowed(d, reached[g] || {})])); drawTraffic(); };
 }
 document.addEventListener("visibilitychange", listen);
 setInterval(() => { if (!document.hidden) refreshTraffic(); }, 3000);
