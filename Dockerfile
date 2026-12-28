@@ -1,5 +1,5 @@
 # Base image pinned by its multi-arch digest for reproducible builds (Dependabot proposes digest bumps).
-FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 iptables nftables && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir 'cryptography>=42,<47'
 # Runs as root on purpose: the container creates and manages the VPS WireGuard interface (wg-quick, ip, nftables),
