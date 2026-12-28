@@ -95,7 +95,7 @@ def address(p):
 
 
 def pair(down, up, show, quiet=False):
-    return '<td class="num' + (' idle' if quiet else '') + '" data-label="%s"><span>↓ ' + show(down) + '</span> <span>↑ ' + show(up) + '</span></td>'
+    return '<td class="num' + (' idle' if quiet else '') + '" data-label="%s" data-flow><span>↓ ' + show(down) + '</span> <span>↑ ' + show(up) + '</span></td>'
 
 
 def details(p, now):

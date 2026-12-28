@@ -59,6 +59,15 @@ def remember_routes(old, observed, now):
     return routes
 
 
+def speeds(peer, prior, passed):
+    """Bytes per second between two reports, by the clock of that machine. The way to this VPS may be slow for one of them."""
+    names = {"rx_bytes": "rx_speed", "tx_bytes": "tx_speed"}
+    if not passed:  # An older agent, or the same reading said again.
+        peer.update({k: prior[k] for k in names.values() if k in prior} if passed == 0 else {})
+    elif passed > 0 and all(type(peer.get(k)) is int and type(prior.get(k)) is int and peer[k] >= prior[k] for k in names):
+        peer.update({name: round((peer[k] - prior[k]) * 1000 / passed) for k, name in names.items()})
+
+
 def load(path):
     try:
         if path.stat().st_size <= 1048576:
@@ -143,6 +152,9 @@ def handle_ack(req):
             if "allowed_ips" in item:
                 observed_routes[str(address)] = canonical_routes(item["allowed_ips"])
             peers.append(peer)
+        measured = req.get("measured")
+        if measured is not None and (type(measured) is not int or not 0 <= measured < 2**53):  # From version 115: when the counters were read, in milliseconds of that machine.
+            return error
         problems = req.get("problems")
         if problems is not None:  # From version 94: what this agent could not set, and why.
             if not isinstance(problems, dict) or len(problems) > 256 or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in problems.values()):
@@ -193,7 +205,8 @@ def handle_ack(req):
                     else:
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
-                record.update(peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake, manual=manual or [])
+                    speeds(peer, prior if consecutive else {}, (measured or 0) - (old.get("measured") or 0) if measured and old.get("measured") else None)
+                record.update(measured=measured, peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake, manual=manual or [])
                 if "address" not in req:
                     del record["address"]  # Not said, which is something else than None: the address is not set there.
                 # Agents that do not report AllowedIPs leave the remembered values alone.
@@ -219,6 +232,6 @@ def handle_ack(req):
                 applied.watch(ip, old, record, now)
             except Exception as exc:  # A line in the log must never stop the reports.
                 print("APPLIED ERROR", type(exc).__name__, flush=True)
-        return {"status": "ok"}
+        return {"status": "ok", **({"watched": True} if peer_status and traffic.somebody_looks() else {})}
     except (ValueError, TypeError, OSError, UnicodeError):
         return error

@@ -29,7 +29,7 @@ def javascript(path):
 
 
 def main():
-    jobs = [(python, HERE, ['test_launch', 'test_latest', 'test_reset', 'test_suite', 'test_wg_tunnel', 'test_wg_forward'], APP, APP / 'common')]
+    jobs = [(python, HERE, ['test_launch', 'test_latest', 'test_flow', 'test_reset', 'test_suite', 'test_wg_tunnel', 'test_wg_forward'], APP, APP / 'common')]
     for edition in ('current', 'next'):
         if not (HERE / edition).is_dir():
             continue

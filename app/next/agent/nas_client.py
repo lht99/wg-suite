@@ -22,6 +22,7 @@ import keep
 import nas_install
 import nas_password
 import nas_pair
+from flow import transfer
 from nas_interfaces import READER
 import store
 import suite
@@ -33,6 +34,7 @@ FILE = 'client.json'
 EVERY, OUTSIDE_AFTER, TRIAL, PAUSE, LOOK_EVERY = 5, 3, 120, 300, 60
 RUNNING = {}
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
+RDP = lambda: {}  # Windows: what the Controller hears about Remote Desktop.
 LET_IN = lambda name, network, on: False  # Windows Firewall: other devices of the VPN may connect to this computer.
 HOST = r'[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?'
 
@@ -236,7 +238,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'page': nas_password.report()}
+        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'page': {**nas_password.report(), **RDP()}}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
@@ -403,6 +405,18 @@ class Client(threading.Thread):
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'],
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
                           for p in data['config']['peers']]}
+
+
+def flow():
+    """{'interface address': counters} of every peer, for the live numbers of the page."""
+    result = {}
+    for name, client in list(RUNNING.items()):
+        try:
+            counted = transfer(name)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue  # Switched off.
+        result.update({'%s %s' % (name, p['wg_ip']): counted[p['public_key']] for p in client.data['config']['peers'] if p['public_key'] in counted})
+    return result
 
 
 def start(name):

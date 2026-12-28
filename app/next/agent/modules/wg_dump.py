@@ -39,7 +39,9 @@ def dump(interface):
             result[parts[0]] = parts[1]
         return result
     allowed = field("allowed-ips")
-    handshakes, transfers = field("latest-handshakes"), field("transfer")
+    handshakes, start = field("latest-handshakes"), time.monotonic()
+    transfers = field("transfer")
+    measured = (start + time.monotonic()) / 2  # A speed needs the time of this one command, not of all five.
     endpoints, keepalives = field("endpoints"), field("persistent-keepalive")
     peers = {}
     for key, ips in allowed.items():
@@ -53,7 +55,7 @@ def dump(interface):
             # `wg show` separates several CIDRs with spaces; the agent uses commas.
             ",".join(ips.replace(",", " ").split()),
             "endpoint": "" if endpoint == "(none)" else endpoint, "latest_handshake": stamp,
-            "transfer_rx": rx, "transfer_tx": tx, "persistent_keepalive": keepalive}
+            "transfer_rx": rx, "transfer_tx": tx, "persistent_keepalive": keepalive, "measured": measured}
     if moment >= _LATEST.get(interface, (0,))[0]:
         _LATEST[interface] = moment, {key: dict(peer) for key, peer in peers.items()}
     return peers

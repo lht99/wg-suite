@@ -75,7 +75,7 @@ def show(words):
     away = open(FILE + '.dead', encoding='utf-8').read().split() if os.path.exists(FILE + '.dead') else []
     value = {'peers': lambda key: '', 'preshared-keys': lambda key: '(none)', 'endpoints': lambda key: link.get('ep', {}).get(key, '198.51.100.7:5555'), 'persistent-keepalive': lambda key: link.get('ka', {}).get(key, '25'),
              'allowed-ips': lambda key: peers[key].replace(',', ' '), 'latest-handshakes': lambda key: '0' if any(a in peers[key] for a in away) else str(now - 20),
-             'transfer': lambda key: '%d\t%d' % (now % 9999 * 100, now % 9999 * 90)}[field]
+             'transfer': lambda key: '%d\t%d' % (time.time() % 9999 * 100000, time.time() % 9999 * 90000)}[field]  # 100000 and 90000 bytes per second
     return answer(''.join(('%s\t%s' % (key, value(key))).rstrip('\t') + '\n' for key in peers))
 
 

@@ -1,7 +1,10 @@
-"""QR codes for client configurations (ISO 18004, byte mode, error correction M, versions 1-20)."""
+"""QR codes for client configurations (ISO 18004, byte mode, error correction M up to version 20; longer texts use level L, up to version 30)."""
 
-ECC = (0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26)  # Per block.
-BLOCKS = (0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16)
+# Check bytes per block and number of blocks, by version.
+M = ((0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26),
+     (0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16))
+L = ((0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30),
+     (0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15))
 MASKS = (lambda x, y: (x + y) % 2, lambda x, y: y % 2, lambda x, y: x % 3, lambda x, y: (x + y) % 3,
          lambda x, y: (x // 3 + y // 2) % 2, lambda x, y: x * y % 2 + x * y % 3,
          lambda x, y: (x * y % 2 + x * y % 3) % 2, lambda x, y: ((x + y) % 2 + x * y % 3) % 2)
@@ -17,12 +20,15 @@ def raw_codewords(version):
     return bits // 8
 
 
-def data_codewords(version):
-    return raw_codewords(version) - ECC[version] * BLOCKS[version]
+def data_codewords(version, level=M):
+    return raw_codewords(version) - level[0][version] * level[1][version]
 
 
-def capacity(version):
-    return (data_codewords(version) * 8 - 4 - (8 if version < 10 else 16)) // 8
+def capacity(version, level=M):
+    return (data_codewords(version, level) * 8 - 4 - (8 if version < 10 else 16)) // 8
+
+
+LONGEST = capacity(len(L[0]) - 1, L)  # Bytes.
 
 
 def multiply(a, b):
@@ -48,26 +54,26 @@ def remainder(data, degree):
     return result
 
 
-def codewords(data, version):
-    size = data_codewords(version)
+def codewords(data, version, level):
+    size, ecc = data_codewords(version, level), level[0][version]
     bits = '0100' + format(len(data), '08b' if version < 10 else '016b') + ''.join(format(b, '08b') for b in data)
     bits += '0' * min(4, size * 8 - len(bits))
     bits += '0' * (-len(bits) % 8)
     words = [int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)]
     words += [(0xEC, 0x11)[i % 2] for i in range(size - len(words))]
-    count, total = BLOCKS[version], raw_codewords(version)
-    short, blocks, at = total // count - ECC[version], [], 0
+    count, total = level[1][version], raw_codewords(version)
+    short, blocks, at = total // count - ecc, [], 0
     for i in range(count):
         length = short + (i >= count - total % count)
         blocks.append(words[at:at + length])
         at += length
-    checks = [remainder(b, ECC[version]) for b in blocks]
+    checks = [remainder(b, ecc) for b in blocks]
     return ([b[i] for i in range(short + 1) for b in blocks if i < len(b)] +
-            [c[i] for i in range(ECC[version]) for c in checks])
+            [c[i] for i in range(ecc) for c in checks])
 
 
-def format_bits(mask):
-    data = rest = mask  # Error correction M is 00.
+def format_bits(mask, level):
+    data = rest = mask | (8 if level is L else 0)  # Error correction L is 01, M is 00.
     for _ in range(10):
         rest = (rest << 1) ^ (rest >> 9) * 0x537
     return (data << 10 | rest) ^ 0x5412
@@ -110,8 +116,8 @@ def penalty(grid):
 def encode(text):
     """Rows of booleans, True is dark."""
     data = text.encode()
-    version = next((v for v in range(1, 21) if capacity(v) >= len(data)), None)
-    if version is None:
+    version, level = next(((v, kind) for kind in (M, L) for v in range(1, len(kind[0])) if capacity(v, kind) >= len(data)), (0, M))
+    if not version:
         raise ValueError('text too long for a QR code')
     size = version * 4 + 17
     grid, fixed = [[False] * size for _ in range(size)], [[False] * size for _ in range(size)]
@@ -121,7 +127,7 @@ def encode(text):
             grid[y][x], fixed[y][x] = bool(dark), True
 
     def put_format(mask):
-        bits = format_bits(mask)
+        bits = format_bits(mask, level)
         bit = lambda i: bits >> i & 1
         for i in range(6):
             put(8, i, bit(i))
@@ -157,7 +163,7 @@ def encode(text):
             put(i // 3, size - 11 + i % 3, bits >> i & 1)
     put_format(0)
 
-    stream = ''.join(format(b, '08b') for b in codewords(data, version))
+    stream = ''.join(format(b, '08b') for b in codewords(data, version, level))
     at = 0
     for index, right in enumerate(r if r > 6 else r - 1 for r in range(size - 1, 0, -2)):
         for step in range(size):

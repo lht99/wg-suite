@@ -1,4 +1,5 @@
 """What people do with the suite, one function for each part. All run on a NAS and on Windows, and need nothing of each other."""
+import json
 from pathlib import Path
 import re
 import time
@@ -179,6 +180,12 @@ def tunnel_text(g):
     return (plain if plain.exists() else g.machine.state / 'wireguard' / (g.interface + '.conf')).read_text('utf-8')
 
 
+def exact(rows):
+    """The pretended WireGuard receives 100000 and sends 90000 bytes per second."""
+    for received, sent, down, up in rows.values():
+        assert received > 0 and sent > 0 and abs(down - 100000) < 8000 and abs(up - 90000) < 8000, rows
+
+
 def client(folder, windows):
     """A Windows computer that only uses the VPN. The gateway is a NAS or Windows."""
     s, g, lan, store = ready(folder, windows)
@@ -207,6 +214,27 @@ def client(folder, windows):
         s.vps('/api/pause-peer', {**me, 'pause': False})
         times.append(fast(fine, 40))
         s.said('client: vào VPN; giây để nhận dải mới, bị tạm khóa, được mở lại:', times)
+
+        live = web.listen('/api/flow', 4)
+        assert set(live[-1][1]) == {'%s %s' % (name, p['wg_ip']) for p in look()['peers']}
+        for at, rows in live[1:]:
+            exact(rows)
+        assert live[1][0] < 3 and live[3][0] - live[1][0] < 4, [at for at, _ in live]
+        type(web)(laptop.port).refused('/api/flow')
+
+        assert web('/api/interfaces')['rdp']['on'] is False and me['public_key'] not in s.vps('/api/issued')['rdp']
+        assert 'cảnh báo' in web.refused('/api/rdp', {'on': True})['error']
+        assert web('/api/rdp', {'on': True, 'agree': True})['rdp']['on']
+        wait(lambda: s.vps('/api/issued')['rdp'].get(me['public_key']) == 3389)
+        firewall, registry = (json.loads(Path(str(laptop.wireguard) + end).read_text('utf-8')) for end in ('.rules', '.registry'))
+        assert {n: r[-1] for n, r in firewall.items() if 'RDP' in n} == {'WG Agent RDP TCP': 'remoteip=' + NETWORK + '.0/24', 'WG Agent RDP UDP': 'remoteip=' + NETWORK + '.0/24'}, firewall
+        assert (registry['fDenyTSConnections'], registry['UserAuthentication']) == (0, 1)
+        assert not web('/api/rdp', {'on': False})['rdp']['on']
+        wait(lambda: me['public_key'] not in s.vps('/api/issued')['rdp'])
+        firewall, registry = (json.loads(Path(str(laptop.wireguard) + end).read_text('utf-8')) for end in ('.rules', '.registry'))
+        assert not any('RDP' in n for n in firewall) and (registry['fDenyTSConnections'], registry['UserAuthentication']) == (1, 0)
+        web('/api/rdp', {'on': True, 'agree': True})
+        s.said('client: tốc độ trực tiếp đúng; RDP bật, báo Controller, tắt trả lại như cũ')
 
         press = lambda action: web('/api/client', {'interface': name, 'action': action})
         press('off')
@@ -245,6 +273,7 @@ def client(folder, windows):
         s.vps('/api/delete-peer', {'wg_ip': NETWORK + '.55', 'public_key': me['public_key']})
         wait(lambda: look()['state'] == 'gone' and not up())
         press('remove')
+        wait(lambda: not web('/api/interfaces')['rdp']['on'], 30)  # Without a VPN nobody may come in.
         assert all('client' not in i for i in web('/api/interfaces')['interfaces'])
         s.said('client: mất VPS, khởi động lại, đổi IP, bị xóa')
     finally:
@@ -259,6 +288,21 @@ def daily(folder, windows):
         made = v('/api/create-peer', {'label': 'Điện thoại', 'gateway': g.ip, 'gateway_allowed': '0.0.0.0/0'})
         phone = s.peer(made['wg_ip'])
         assert v('/api/peer-config', phone)['config'] and wait(lambda: not gone(phone))
+        short = v('/api/peer-config', {**phone, 'only': []})  # The gateway for the Internet stays in the code.
+        assert short['qr']['path'] and [(c['wg_ip'], c['needed'], c['taken']) for c in short['choices']] == [(g.ip, True, True)] and not gone(phone)
+        live = v.listen('/api/flow', 6)
+        for _, now in live[1:]:
+            exact(now['vps'])
+        assert phone['wg_ip'] in live[-1][1]['gateways'][g.ip]
+        exact(live[-1][1]['gateways'][g.ip])
+        changes = len({json.dumps(now['gateways'][g.ip]) for _, now in live})
+        assert changes >= 4, changes  # Every second while somebody looks.
+        page = g.machine.web.listen('/api/v1/flow', 3, port=g.page)
+        exact(page[-1][1])
+        assert phone['public_key'] in page[-1][1]
+        type(v)(v.port).refused('/api/flow')
+        assert v('/api/issued')['rdp'] == {}
+        s.said('tốc độ trực tiếp: VPS, gateway và trang agent đúng; mỗi giây một số mới')
         v('/api/pause-peer', {**phone, 'pause': True})
         wait(lambda: gone(phone))
         v('/api/pause-peer', {**phone, 'pause': False})
@@ -321,11 +365,14 @@ def mixed(folder, windows, before):
                 assert g.manual({'action': 'add', 'network': ONE, 'key': store['public_key']})['routes'][0]['state'] == 'on'
                 time.sleep(3)
                 assert s.applied(g.ip, store['wg_ip'])['state'] == 'match'  # Not taken for a mistake.
+                exact(g.web.listen('/api/v1/flow', 3, port=g.page)[-1][1])
             else:
-                s.vps('/api/agent-otp', {'action': 'require'})
-                s.vps.refused('/api/agent-password', {'action': 'reset', 'wg_ip': g.ip, 'public_key': g.key})
-                time.sleep(3)
-                g.web.login()
+                now = s.vps.listen('/api/flow', 3)[-1][1]
+                exact(now['vps'])
+                assert all(row[0] > 0 and row[2:] == [None, None] for row in now['gateways'][g.ip].values()), now  # It says the totals only.
+                word = s.vps('/api/agent-password', {'action': 'reset', 'wg_ip': g.ip, 'public_key': g.key})
+                wait(lambda: s.vps('/api/agent-password', {'action': 'state', 'public_key': g.key, 'order': word['id']})['state'] == 'done')
+                g.web.login(word['password'])
             g.wait_ok()
             s.said('bản trước ở phía %s: đồng bộ bình thường' % next(iter(sources)))
         finally:
@@ -355,6 +402,8 @@ def odd(folder, windows):
                     wrong.append((path, body, exc.status, exc.answer))
         for web, source in ((s.vps, 'controller/main.py'), (g.web, 'agent/nas_manager.py')):
             for path in posts(source):
+                if path == '/api/flow':  # Goes on until the page is closed.
+                    continue
                 judge(web, path, None)
                 if path.startswith(LEFT_OUT) or path in ('/api/logout', '/api/login', '/api/account'):
                     continue
@@ -374,4 +423,115 @@ def odd(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, mixed]
+def buttons(folder, windows):
+    """The buttons that no other part presses, each with its result."""
+    s, g, lan, store = ready(folder, windows)
+    try:
+        v, name = s.vps, g.interface
+        assert v('/api/state')['step'] == 'done' and v('/api/overview') and v('/api/suite') and v('/api/traffic') and v('/api/release')
+        for view in ('main', 'settings'):
+            together = v('/api/together?' + view)
+            assert together, view
+        guest = type(v)(v.port)
+        shared = v('/api/share-peer', {**lan, 'hours': 1, 'once': True})
+        token = shared['path'].partition('#')[2]
+        assert 'config' not in guest('/api/share', {'token': token}) and 'PrivateKey' in guest('/api/share', {'token': token, 'open': True})['config']
+        guest.refused('/api/share', {'token': token, 'open': True})  # Only once.
+        token = v('/api/share-peer', {**lan, 'hours': 24, 'once': False})['path'].partition('#')[2]
+        assert all(guest('/api/share', {'token': token, 'open': True})['qr']['path'] for _ in range(2))
+        v('/api/share-peer', {**lan, 'revoke': True})
+        guest.refused('/api/share', {'token': token, 'open': True})
+        gateway = s.peer(g.ip)
+        assert v('/api/name-machine', {**gateway, 'label': 'Tên mới'})['label'] == 'Tên mới'
+        assert v('/api/interface-relay', {'on': True})['relay'] and v('/api/wireguard')['relay'] and not v('/api/interface-relay', {'on': False})['relay']
+        udp = free_port()
+        assert v('/api/interface-port', {'port': udp})['udp_port'] == udp and v('/api/wireguard')['udp_port'] == udp
+        v('/api/interface-restart', {})
+        assert v('/api/wireguard')['running'] and lan['public_key'] in s.controller.interfaces()['vpntest']['peers']
+        v('/api/clean-peers', {'wg_ips': []})
+        assert v('/api/key', {})['code'].startswith('WGS1.')
+        made = v('/api/backup-now', {})
+        file = (made.get('files') or made.get('copies') or made['list'])[0]
+        assert v('/api/backup-file', {'name': file['name'], 'password': 'mat khau file 1'})
+        for kind in ('', '?mode=client'):
+            assert v('/api/windows-package' + kind)
+        moved = free_port()
+        v('/api/settings', {'public_host': '127.0.0.1', 'port': str(moved), 'agents': '', 'web_public': False, 'web_allow': '', 'web_hosts': '', 'key': ''})
+        assert v('/api/key', {})['key'] and wait(lambda: str(moved) in str(v('/api/overview')))
+        v('/api/settings', {'public_host': '127.0.0.1', 'port': str(s.sync), 'agents': '', 'web_public': False, 'web_allow': '', 'web_hosts': '', 'key': ''})
+        g.wait_ok()
+        s.said('Controller: chia sẻ, đặt tên, relay, port, khởi động lại interface, sao lưu, gói Windows, đổi port đồng bộ')
+
+        a, look = g.web, lambda: next(i for i in g.web('/api/interfaces')['interfaces'] if i['interface'] == name)
+        udp = free_port()
+        a('/api/tune', {'interface': name, 'listen_port': str(udp), 'keepalive': '5', 'vps': ''})
+        wait(lambda: look()['listen_port'] == udp and look()['keepalive'] == 5 and look()['state'] == 'ok', 60)
+        if not windows:
+            a('/api/relay', {'interface': name, 'on': True})
+            assert look()['relay']
+            a('/api/relay', {'interface': name, 'on': False})
+            assert not look()['relay']
+        ask = lambda path, body=None, **more: a(path, body, port=look()['port'], **more)
+        token = re.findall(r"'X-CSRF-Token':'([^']+)'", ask('/database'))[-1]
+        control = lambda action: ask('/api/v1/agent/control', {'action': action}, X_CSRF_Token=token)
+        for path in ('/', '/console', '/interfaces', '/settings/controller', '/api/v1/interfaces', '/api/v1/peers?interface=' + name, '/console/peers?interface=' + name, '/api/v1/gateway/check',
+                     *('/api/v1/agent/' + n for n in ('status', 'debug', 'check', 'logs?limit=20', 'help'))):
+            assert ask(path), path
+        assert ask('/api/v1/agent/debug')['peers']
+        control('stop')
+        assert ask('/api/v1/agent/status')['paused']
+        a.refused('/api/v1/agent/control', {'action': 'start'}, port=look()['port'], X_CSRF_Token='x')
+        control('start')
+        g.wait_ok()
+        control('restart')
+        g.wait_ok()
+        page = look()['port']
+        a('/api/remove', {'interface': name})
+        assert look()['port'] is None and lan['public_key'] in g.machine.interfaces()[name]['peers']  # The devices stay.
+        assert a('/api/add', {'interface': name, 'port': str(page)})['port'] == page
+        g.wait_ok()
+        a('/api/remove', {'interface': name})
+        a('/api/delete-interface', {'interface': name})
+        assert name not in g.machine.interfaces()
+        s.said('agent: port, keepalive, mọi trang, tạm dừng, chạy lại, ngừng quản lý, thêm lại, xóa interface')
+    finally:
+        s.close()
+
+
+def moving(folder, windows):
+    """The Controller goes to another VPS, and its machines follow."""
+    s, g, lan, store = ready(folder, windows)
+    try:
+        new = s.add('vps2', s.controller.program, WG_SUITE_STATE=str(s.folder / 'vps2'), WG_MODE='controller', WEB_PORT='PORT_OF_PAGE', WEB_BIND='127.0.0.1')
+        new.start().account()
+        old, web, port, udp = s.vps, new.web, free_port(), free_port()
+        web.refused('/api/move-read', {'code': 'WGM1.x'})
+        code = old('/api/move-code', {})['code']
+        read = web('/api/move-read', {'code': code})['move']
+        assert read['answers'] and read['interface'] == 'vpntest', read
+        web.refused('/api/move-ask', {'public_host': '127.0.0.1', 'port': str(s.sync), 'udp': str(udp)})  # That is the old one.
+        web('/api/move-ask', {'public_host': '127.0.0.1', 'port': str(port), 'udp': str(udp)})
+        view = wait(lambda: (lambda m: m if m and m['stage'] == 'asked' else None)(old('/api/move')['move']), 40, 'yêu cầu chuyển')
+        assert view['code'] == web('/api/move')['move']['code']
+        found = wait(lambda: (lambda r: r if r['ok'] else None)(old('/api/move-check', {})), 40, 'kiểm tra VPS mới')
+        old.refused('/api/move-approve', {'approve': True, 'code': '000'})
+        assert old('/api/move-approve', {'approve': True, 'code': found['code']})['ok']
+        wait(lambda: web('/api/state')['step'] == 'done', 60, 'VPS mới nhận dữ liệu')
+        assert {p['wg_ip'] for p in web('/admin/v1/peers')['peers']} >= {lan['wg_ip'], store['wg_ip'], g.ip}
+        wait(lambda: all(m['arrived'] for m in old('/api/move')['move']['machines']), 90, 'gateway sang VPS mới')
+        old('/api/move-finish', {})
+        wait(lambda: 'vpntest' not in s.controller.interfaces(), 40, 'VPS cũ tắt interface')
+        assert old('/api/state')['step'] == 'moved'
+        web('/api/create-peer', {'label': 'Sau khi chuyển', 'wg_ip': NETWORK + '.88'})
+        key = wait(lambda: next((p['public_key'] for p in web('/admin/v1/peers')['peers'] if p['wg_ip'] == NETWORK + '.88'), None))
+        wait(lambda: key in g.machine.interfaces()[g.interface]['peers'], 60, 'VPS mới điều khiển gateway')
+        g.wait_ok()
+        old.refused('/api/move-leave', {'confirm': 'x'})
+        old('/api/move-leave', {'confirm': 'XOA'})
+        wait(lambda: old('/api/state')['step'] == 'install', 40)
+        s.said('chuyển VPS: mã, kiểm tra, đồng ý, gateway tự sang, kết thúc, xóa dữ liệu ở VPS cũ')
+    finally:
+        s.close()
+
+
+ALL = [routes, sign_in, copies, client, daily, odd, mixed, buttons, moving]

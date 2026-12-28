@@ -10,8 +10,10 @@ def read(rows):
     word = sum(rows[y][8] << i for i, y in enumerate((0, 1, 2, 3, 4, 5, 7, 8)))
     word |= sum(rows[8][x] << i for i, x in ((8, 7), (9, 5), (10, 4), (11, 3), (12, 2), (13, 1), (14, 0)))
     second = sum(rows[8][size - 1 - i] << i for i in range(8)) | sum(rows[size - 15 + i][8] << i for i in range(8, 15))
-    assert word == second and word in FORMATS
-    mask = FORMATS.index(word)
+    low = word in FORMATS_L
+    formats = FORMATS_L if low else FORMATS
+    assert word == second and word in formats
+    mask = formats.index(word)
     skip = {(x, y) for x in range(9) for y in range(9)} | {(x, y) for x in range(size - 8, size) for y in range(9)}
     skip |= {(y, x) for x, y in skip} | {(6, i) for i in range(size)} | {(i, 6) for i in range(size)}
     centres = CENTRES[version]
@@ -31,7 +33,7 @@ def read(rows):
                     bits.append(rows[y][column] ^ (FLIP[mask](y, column)))
         up, x = not up, x - 2
     words = [int(''.join(str(int(b)) for b in bits[i:i + 8]), 2) for i in range(0, len(bits) - 7, 8)]
-    ecc, groups = LAYOUT[version]
+    ecc, groups = (LAYOUT_L if low else LAYOUT)[version]
     lengths = [n for count, n in groups for _ in range(count)]
     blocks, at = [[] for _ in lengths], 0
     for i in range(max(lengths)):
@@ -65,7 +67,12 @@ times = lambda a, b: 0 if not a or not b else EXP[(LOG[a] + LOG[b]) % 255]
 # Tables printed in the standard for level M.
 FORMATS = [int(b, 2) for b in ('101010000010010', '101000100100101', '101111001111100', '101101101001011',
                                '100010111111001', '100000011001110', '100111110010111', '100101010100000')]
-CENTRES = {1: (), 2: (6, 18), 5: (6, 30), 7: (6, 22, 38), 10: (6, 28, 50), 14: (6, 26, 46, 66), 15: (6, 26, 48, 70), 16: (6, 26, 50, 74)}
+# Level L, for a configuration with many gateways.
+FORMATS_L = [int(b, 2) for b in ('111011111000100', '111001011110011', '111110110101010', '111100010011101',
+                                 '110011000101111', '110001100011000', '110110001000001', '110100101110110')]
+LAYOUT_L = {18: (30, [(5, 120), (1, 121)]), 19: (28, [(3, 113), (4, 114)]), 25: (26, [(8, 106), (4, 107)]), 30: (30, [(5, 115), (10, 116)])}
+CENTRES = {18: (6, 30, 56, 82), 19: (6, 30, 58, 86), 25: (6, 32, 58, 84, 110), 30: (6, 26, 52, 78, 104, 130),
+           1: (), 2: (6, 18), 5: (6, 30), 7: (6, 22, 38), 10: (6, 28, 50), 14: (6, 26, 46, 66), 15: (6, 26, 48, 70), 16: (6, 26, 50, 74)}
 LAYOUT = {1: (10, [(1, 16)]), 2: (16, [(1, 28)]), 5: (24, [(2, 43)]), 7: (18, [(4, 31)]), 10: (26, [(4, 43), (1, 44)]),
           14: (24, [(4, 40), (5, 41)]), 15: (24, [(5, 41), (5, 42)]), 16: (28, [(7, 45), (3, 46)])}
 FLIP = [lambda i, j: (i + j) % 2 == 0, lambda i, j: i % 2 == 0, lambda i, j: j % 3 == 0, lambda i, j: (i + j) % 3 == 0,
@@ -85,6 +92,18 @@ class QrTests(unittest.TestCase):
             self.assertEqual(len(rows), version * 4 + 17)
             self.assertEqual(read(rows), text, version)
 
+        self.assertEqual([qr.capacity(v, qr.L) for v in range(1, 31)],
+                         [17, 32, 53, 78, 106, 134, 154, 192, 230, 271, 321, 367, 425, 458, 520, 586, 644, 718, 792, 858,
+                          929, 1003, 1091, 1171, 1273, 1367, 1465, 1528, 1628, 1732])
+
+    def test_a_configuration_with_many_gateways(self):
+        for version in LAYOUT_L:
+            text = ('[Peer]\nPublicKey = Ab9+/=\n' * 80)[:qr.capacity(version, qr.L)]
+            rows = qr.encode(text)
+            self.assertEqual(len(rows), version * 4 + 17)
+            self.assertEqual(read(rows), text, version)
+
     def test_too_long(self):
         with self.assertRaises(ValueError):
-            qr.encode('x' * 667)
+            qr.encode('x' * (qr.LONGEST + 1))
+        self.assertEqual(qr.LONGEST, 1732)

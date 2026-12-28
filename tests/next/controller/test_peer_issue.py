@@ -87,6 +87,21 @@ class IssueTests(unittest.TestCase):
             self.assertEqual([p['wg_ip'] for p in gateway_manager.export_gateway('10.8.0.3')['peers']], [answer['wg_ip']])
             self.assertEqual(gateway_manager.export_gateway('10.8.0.4')['peers'], [])
 
+    def test_a_shorter_code_with_some_of_the_gateways(self):
+        self.nas()
+        with closing(sqlite3.connect(self.path)) as con, con:
+            con.execute("INSERT INTO admin_gateway_roles VALUES('10.8.0.4','COLD','gateway')")
+        listed = [dict(g, endpoint=g['endpoint'] or '203.0.113.8:1') for g in issue.gateways(DATA)]
+        with patch.object(issue, 'gateways', lambda data: listed):
+            answer = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': ['10.8.0.3', '10.8.0.4']})
+            ip, key = answer['wg_ip'], answer['public_key']
+            self.assertEqual([(c['wg_ip'], c['needed'], c['taken']) for c in answer['choices']], [('10.8.0.3', True, True), ('10.8.0.4', False, True)])
+            short = issue.show(DATA, ip, key, set())  # The one for the Internet always stays.
+            self.assertEqual(([g['wg_ip'] for g in short['gateways']], [c['taken'] for c in short['choices']]), (['10.8.0.3'], [True, False]))
+            self.assertNotIn('COLD', short['config'])
+            self.assertEqual(short['settings'], answer['settings'])  # Nothing was saved, no permission lost.
+            self.assertEqual(issue.show(DATA, ip, key)['config'], answer['config'])
+
     def test_a_device_may_have_its_own_port(self):
         answer = issue.create(DATA, {'label': 'a'})
         self.assertNotIn('ListenPort', answer['config'])

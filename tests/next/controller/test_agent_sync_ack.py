@@ -47,6 +47,30 @@ class AckTests(unittest.TestCase):
         self.send([self.peer(P5, "100.100.100.5/32")])
         self.assertEqual(self.routes()[P5]["previous"], "10.0.0.0/8,100.100.100.5/32")
 
+    def test_speeds_by_the_clock_of_the_agent(self):
+        def say(rx, tx, **extra):
+            self.assertEqual(self.send([{"wg_ip": P5, "handshake": 0, "rx_bytes": rx, "tx_bytes": tx}], **extra), "ok")
+            row = json.loads(self.path.read_text())["reports"][IP]["peers"][0]
+            return row.get("rx_speed"), row.get("tx_speed")
+        self.assertEqual(say(1000, 2000, measured=5000), (None, None))
+        self.assertEqual(say(4000, 2600, measured=6500), (2000, 400))
+        self.assertEqual(say(4000, 2600, measured=6500), (2000, 400))  # The same reading, said again.
+        self.assertEqual(say(10, 10, measured=7500), (None, None))  # The interface started again.
+        self.assertEqual(say(1010, 10, measured=8500), (1000, 0))
+        self.assertEqual(say(5000, 5000, measured=20), (None, None))  # The computer started again.
+        self.assertEqual(say(6000, 6000), (None, None))  # An agent of version 114.
+        for bad in ("1", -1, 1.5, True, 2 ** 53):
+            self.assertNotEqual(self.send([self.peer(P5)], measured=bad), "ok")
+
+    def test_a_watched_page_hurries_the_reports(self):
+        import traffic
+        with patch.object(traffic, "RUNTIME", self.path.parent), patch.object(traffic, "DATA", self.path.parent):
+            self.assertFalse(traffic.somebody_looks())
+            self.path.with_name("controller-agent-acks.json").write_text(json.dumps({"reports": {IP: {"peer_reported_at": int(time.time()), "peers": [{"wg_ip": P5, "rx_bytes": 5, "tx_bytes": 6, "rx_speed": 7, "tx_speed": 8}]},
+                                                                                                   "100.100.100.9": {"peer_reported_at": 5, "peers": [{"wg_ip": P5, "rx_bytes": 5, "tx_bytes": 6, "rx_speed": 7, "tx_speed": 8}, {"wg_ip": P6}]}}}))
+            self.assertEqual(traffic.watched({"K": [1, 2, 3, 4]}), {"vps": {"K": [1, 2, 3, 4]}, "gateways": {IP: {P5: [5, 6, 7, 8]}, "100.100.100.9": {P5: [5, 6, 0, 0]}}})
+            self.assertTrue(traffic.somebody_looks())
+
     def test_relay_is_remembered(self):
         import peer_issue
         for given, said in ((True, {IP}), ("yes", set()), (True, {IP}), (None, set())):

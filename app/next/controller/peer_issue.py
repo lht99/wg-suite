@@ -474,10 +474,13 @@ def for_machine(data, ip, key):
     return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing}
 
 
-def render(data, ip, label, private, kept, own, active):
-    """The configuration as it should be now: every gateway that the client belongs to, with current addresses."""
-    given = follow_default(data, kept, own, active)[0]  # As the user chose it; a relay changes it for the configuration only.
-    kept, peers, missing = parts(data, kept, own, active)
+def render(data, ip, label, private, kept, own, active, only=None):
+    """The configuration as it should be now: every gateway that the client belongs to, with current addresses.
+    `only` leaves gateways out of this copy, for a shorter QR code. The device keeps its permission for all of them."""
+    given, extra = follow_default(data, kept, own, active)  # As the user chose it; a relay changes it for the configuration only.
+    needed = {given['gateway'], *extra}  # The Internet and the DNS server depend on these.
+    taken = [g for g in own if only is None or g['wg_ip'] in only or g['wg_ip'] in needed]
+    kept, peers, missing = parts(data, kept, taken, active)
     shown = [{k: p[k] for k in ('wg_ip', 'label', 'internet')} for p in peers[1:]]
     text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s%s' % (private, ip, 'ListenPort = %d\n' % kept['listen'] if kept.get('listen') else '', 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
     text += ''.join(section(p['public_key'], p['endpoint'], p['allowed_ips'], p['keepalive']) for p in peers)
@@ -488,10 +491,11 @@ def render(data, ip, label, private, kept, own, active):
     except ValueError:
         side, drawn = 0, ''
     return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s.conf' % ip.rpartition('.')[2],
-            'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, 'settings': {
+            'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, **({'public_key': public_key(private)} if private else {}),
+            'choices': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'needed': g['wg_ip'] in needed, 'taken': g in taken} for g in own], 'settings': {
                 'gateways': [g['wg_ip'] for g in own],
                 'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
-                'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn}}
+                'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn, 'longest': qr.LONGEST}}
 
 
 def stored(ip, key):
@@ -631,12 +635,12 @@ def allow(con, ip, key, gateway, now):
                 'ON CONFLICT(gateway_ip,client_ip) DO UPDATE SET enabled=1,updated=excluded.updated', (gateway, ip, now, ip + '/32'))
 
 
-def show(data, ip, key):
-    """Open the configuration of a peer made here again."""
+def show(data, ip, key, only=None):
+    """Open the configuration of a peer made here again, with all its gateways or only some."""
     private, kept = stored(ip, key)
     label = next((r['label'] for r in listed() if r['public_key'] == key), '')
     active = gateways(data)
-    return render(data, ip, label, private, kept, members(ip, key, active), active)
+    return render(data, ip, label, private, kept, members(ip, key, active), active, only)
 
 
 def tunnel_of(data, ip):

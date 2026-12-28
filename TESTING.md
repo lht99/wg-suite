@@ -26,6 +26,8 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | `sign_in` | OTP của agent: bật, bắt buộc, đặt lại, tắt cho mọi máy; yêu cầu hỗ trợ bị từ chối và được duyệt; mật khẩu mới; không lộ mật khẩu trong log |
 | `copies` | Sao lưu agent: đã mã hóa, khôi phục cho agent đang chạy, máy mới thay máy cũ, chọn sai bản, máy cũ còn chạy |
 | `client` | Laptop Windows chỉ làm client: vào VPN, đổi dải, tạm khóa, tắt bật, tường lửa, OTP, đặt lại mật khẩu, mất VPS, khởi động lại, đổi IP, bị xóa |
+| `buttons` | Chia sẻ link, đổi port, chuyển tiếp, sao lưu, gói Windows, đổi port đồng bộ; agent: port, tạm dừng, chạy lại, ngừng quản lý, thêm lại, xóa |
+| `moving` | Chuyển Controller sang VPS khác, gateway tự đi theo, xóa dữ liệu ở VPS cũ |
 | `daily` | Thiết bị và QR, hạn dùng, chẩn đoán, đổi IP, WoL, nhật ký, sao lưu VPS, khóa riêng, port và IP của gateway, OTP và mật khẩu của Controller, mọi trang mở được |
 | `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
 | `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
@@ -37,6 +39,10 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | Trang web không có khóa đăng ký trong biến môi trường nên mã hóa bằng khóa rỗng | `test_care.test_the_web_page_finds_the_registration_key`, `sign_in`, `copies` |
 | Import vòng giữa các module mới | mọi kịch bản; `tests/run.py` |
 | Dọn import làm mất tên mà module khác dùng | `static.py` |
+| Trang agent của máy chỉ làm client không hiện tốc độ và lưu lượng | `client` |
+| Bấm Thiết bị trên điện thoại thì trang nhảy xuống, che menu | `static.py` (tên mục trùng tên phần tử) |
+| API từ chối một trường mới vì chưa khai báo kiểu | `daily` |
+| Nhiều gateway thì báo “cấu hình quá dài”, không có mã QR | `tests/next/controller/test_qr.py` |
 | API làm xong việc nhưng trả sai kiểu nên trang báo lỗi 500 | `copies` |
 | Windows: route tạo trước khi agent khởi động lại không gỡ được | `test_windows.test_route_of_an_earlier_run_is_still_removed` |
 | Windows: hai tiến trình đọc và ghi cùng một file thì một bên bị từ chối | `test_suite.test_read_while_it_is_replaced`, mọi kịch bản |
@@ -52,6 +58,9 @@ WireGuard giả không cho biết những việc này:
 - [ ] Route thủ công: máy Windows hoặc laptop mở được `11.11.11.11` sau NAS, và ngừng được khi xóa.
 - [ ] Bật máy từ xa (WoL): máy tính thật khởi động.
 - [ ] Quét QR OTP của agent bằng ứng dụng trên điện thoại.
+- [ ] Bật RDP trên máy Windows Pro, vào được từ máy khác trong VPN; tắt thì không vào được nữa.
+- [ ] Tốc độ trên trang agent và Controller khớp với một lượt tải file lớn.
+- [ ] Bấm Thiết bị trên điện thoại thật: menu còn thấy, mọi nút bấm được.
 - [ ] Máy mới thay máy cũ: điện thoại nối lại mà không quét QR.
 - [ ] Tường lửa DSM và Windows Firewall, NetNat trên Windows.
 - [ ] Nút **Cập nhật** trên Windows từ bản trước.

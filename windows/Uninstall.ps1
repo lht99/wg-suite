@@ -45,6 +45,8 @@ if ($old) {
     $service = New-Object -ComObject Schedule.Service; $service.Connect()
     $service.GetFolder('\').DeleteTask('WG-Agent', 0)
 }
+$remote = Join-Path $Program 'app\win_rdp.py'
+if ((Test-Path -LiteralPath (Join-Path $Data 'rdp.json')) -and (Test-Path -LiteralPath $remote)) { & (Join-Path $Program 'python\python.exe') -X utf8 -B $remote }  # Remote Desktop as it was before.
 foreach ($name in $names) {
     & (Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe') /uninstalltunnelservice $name | Out-Null
     try { Get-NetNat | Where-Object Name -eq "wg-agent-$name" | Remove-NetNat -Confirm:$false } catch { }

@@ -24,6 +24,7 @@ TABLE = 'CREATE TABLE IF NOT EXISTS agent_password_orders (public_key TEXT PRIMA
 HELP = 'CREATE TABLE IF NOT EXISTS agent_help (public_key TEXT PRIMARY KEY, id TEXT NOT NULL, code TEXT NOT NULL, at INTEGER NOT NULL, refused INTEGER NOT NULL)'
 HOUR = 3600
 PAGES = 'CREATE TABLE IF NOT EXISTS agent_pages (public_key TEXT PRIMARY KEY, otp INTEGER NOT NULL)'
+REMOTE = 'CREATE TABLE IF NOT EXISTS agent_rdp (public_key TEXT PRIMARY KEY, port INTEGER NOT NULL)'
 _HEARD = {}  # public key -> what this agent said last
 
 
@@ -42,13 +43,21 @@ def heard(key, page):
     done, wanted, otp = page.get('password'), page.get('help'), page['otp']
     done = done if isinstance(done, str) and len(done) <= 32 else ''
     asks = (wanted['id'], wanted['code']) if isinstance(wanted, dict) and re.fullmatch('[0-9a-f]{16}', str(wanted.get('id'))) and re.fullmatch('[0-9]{8}', str(wanted.get('code'))) else None
-    if _HEARD.get(key) == (done, asks, otp):
+    rdp = page.get('rdp')
+    rdp = rdp if type(rdp) is int and 0 <= rdp < 65536 else 0  # From version 115, only Windows: the port of Remote Desktop, 0 while it is off.
+    if _HEARD.get(key) == (done, asks, otp, rdp):
         return
     with closing(db()) as con, con:
         con.execute(TABLE)
         con.execute(HELP)
         con.execute(PAGES)
         con.execute('INSERT OR REPLACE INTO agent_pages VALUES(?,?)', (key, int(otp)))
+        con.execute(REMOTE)
+        before = con.execute('SELECT port FROM agent_rdp WHERE public_key=?', (key,)).fetchone()
+        if (before[0] if before else 0) != rdp:
+            con.execute('INSERT OR REPLACE INTO agent_rdp VALUES(?,?)', (key, rdp))
+            machine = next((p for p in peer_issue.listed() if p['public_key'] == key), {})
+            print(version.now(), 'Máy Windows %s %s' % (machine.get('label') or machine.get('wg_ip') or key[:12], 'cho phép Remote Desktop từ VPN' if rdp else 'đã tắt Remote Desktop'), flush=True)
         con.execute("UPDATE agent_password_orders SET done=1,sealed='' WHERE public_key=? AND id=?", (key, done))
         known = con.execute('SELECT id FROM agent_help WHERE public_key=?', (key,)).fetchone()
         if known and (asks is None or known[0] != asks[0]):
@@ -56,7 +65,13 @@ def heard(key, page):
         if asks and (known is None or known[0] != asks[0]):
             con.execute('INSERT INTO agent_help VALUES(?,?,?,?,0)', (key, *asks, int(time.time())))
             print(version.now(), 'Một agent xin đặt lại mật khẩu, chờ duyệt ở mục Gateway', flush=True)
-    _HEARD[key] = done, asks, otp
+    _HEARD[key] = done, asks, otp, rdp
+
+
+def remote_desktop():
+    """{public key: port} of the Windows computers whose users allow Remote Desktop."""
+    with closing(db_readonly()) as con:
+        return dict(con.execute('SELECT public_key,port FROM agent_rdp WHERE port>0')) if 'agent_rdp' in tables(con) else {}
 
 
 def waiting(data, now=time.time):

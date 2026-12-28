@@ -21,7 +21,9 @@ import nas_install
 import nas_join
 import nas_pair
 import nas_password
+import nas_rdp
 from nas_interfaces import READER
+import flow
 import qr
 import store
 import suite
@@ -224,13 +226,20 @@ def add(form):
         data['instances'].append({'interface': name, 'port': port})
         write(data)
         start(name, port)
-    for _ in range(40):  # Answer once the new page can be opened.
+    if not opened(port):
+        raise Invalid('Đã thêm %s nhưng trang chưa mở được. Xem log của container.' % name)
+    return {'port': port}
+
+
+def opened(port):
+    """Whether the page of an interface can be opened, after waiting for it."""
+    for _ in range(40):  # Answer once the new page is there.
         try:
             socket.create_connection(('127.0.0.1' if BIND == '0.0.0.0' else BIND, port), 1).close()
-            return {'port': port}
+            return True
         except OSError:
             time.sleep(0.25)
-    raise Invalid('Đã thêm %s nhưng trang chưa mở được. Xem log của container.' % name)
+    return False
 
 
 def remove(form):
@@ -373,6 +382,7 @@ def tune(form):
             child = CHILDREN.pop(name)
             child.stop()
             start(name, child.port)
+            opened(child.port)
     print('[%s] Port UDP %d, keepalive tới client %d giây%s' % (name, port, keepalive, ', địa chỉ VPS ' + str(form['vps']) if form.get('vps') else ''), flush=True)
     return {'ok': True}
 
@@ -449,10 +459,38 @@ def restore(said=set()):
         pass
 
 
-ACTIONS = {'/api/add': add, '/api/remove': remove, '/api/join': join, '/api/delete-interface': delete_interface, '/api/tune': tune, '/api/client': client, '/api/relay': relay}
+def remote_desktop(form):
+    """The person who uses this computer lets the devices of the VPN control it, or no longer."""
+    on = form.get('on') is True
+    if on and form.get('agree') is not True:
+        raise Invalid('Hãy đọc cảnh báo rồi xác nhận trước khi bật.')
+    with LOCK:
+        try:
+            nas_rdp.switch(on)
+        except ValueError as exc:
+            raise Invalid(str(exc)) from None
+    nas_client.hurry()
+    return {'rdp': nas_rdp.view()}
 
 
-DONE = {'/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client', '/api/relay': 'đổi việc nối các máy',
+nas_client.RDP = nas_rdp.report
+
+
+def keep_remote_desktop(again=False, said=set()):
+    try:
+        with LOCK:
+            nas_rdp.keep_up(again)
+        said.clear()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        if str(exc) not in said:
+            said.add(str(exc))
+            print('LỖI: không giữ được cài đặt Remote Desktop: %s' % exc, flush=True)
+
+
+ACTIONS = {'/api/rdp': remote_desktop, '/api/add': add, '/api/remove': remove, '/api/join': join, '/api/delete-interface': delete_interface, '/api/tune': tune, '/api/client': client, '/api/relay': relay}
+
+
+DONE = {'/api/rdp': 'đổi Remote Desktop', '/api/add': 'quản lý interface', '/api/remove': 'ngừng quản lý', '/api/join': 'gửi yêu cầu vào VPS', '/api/delete-interface': 'xóa interface', '/api/tune': 'lưu port, keepalive, địa chỉ VPS', '/api/client': 'đổi kết nối client', '/api/relay': 'đổi việc nối các máy',
         '/api/retire': 'tắt tunnel cũ', '/api/bring-back': 'bật lại tunnel cũ', '/api/account': 'tạo tài khoản', '/api/login': 'đăng nhập', '/api/password': 'đổi mật khẩu', '/api/two-factor': 'đổi đăng nhập hai lớp', '/api/help': 'gửi yêu cầu hỗ trợ', '/api/suite/mode': 'đổi chế độ',
         '/api/suite/clean': 'dọn dữ liệu cũ'}
 FIELDS = (('interface', ''), ('action', ''), ('controller', 'VPS'), ('port', 'port'), ('mode', 'chế độ'), ('replace', 'thay cho'), ('listen_port', 'UDP'), ('keepalive', 'keepalive'), ('vps', 'VPS'))
@@ -649,13 +687,15 @@ class Handler(BaseHTTPRequestHandler):
             if not self.signed_in():
                 return self.reply(401, {'error': 'Hãy đăng nhập lại.'})
             return self.reply(200, JOIN.view() if JOIN else {'state': 'idle'})
+        if path == '/api/flow':
+            return flow.stream(self, nas_client.flow) if self.signed_in() else self.reply(401, {'error': 'Hãy đăng nhập lại.'})
         if path == '/api/interfaces':
             if not self.signed_in():
                 return self.reply(200, {'step': 'account' if store.manager() is None else 'login', 'web_port': PORT})
             try:
                 with LOCK:
                     taken = {i['port'] for i in store.manager()['instances']} | {PORT}
-                    return self.reply(200, {'step': 'interfaces', 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
+                    return self.reply(200, {'step': 'interfaces', 'two_factor': bool(store.manager()['auth'].get('totp')), 'otp_required': store.otp_required(), 'version': version.VERSION.replace('-win', ''), 'suggested': suggested(), 'client_mode': nas_client.AVAILABLE, 'rdp': nas_rdp.view(), 'interfaces': scan(), 'port': suggest_port(taken), 'udp_port': wg_tunnel.free_udp(), 'forwarding': wg_forward.enabled()})
             except (Invalid, ValueError, OSError, subprocess.SubprocessError):
                 return self.reply(500, {'error': 'Không quét được WireGuard. Kiểm tra container có quyền NET_ADMIN và mạng host.'})
         self.reply(404, {'error': 'Không tìm thấy'})
@@ -764,6 +804,7 @@ if __name__ == '__main__':
                 print('LỖI: chưa làm được yêu cầu của Controller về đăng nhập: ' + type(exc).__name__, flush=True)
         if waited % 10 == 0:
             restore()
+            keep_remote_desktop(waited == 10)
         if waited % 300 == 0 and store.manager() is None:
             show_code()  # Log viewers that open late or drop the first lines still show it.
     for name in list(nas_client.RUNNING):

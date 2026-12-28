@@ -28,12 +28,14 @@ import nas_move
 import nas_address
 import nas_key
 import nas_password
+import nas_rdp
 import nas_port
 import nas_routes
 import nas_switch
 import nas_update
 import nas_wake
 import store
+import flow
 import suite
 import wg_forward
 import wg_tunnel
@@ -275,7 +277,7 @@ def managed_revocation_allowed():
 agent.managed_revocation_allowed = managed_revocation_allowed
 agent.udp_report = lambda: nas_port.report(agent) if INSTALLED_BY_WIZARD else None
 agent.address_report = lambda: nas_address.report(agent) if INSTALLED_BY_WIZARD else None
-agent.password_report = lambda: {**nas_password.report(), "restored": store.setting(nas_backup.DONE) or ""} if INSTALLED_BY_WIZARD else {}
+agent.password_report = lambda: {**nas_password.report(), **nas_rdp.report(), "restored": store.setting(nas_backup.DONE) or ""} if INSTALLED_BY_WIZARD else {}
 agent.wake_report = lambda: nas_wake.report() if INSTALLED_BY_WIZARD else None
 if INSTALLED_BY_WIZARD and MODE == "active":
     agent.signed_in = lambda answer, nonce: nas_key.signed_in(agent, answer, nonce, record_event)
@@ -404,7 +406,7 @@ def monitor():
         try:
             current = dump(agent.cfg["interface"])
             now = int(time.time())
-            moment = time.monotonic()
+            moment = next((p["measured"] for p in current.values()), time.monotonic())
             rates, changes = traffic.sample(current, moment)
             online_keys = link.sample(current, moment)
             for key, old, new in changes:
@@ -544,6 +546,9 @@ def serve():
                 return console_send(self, 200, nas_tabs.render(
                     self.path, not nas_install.installed(STATE), agent.cfg['interface'],
                     INSTALLED_BY_WIZARD, siblings()))
+            if path == "/api/v1/flow":
+                name = parse_qs(self.path.partition("?")[2]).get("interface", [agent.cfg["interface"]])[0]
+                return flow.stream(self, lambda: flow.transfer(name)) if name in nas_interfaces.READER.interfaces() else self.send_error(404)
             if path == "/api/v1/gateway/check":
                 return nas_gateway_check.handle(self, agent.cfg, STATE)
             if path in ("/interfaces", "/api/v1/interfaces", "/api/v1/peers", "/console/peers"):

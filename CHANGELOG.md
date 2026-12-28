@@ -1,5 +1,20 @@
 # Thay đổi
 
+## 115
+
+- **Tốc độ và lưu lượng trực tiếp**: Controller và agent tự đẩy số lên trang mỗi giây, có ngay khi mở. Tốc độ tính theo đúng lúc đọc bộ đếm nên không còn nhảy lung tung.
+- **Tách bộ đếm VPS và gateway** trên Controller: phần đi qua VPS riêng, phần thiết bị nối thẳng tới NAS hoặc máy Windows riêng. Biểu đồ 30 ngày giữ như cũ.
+- **Remote Desktop (RDP) trên agent Windows**, mặc định tắt. Người dùng máy đọc cảnh báo rồi tự bật; agent chỉ mở tường lửa cho dải VPN, tắt thì trả lại như trước. Controller ghi máy nào cho phép RDP. Windows bản Home không dùng được.
+- **Chọn gateway cho mã QR**: thiết bị được dùng nhiều gateway thì tạo mã chỉ gồm vài gateway cần dùng. Quyền của thiết bị không đổi.
+- Mã QR chứa được 1.732 ký tự, trước đây 666. Vẫn quá dài thì trang ghi rõ nguyên nhân và cách xử lý.
+- Cửa sổ QR nói rõ vì sao có thêm dải của máy chủ DNS trong AllowedIPs.
+- **Giao diện điện thoại và máy tính bảng**: mỗi thiết bị là một thẻ, không phải kéo ngang; menu hiện đủ.
+- Danh sách Thiết bị: mở mục **Khác** thì nút đổi thành **Đóng**.
+- Sửa: trên điện thoại, bấm Thiết bị thì trang tự nhảy xuống giữa danh sách, che mất menu và bộ lọc.
+- Sửa: trang agent của máy Windows chỉ làm client không hiện tốc độ và tổng lưu lượng.
+- Sửa: đổi port hoặc keepalive của agent xong, trang của interface có lúc chưa mở được ngay.
+- Sửa: trình duyệt ngắt kết nối giữa chừng không còn ghi một đoạn lỗi dài vào log.
+
 ## 114
 
 - **Route thủ công trên agent**: cho một IP hoặc dải mạng đi qua một máy trong VPN, có hiệu lực ngay, không cần Controller. Tab Cài đặt của agent. Khi Controller giao cùng dải, agent báo lại: đã áp dụng, **đã có rule thủ công**, hoặc lý do chưa dùng được.

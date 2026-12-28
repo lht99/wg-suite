@@ -23,6 +23,8 @@ Trên web của VPS (**Controller**):
 | Thêm NAS, máy Windows làm gateway | Gửi yêu cầu từ agent, so mã ở **Gateway → Chờ duyệt** |
 | Laptop Windows tự cập nhật, không cần QR | **Gateway → Tạo gói Windows**, loại chỉ làm client |
 | Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
+| Xem tốc độ trực tiếp qua VPS và qua từng gateway | **Tổng quan** và **Thiết bị**, tự cập nhật mỗi giây |
+| Mã QR chỉ gồm vài gateway | **Thiết bị → QR / config → Chọn gateway cho mã QR này** |
 | Tìm lỗi, xem lưu lượng | **Thiết bị → Khác → Chẩn đoán**, **Lưu lượng** |
 | Đặt lại mật khẩu, OTP của agent | **Thiết bị → Khác → Mật khẩu, OTP agent** |
 | Bắt buộc hoặc tắt OTP trên mọi agent | **Gateway → Đăng nhập hai lớp trên agent** |
@@ -47,7 +49,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:114
+    image: lht99/wg-suite:115
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped

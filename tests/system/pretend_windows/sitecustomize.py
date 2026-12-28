@@ -46,12 +46,18 @@ def run(command, **options):
         return pretend.run(['wg'] + words[1:], **options)
     if name == 'wireguard.exe':
         return tunnel(words[1], words[2])
+    if name == 'sc.exe' and words[-1] == 'TermService':
+        return pretend.answer(code=1056)
     if name == 'sc.exe':
         return service(words)
     if name == 'netsh':
         if 'route' in words:
             routes, network = set(pretend.read(pretend.FILE + '.routes', [])), next(w for w in words if w.startswith('prefix='))[7:]
             pretend.write(sorted(routes | {network} if 'add' in words else routes - {network}), pretend.FILE + '.routes')
+        if 'rule' in words:
+            rules, rule = pretend.read(pretend.FILE + '.rules', {}), next(w for w in words if w.startswith('name='))[5:]
+            rules.pop(rule, None)
+            pretend.write({**rules, **({rule: words} if 'add' in words else {})} if 'show' not in words else pretend.read(pretend.FILE + '.rules', {}), pretend.FILE + '.rules')
         return pretend.answer()
     if name == 'powershell.exe':
         nat = pretend.FILE + '.nat'
@@ -90,6 +96,11 @@ try:
     win.WIREGUARD.mkdir(exist_ok=True)
     for tool in ('wireguard.exe', 'wg.exe'):
         (win.WIREGUARD / tool).touch()
+    import win_rdp  # The registry of this computer stays as it is.
+    settings = pretend.FILE + '.registry'
+    win_rdp.value = lambda path, name: pretend.read(settings, {'EditionID': 'Professional', 'fDenyTSConnections': 1, 'UserAuthentication': 0} ).get(name) if path != win_rdp.POLICY else None
+    win_rdp.put = lambda path, name, number: pretend.write(dict(pretend.read(settings, {'EditionID': 'Professional', 'fDenyTSConnections': 1, 'UserAuthentication': 0}), **{name: number}), settings)
+    win_rdp.answers = lambda port: True
     alone = win.one_per_name  # Several pretended computers run at the same time.
     win.one_per_name = lambda name: alone('%s-%08x' % (name, zlib.crc32(pretend.FILE.encode())))
     win_routes.table = lambda index: set(pretend.read(pretend.FILE + ".routes", []))

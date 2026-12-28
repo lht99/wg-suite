@@ -530,11 +530,17 @@ def send_sync_ack(cfg, session_id, key, send):
         pass
 
 
+MEASURED = 0  # When observed_peers() read the counters, by the clock of this machine.
+
+
 def observed_peers():
     """Managed peers as WireGuard runs them now, including their AllowedIPs."""
+    global MEASURED
     peers, own = [], own_networks()  # The latter are said in `manual`, so that they do not look like a mistake.
     # dump() already reads the transfer counters; no extra wg call.
-    for item in recent(cfg["interface"], dump).values():
+    current = recent(cfg["interface"], dump, 0.5 if WATCHED.is_set() else 1.9)
+    MEASURED = max((p.get("measured", 0) for p in current.values()), default=0)
+    for item in current.values():
         stamp = item.get("latest_handshake")
         if type(stamp) is not int or stamp < 0:
             continue
@@ -594,30 +600,34 @@ def password_report():
 
 def report_peer_status():
     """What WireGuard of this machine uses now, and what became of the orders of the Controller."""
-    version = CONTROLLER["version"]
+    version, peers = CONTROLLER["version"], observed_peers()
     request = signed_request({
         "cmd": "agent_peer_status_v1", "state": "peer_status",
         "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
-        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": observed_peers(),
+        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "measured": int(MEASURED * 1000),
         "problems": problems(), "relay": relays(), "udp": udp_report(), "address": address_report(), "wake": wake_report(),
         **({"manual": manual_report(), **password_report()} if version.isdigit() and int(version) >= 114 else {}),  # 113 leaves it out.
     }, SESSION["key"])
-    return request_controller(request, cfg["controller"], cfg["port"]).get("status") == "ok"
+    answer = request_controller(request, cfg["controller"], cfg["port"])
+    WATCHED.set() if answer.get("watched") is True else WATCHED.clear()
+    return answer.get("status") == "ok"
 
 
+WATCHED = threading.Event()  # Somebody looks at the speeds on the page of the Controller.
 REPORT = threading.Event()  # Something changed on this machine: tell the Controller now instead of at the next round.
 
 
 def phase25_peer_status_loop():
     while True:
         REPORT.clear()
+        start = time.monotonic()
         try:
             if (cfg.get("registration", {}).get("role") in ("gateway", "dual")
                     and SESSION.get("expires", 0) > int(time.time())):
                 report_peer_status()
         except Exception:
             pass
-        REPORT.wait(2)
+        REPORT.wait(max(0.2, 1 - (time.monotonic() - start)) if WATCHED.is_set() else 2)
 
 WAKE = threading.Event()  # The Controller has news: sync now instead of at the next interval.
 

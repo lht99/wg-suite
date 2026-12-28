@@ -16,7 +16,7 @@ function nameOf(ip) { return peers.find(p => p.wg_ip === ip)?.label || (agentOf(
 function applyPeerFilters() {
   const gateway = $("filterGateway").value, state = $("filterPresence").value, text = $("filterText").value.trim().toLowerCase();
   let visible = 0, total = 0;
-  for (const row of $("peers").querySelectorAll("tr[data-peer]")) {
+  for (const row of $("peerRows").querySelectorAll("tr[data-peer]")) {
     const p = presence[row.dataset.peer] || {state: "unknown", gateways: []};
     const status = row.querySelector("[data-source-status]");
     if (status) renderSources(status, p);
@@ -102,7 +102,7 @@ function showView() {
     if (link.pathname === "/" && link.hash === "#" + view) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
 }
-window.addEventListener("hashchange", showView);
+window.addEventListener("hashchange", () => { showView(); scrollTo(0, 0); });
 function goTo(view) { if (location.hash !== "#" + view) location.hash = view; showView(); }
 
 // --- Things to handle, derived from /health by rules.js.
@@ -595,26 +595,43 @@ async function refreshSyncStatus(health = true) {
   }
 }
 // --- Live counters of the interface. "Down" and "up" are from the device's side.
-let counters = null, blocked = null;  // Blocked: ports that the firewall of this VPS drops.
+let known = null, flowing = {}, reached = {}, flowLine = null, blocked = null;  // Flowing: public key -> [received, sent, per second, per second] on this VPS. Reached: gateway -> device -> the same, as that gateway counted. Blocked: ports that the firewall of this VPS drops.
 const size = n => { const units = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return `${i && n < 100 ? n.toFixed(1) : Math.round(n)} ${units[i]}`; };
 async function refreshTraffic() {
-  let w; try { w = await vps("wireguard"); } catch { return; }
-  blocked = w.blocked;
-  const now = performance.now(), seconds = counters ? (now - counters.at) / 1000 : 0, before = counters?.peers || {}, total = {down: 0, up: 0, downSpeed: 0, upSpeed: 0, online: 0};
-  const rows = new Map([...$("peers").querySelectorAll("tr[data-key]")].map(r => [r.dataset.key, r]));
+  try { known = await vps("wireguard"); } catch { return; }
+  blocked = known.blocked; drawTraffic(); listen();
+}
+function drawTraffic() {
+  const w = known, at = new Map(Object.keys(reached).map(g => [g, {down: 0, up: 0, downSpeed: 0, upSpeed: 0}])), told = new Map();
+  for (const [gateway, devices] of Object.entries(reached)) for (const [ip, [received, sent, up, down]] of Object.entries(devices)) {
+    if (ip === known?.address) continue;  // The tunnel to this VPS.
+    const sum = at.get(gateway), row = {gateway, down: sent, up: received, downSpeed: down || 0, upSpeed: up || 0}; for (const k in sum) sum[k] += row[k];
+    told.set(ip, [...(told.get(ip) || []), row]);
+  }
+  const amounts = r => `↓ ${size(r.down)}  ↑ ${size(r.up)}`, paces = r => `↓ ${size(r.downSpeed)}/s  ↑ ${size(r.upSpeed)}/s`, ways = [...at].filter(([, r]) => r.down + r.up);
+  const total = {down: 0, up: 0, downSpeed: 0, upSpeed: 0, online: 0}; if (!w) return;
+  const count = Object.keys(w.peers).length, rows = new Map([...$("peerRows").querySelectorAll("tr[data-key]")].map(r => [r.dataset.key, r]));
   for (const [key, p] of Object.entries(w.peers)) {
-    const old = before[key], speed = f => old && seconds > 0.5 && p[f] >= old[f] ? (p[f] - old[f]) / seconds : 0, down = speed("sent"), up = speed("received");
+    const [received, sent, up, down] = flowing[key] || [p.received, p.sent, 0, 0];
     const age = p.handshake ? Math.max(0, w.now - p.handshake) : null, online = age != null && age <= 180;
-    total.down += p.sent; total.up += p.received; total.downSpeed += down; total.upSpeed += up; total.online += online;
+    total.down += sent; total.up += received; total.downSpeed += down; total.upSpeed += up; total.online += online;
     const cell = rows.get(key)?.querySelector(".usage"); if (!cell) continue;
-    cell.replaceChildren(make("span", "", `↓ ${size(p.sent)}  ↑ ${size(p.received)}`), ...(down + up > 100 ? [make("small", "", `↓ ${size(down)}/s  ↑ ${size(up)}/s`)] : []), make("small", "", age == null ? "Chưa kết nối lần nào" : "Bắt tay " + formatAge(age)));
+    const mine = {down: sent, up: received, downSpeed: down, upSpeed: up}, main = through.get(key)?.gateway;  // The one for the Internet, and any other that is busy now.
+    const others = (told.get(cell.closest("tr").dataset.peer) || []).filter(r => r.gateway === main || !main && r.down + r.up || r.downSpeed + r.upSpeed > 100).sort((a, b) => (b.gateway === main) - (a.gateway === main));
+    const lines = (words, r) => [make("span", "", `${words}${amounts(r)}`), ...(r.downSpeed + r.upSpeed > 100 ? [make("small", "", paces(r))] : [])];
+    cell.replaceChildren(...lines(at.size ? "VPS " : "", mine), ...others.flatMap(r => lines(nameOf(r.gateway) + " ", r)), make("small", "", age == null ? "Chưa kết nối lần nào" : "Bắt tay " + formatAge(age)));
     cell.title = p.endpoint ? "Kết nối từ " + p.endpoint : "";
   }
   for (const [key, row] of rows) if (!w.peers[key]) row.querySelector(".usage").textContent = "—";
-  counters = {at: now, peers: w.peers};
-  const count = Object.keys(w.peers).length; $("wgState").textContent = `· ${w.interface} · ${w.running ? "đang chạy" : "đang tắt"}`; $("wgState").style.color = w.running ? "#8dd9b5" : "#ff9c9c";
-  $("wgOnline").textContent = `${total.online}/${count}`; $("wgSpeed").textContent = `↓ ${size(total.downSpeed)}/s  ↑ ${size(total.upSpeed)}/s`; $("wgTotal").textContent = `${size(total.down)} / ${size(total.up)}`; $("wgEndpoint").textContent = `${w.host}:${w.udp_port || "?"}`; $("wgFirst").hidden = count > 0;
+  $("wgState").textContent = `· ${w.interface} · ${w.running ? "đang chạy" : "đang tắt"}`; $("wgState").style.color = w.running ? "#8dd9b5" : "#ff9c9c";
+  $("wgOnline").textContent = `${total.online}/${count}`; $("wgSpeed").replaceChildren(make("div", "", (ways.length ? "VPS " : "") + (Object.values(flowing).some(f => f[2] !== null) || !count ? paces(total) : "đang đo…")), ...ways.map(([g, r]) => make("div", "", `${nameOf(g)} ${paces(r)}`))); $("wgTotal").replaceChildren(make("div", "", (ways.length ? "VPS " : "") + amounts(total)), ...ways.map(([g, r]) => make("div", "", `${nameOf(g)} ${amounts(r)}`))); $("wgEndpoint").textContent = `${w.host}:${w.udp_port || "?"}`; $("wgFirst").hidden = count > 0;
 }
+function listen() {  // Only while someone looks. The Controller sends new numbers every second.
+  if (document.hidden) { flowLine?.close(); flowLine = null; flowing = {}; reached = {}; return; }
+  if (flowLine && flowLine.readyState !== 2) return;
+  flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { ({vps: flowing, gateways: reached} = JSON.parse(e.data)); drawTraffic(); };
+}
+document.addEventListener("visibilitychange", listen);
 setInterval(() => { if (!document.hidden) refreshTraffic(); }, 3000);
 let shares = new Map();  // Public key -> the link that works now.
 function showShare(p) {
@@ -639,6 +656,7 @@ function showShare(p) {
 let locked = new Map();  // Devices made here: public key -> temporarily locked.
 let limits = new Map();  // Public key -> the end of its last day.
 let through = new Map();  // Public key -> {gateway, through} in the configuration of the device.
+let remotes = {};  // Public key -> port of Remote Desktop, where the user of that computer allows it.
 let twins = [];  // Addresses whose configuration seems to be used by two computers.
 let opened = new Set(), managed = new Set(), gone = [];  // Managed: a computer that keeps its own configuration.
 async function vps(path, body) {
@@ -658,7 +676,7 @@ async function changeAddress(p) {
 }
 async function showConfig(p) {
   const c = await vps("peer-config", {wg_ip: p.wg_ip, public_key: p.public_key});
-  $("configTitle").textContent = `${c.label || "Thiết bị"} · ${c.wg_ip}`; $("configBody").replaceChildren(...peerConfigNodes(c, "Config theo địa chỉ hiện tại của VPS và NAS.")); $("configDialog").showModal();
+  $("configTitle").textContent = `${c.label || "Thiết bị"} · ${c.wg_ip}`; showPeerConfig($("configBody"), c, "Config theo địa chỉ hiện tại của VPS và NAS.", body => vps("peer-config", body)); $("configDialog").showModal();
 }
 $("configClose").onclick = () => $("configDialog").close();
 $("configDialog").onclose = () => { if (!$("configDialog").open) $("configBody").replaceChildren(); };  // Not when it was opened again meanwhile.
@@ -673,7 +691,7 @@ async function refresh() {
   peers = list.value.data.peers;
   try {
     if (issued.status === "rejected") throw issued.reason;
-    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; twins = own.twins || []; limits = new Map(own.peers.filter(p => p.until).map(p => [p.public_key, p.until])); shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
+    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; remotes = own.rdp || {}; twins = own.twins || []; limits = new Map(own.peers.filter(p => p.until).map(p => [p.public_key, p.until])); shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
   } catch { opened = new Set(); gone = []; locked = new Map(); }
   $("cleanPeers").hidden = !gone.length; $("cleanPeers").textContent = `Dọn ${gone.length} thiết bị đã xóa`;
   await refreshHealth();
@@ -684,13 +702,14 @@ async function refresh() {
   const asked = sessionStorage.getItem("nas");  // From the NAS page.
   sessionStorage.removeItem("nas");
   if ([...filterGateway.options].some(o => o.value === (asked || previousFilter))) filterGateway.value = asked || previousFilter;
-  $("peers").replaceChildren();
+  $("peerRows").replaceChildren();
   for (const p of peers) {
     const row = document.createElement("tr");
     row.dataset.peer = p.wg_ip; row.dataset.key = p.public_key; row.classList.toggle("paused", Boolean(locked.get(p.public_key)));
     row.dataset.search = `${p.label || ""} ${p.wg_ip}`.toLowerCase();
     const kinds = {client: "Thiết bị", gateway: "Gateway", dual: "Gateway và thiết bị", pending: "Bản ghi chờ"};
     const who = cell(row, ""); who.append(make("b", "", p.label || (["gateway", "dual"].includes(p.role) ? (agentOf(p.wg_ip).machine || "Gateway") + " chưa đặt tên" : "Chưa đặt tên")), make("small", "", `${p.wg_ip} · ${["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).machine ? `${agentOf(p.wg_ip).machine} · bản ${agentOf(p.wg_ip).version}` : managed.has(p.public_key) ? "Windows, chỉ làm client · tự cập nhật" : kinds[p.role] || p.role}${locked.get(p.public_key) ? " · đang tạm khóa" : p.active || p.role === "pending" ? "" : " · không còn trên WireGuard"}`));
+    if (remotes[p.public_key]) { const at = p.wg_ip + (remotes[p.public_key] === 3389 ? "" : `:${remotes[p.public_key]}`), line = make("small", "state-ok", `Cho phép RDP: ${at}`); line.title = "Người dùng máy này đã bật Remote Desktop cho dải VPN. Mở mstsc và nhập địa chỉ này."; who.append(line); }
     if (twins.includes(p.wg_ip)) who.append(make("small", "shareWarn", "Có thể hai máy đang dùng chung config này"));
     if (limits.has(p.public_key)) { const end = limits.get(p.public_key); who.append(make("small", end * 1000 <= Date.now() ? "shareWarn" : "", end * 1000 <= Date.now() ? "Đã hết hạn dùng" : `Dùng tới hết ${lastDayText(end)}`)); }
     const status = cell(row, ""); status.dataset.sourceStatus = "1";
@@ -703,6 +722,7 @@ async function refresh() {
     } else gatewayCell.textContent = "—";
     const actions = cell(row, "");
     const more = make("details", "moreActions"); more.append(make("summary", "", "Khác")); more.firstChild.setAttribute("aria-label", "Thao tác khác với " + (p.label || p.wg_ip));
+    more.ontoggle = () => { more.firstChild.textContent = more.open ? "Đóng" : "Khác"; more.firstChild.setAttribute("aria-label", (more.open ? "Đóng thao tác khác với " : "Thao tác khác với ") + (p.label || p.wg_ip)); };
     if (opened.has(p.public_key) && !managed.has(p.public_key)) {
       const show = make("button", "", "QR / config"); show.onclick = () => run(() => showConfig(p)); actions.appendChild(show);
     }
@@ -761,7 +781,7 @@ async function refresh() {
       }); more.prepend(more.firstChild, revoke);
     }
     if (more.children.length > 1) actions.appendChild(more);
-    $("peers").appendChild(row);
+    $("peerRows").appendChild(row);
   }
   applyPeerFilters();
   await Promise.all([refreshTraffic(), refreshSyncStatus(false), refreshGatewayAdmin(), loadAudit()]);

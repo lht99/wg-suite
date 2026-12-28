@@ -5,14 +5,17 @@ and the ones that gateways report, because devices reach a gateway directly with
 file of its own, so that it neither wakes the agents nor grows the backups. Days follow the clock of the log.
 """
 from contextlib import closing
+import json
 import sqlite3
 import threading
 import time
 
+import suite
 from modules.gateway_db import db_readonly
-from wgenv import DATA
+from wgenv import DATA, RUNTIME
 
 FILE = DATA / 'traffic.db'
+WATCHED = 'traffic-watched'
 FLUSH, KEEP, SHOWN = 60, 180, 30  # Seconds, days, days.
 DAY = 86400
 
@@ -69,6 +72,34 @@ def reported(gateway, peers):
         METER.add(gateway, {p['wg_ip']: (p['rx_bytes'], p['tx_bytes']) for p in peers if 'rx_bytes' in p}, owners)
     except (OSError, sqlite3.Error) as exc:
         print('TRAFFIC ERROR', type(exc).__name__, flush=True)
+
+
+def at_gateways(now=None):
+    """{gateway: {device: [received, sent, received per second, sent per second]}} from the last report of every gateway.
+    Devices reach a gateway directly, so the counters of this VPS know nothing of it."""
+    try:
+        reports = json.loads(suite.read_text(DATA / 'controller-agent-acks.json'))['reports']
+    except (OSError, ValueError, KeyError):
+        return {}
+    now = time.time() if now is None else now
+    return {gateway: {p['wg_ip']: [p['rx_bytes'], p['tx_bytes'], *((p.get('rx_speed'), p.get('tx_speed')) if now - r.get('peer_reported_at', 0) <= 10 else (0, 0))]
+                      for p in r['peers'] if 'rx_bytes' in p} for gateway, r in reports.items() if r.get('peers')}
+
+
+def watched(counted):
+    """What the page shows. The mark makes the gateways report every second instead of every two."""
+    try:
+        (RUNTIME / WATCHED).touch()
+    except OSError:
+        pass
+    return {'vps': counted, 'gateways': at_gateways()}
+
+
+def somebody_looks():
+    try:
+        return 0 <= time.time() - (RUNTIME / WATCHED).stat().st_mtime <= 5
+    except OSError:
+        return False
 
 
 def view():

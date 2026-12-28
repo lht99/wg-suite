@@ -67,6 +67,10 @@ class WebServer(ThreadingHTTPServer):
         except OSError:
             pass  # The visitor has gone.
 
+    def handle_error(self, request, address):
+        if not isinstance(sys.exception(), ConnectionError):  # A browser that hung up is not a fault.
+            super().handle_error(request, address)
+
     def process_request_thread(self, request, address):
         try:
             super().process_request_thread(request, address)

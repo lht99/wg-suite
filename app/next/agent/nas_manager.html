@@ -68,6 +68,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <section data-step="join" hidden><h2>Chờ bạn duyệt trên VPS</h2><p id="joinText"></p><p id="joinCode" style="font-size:40px;letter-spacing:.1em;color:#e4eaf4;text-align:center;margin:4px 0 14px"></p>
 <p>Mở web VPS, vào mục <b>Gateway</b>, phần <b>Chờ duyệt</b>. Hai mã giống nhau thì duyệt. NAS sẽ tự tạo interface rồi chạy tiếp.</p>
 <div class="actions"><button id="joinBack">Quay lại</button></div></section>
+<section data-step="interfaces" id="rdpBox" hidden style="margin-bottom:16px"><h2>Remote Desktop (RDP)</h2><div id="rdp"></div></section>
 <section data-step="interfaces" hidden><h2>Tài khoản</h2><details id="passwordBox"><summary>Đổi mật khẩu</summary><label>Mật khẩu hiện tại<input id="oldPassword" type="password" autocomplete="current-password"></label>
 <div class="half"><label>Mật khẩu mới<input id="newPassword" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự, không dấu. Các trình duyệt khác phải đăng nhập lại.</small></label><label>Nhập lại mật khẩu mới<input id="newAgain" type="password" autocomplete="new-password"></label></div>
 <div class="actions"><button id="changePassword">Đổi mật khẩu</button></div></details><details id="phone"><summary id="phoneTitle">Đăng nhập hai lớp</summary><div id="phoneBox"></div></details><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
@@ -126,6 +127,7 @@ async function load() {
   $("forwardWarn").hidden = data.forwarding !== false; if (phoneShown !== `${data.two_factor}${data.otp_required}`) phone(data.two_factor, data.otp_required);
   if (!$("joinUdp").value) $("joinUdp").value = data.udp_port;
   if (data.suggested && !$("joinHost").value) { $("joinHost").value = data.suggested.controller; $("joinPort").value = data.suggested.port; }
+  remote(data);
   $("wayClientBox").hidden = !data.client_mode; replaceable = data.interfaces.filter(i => i.own && (i.port || i.client));
   const rows = data.interfaces.map(i => {
     if ("client" in i) return [clientRow(i), 1];
@@ -182,6 +184,21 @@ async function load() {
   if (!data.interfaces.length) $("list").append(el("p", "Chưa thấy interface WireGuard nào. Trong WGDashboard trên NAS, bật interface có sẵn rồi bấm Quét lại, hoặc chọn Tạo interface mới."));
 }
 let replaceable = [], phoneShown = null;
+// Remote Desktop to this computer. Nobody but its user switches it on.
+function remote(data) {
+  const d = data.rdp; $("rdpBox").hidden = !d; if (!d) return;
+  const mine = data.interfaces.filter(i => i.own).flatMap(i => i.client ? [i.client.address] : (i.addresses || []).map(a => a.split("/")[0])), at = mine.map(a => d.port === 3389 ? a : `${a}:${d.port}`);
+  const act = (label, cls, wait, run) => { const b = el("button", label, cls); b.onclick = () => busy(b, wait, run); return b; }, line = (...b) => { const n = el("div", "", "actions"); n.append(...b); return n; };
+  const send = async body => remote({...data, ...await call("rdp", body)}), box = $("rdp");
+  if (d.on) return box.replaceChildren(el("p", `Đang bật. Máy trong VPN mở Remote Desktop Connection (mstsc), nhập ${at.join(" hoặc ") || "IP VPN của máy này"}, đăng nhập bằng tài khoản và mật khẩu Windows của máy này. Mã PIN không dùng được.`, "ok"), line(act("Tắt RDP", "", "Đang tắt…", () => send({on: false}))));
+  if (d.refusal) return box.replaceChildren(el("p", d.refusal, "warn"));
+  box.replaceChildren(el("p", "Đang tắt. Bật để máy khác trong VPN điều khiển được máy này. Controller sẽ thấy máy này cho phép RDP."), ...(d.before ? [el("p", "Remote Desktop của Windows đang bật sẵn. Nút này chỉ thêm rule cho dải VPN.")] : []), line(act("Bật RDP", "main", "…", async () => {
+    const warn = el("div", "", "warn warnbox"), list = el("ul"); warn.setAttribute("role", "alert"); warn.style.marginBottom = "12px";
+    for (const text of ["Ai ở trong VPN mà biết tài khoản và mật khẩu Windows của máy này thì điều khiển được toàn bộ máy: xem file, cài phần mềm, đọc dữ liệu.", "Máy khác trong VPN bị nhiễm mã độc có thể dò mật khẩu. Hãy đặt mật khẩu Windows dài, khó đoán.", "Agent chỉ mở tường lửa cho dải VPN, không mở ra Internet. Đừng tự chuyển tiếp port RDP trên router.", "Xong việc thì quay lại đây tắt."]) list.append(el("li", text));
+    warn.append(el("b", "Nguy cơ khi bật RDP"), list);
+    box.replaceChildren(warn, line(act("Để tắt", "quiet", "…", async () => remote(data)), act("Tôi hiểu, bật RDP", "main", "Đang bật…", () => send({on: true, agree: true}))));
+  })));
+}
 // Codes of an authenticator app, off until somebody switches it on.
 function picture(d) {
   const ns = "http://www.w3.org/2000/svg", make = (tag, values) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(values)) n.setAttribute(k, v); return n; };
@@ -215,11 +232,26 @@ function turnInto(mode, name, vps, port) {
   $("joinHost").focus({preventScroll: true});
 }
 const clientStates = {ok: ["Đang chạy, tự cập nhật", "ok"], starting: ["Đang kết nối…", "warn"], off: ["Đã tắt VPN", "warn"], paused: ["Controller đang tạm khóa máy này", "bad"], gone: ["Đã bị xóa trên Controller", "bad"], lost: ["Chưa hỏi được VPS", "warn"], error: ["Cần kiểm tra", "bad"]};
+const amount = n => { const units = ["B", "KB", "MB", "GB", "TB"]; let k = 0; while (n >= 1024 && k < 4) { n /= 1024; k++; } return `${k && n < 100 ? n.toFixed(1) : Math.round(n)} ${units[k]}`; };
+let flowing = {}, flowLine = null;  // "interface address" -> [received, sent, per second, per second]. What this computer received is what it downloaded.
+const pace = n => n === null ? "…" : amount(n) + "/s";
+function showFlow() {
+  const sums = {}, write = (key, [down, up, fast, slow], before, total) => { const line = document.querySelector(`[data-flow="${key}"]`); if (line) line.textContent = `${before}Tốc độ ↓ ${pace(fast)} ↑ ${pace(slow)} · ${total} ↓ ${amount(down)} ↑ ${amount(up)}`; };
+  for (const [key, row] of Object.entries(flowing)) { const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, " · ", "Tổng"); }
+  for (const line of document.querySelectorAll("small[data-flow]")) sums[line.dataset.flow] ? write(line.dataset.flow, sums[line.dataset.flow], "", "Tổng từ lúc bật VPN") : line.textContent = "";
+}
+function listen() {  // Only while someone looks. The agent sends new numbers every second.
+  const wanted = !document.hidden && !!document.querySelector("[data-flow]");
+  if (!wanted) { flowLine?.close(); flowLine = null; }
+  else if (!flowLine || flowLine.readyState === 2) { flowLine?.close(); flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { flowing = JSON.parse(e.data); showFlow(); }; }
+}
+document.addEventListener("visibilitychange", listen); setInterval(listen, 3000);
 function clientRow(i) {
   const row = el("div", "", "row"), info = el("div"), use = el("div", "", "use"), c = i.client; row.append(info, use); info.append(el("b", c ? `${c.label || "Máy này"} · chỉ làm client` : i.interface));
   if (!c) { info.append(el("small", "Không đọc được cài đặt. Xem file log.", "bad")); return row; }
   const [text, cls] = clientStates[c.state] || clientStates.error;
   info.append(el("small", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : ""), cls), ...(c.message ? [el("small", c.message, "warn")] : []), ...(c.on && c.internet ? [el("small", c.internet, "bad")] : []), el("small", `${i.interface} · IP ${c.address} · Controller ${c.host}:${c.port}${c.dns ? " · DNS " + c.dns : ""}`));
+  const flow = el("small"); flow.dataset.flow = i.interface; info.append(flow);
   const button = (words, kind, action, ask) => { const b = el("button", words, kind); b.onclick = () => (!ask || confirm(ask)) && busy(b, "Đang làm…", async () => { await call("client", {interface: i.interface, action}); await load(); }); use.append(b); };
   if (c.state !== "gone" && c.state !== "paused") button(c.on ? "Tắt VPN" : "Bật VPN", c.on ? "" : "main", c.on ? "off" : "on");
   button(c.open ? "Không cho máy khác vào" : "Cho máy khác vào", "quiet", c.open ? "shut" : "open", c.open ? "" : "Cho các máy trong VPN kết nối tới máy này?\n\nMở tường lửa Windows cho cả dải VPN, ví dụ Remote Desktop và chia sẻ file. Remote Desktop vẫn phải được bật trong Windows, và tài khoản phải có mật khẩu.");
@@ -227,7 +259,7 @@ function clientRow(i) {
   const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);
   button("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa.");
   const list = el("details"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("summary", `${c.peers.length} peer, ${c.peers.filter(p => p.connected).length} đã kết nối`));
-  for (const p of c.peers) list.append(el("small", `${p.connected ? "●" : "○"} ${p.name} · ${p.wg_ip}${p.internet ? " · ra Internet qua đây" : ""} · dải ${p.allowed_ips.join(", ")}`, p.connected ? "ok" : ""));
+  for (const p of c.peers) { const line = el("small", `${p.connected ? "●" : "○"} ${p.name} · ${p.wg_ip}${p.internet ? " · ra Internet qua đây" : ""} · dải ${p.allowed_ips.join(", ")}`, p.connected ? "ok" : ""), used = el("span"); used.dataset.flow = `${i.interface} ${p.wg_ip}`; line.append(used); list.append(line); }
   if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
   row.append(list); return row;
 }

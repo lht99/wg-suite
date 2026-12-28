@@ -45,6 +45,7 @@ from modules.agent_registration import sign_request
 import peer_issue
 import peer_removal
 import peer_share
+import flow
 import qr
 import settings
 import suite
@@ -673,7 +674,8 @@ def delete_peer(form):
 
 def open_config(form):
     ip, key = str(form.get('wg_ip') or ''), str(form.get('public_key') or '')
-    answer = peer_issue.show(config(), ip, key)
+    only = form.get('only')
+    answer = peer_issue.show(config(), ip, key, {str(o) for o in only} if isinstance(only, list) else None)
     audit('peer_config_opened', ip, {})
     return answer
 
@@ -1314,7 +1316,7 @@ def issued():
         gone = []
     default = peer_issue.default_gateway(data, nas)
     nas = [dict(g, dns=dns_of(data, g['wg_ip'], default)) for g in nas]
-    return {'gone': gone, 'twins': sorted(twins.values(), key=ipaddress.ip_address), 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'gateways': nas, 'default': default, 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key']), until=limits.get(r['public_key'], 0)) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
+    return {'gone': gone, 'rdp': agent_password.remote_desktop(), 'twins': sorted(twins.values(), key=ipaddress.ip_address), 'internet': wg_tunnel.rules_complete(STATE, data['interface']) is not None, 'gateways': nas, 'default': default, 'peers': [dict(r, live=live.get(r['wg_ip']) == r['public_key'], share=shares.get(r['public_key']), until=limits.get(r['public_key'], 0)) for r in peer_issue.listed()], 'free': free, 'network': data['network']}
 
 
 def replace_key(form):
@@ -1433,7 +1435,7 @@ def named_scripts(page):
 
 NUMBERS = {'port', 'udp', 'udp_port', 'listen', 'hours', 'days', 'keep', 'id'}
 FLAGS = {'approve', 'forward', 'grant_all', 'import', 'on', 'once', 'open', 'pause', 'relay', 'revoke', 'web_confirm', 'web_public'}
-LISTS = {'gateways', 'wg_ips'}
+LISTS = {'gateways', 'only', 'wg_ips'}
 MUST_SAY = {'/api/approve': 'approve', '/api/pause-peer': 'pause', '/api/interface-relay': 'on', '/api/daily-backup': 'on'}  # Left out, it would mean the opposite.
 
 
@@ -1670,6 +1672,9 @@ class Handler(admin_api.Handler):
                 return self.send(200, content, 'application/zip', [('Content-Disposition', 'attachment; filename="wg-%s-windows-%s.zip"' % ('client' if client else 'agent', version.VERSION))])
             if step == 'done' and path == '/api/together' and self.path.partition('?')[2] in FIRST:
                 return self.send(200, self.together(self.path.partition('?')[2]))
+            if step == 'done' and path == '/api/flow':
+                name = config()['interface']
+                return flow.stream(self, lambda: flow.transfer(name), traffic.watched)
             if step == 'done' and path in GETS:
                 return self.send(200, GETS[path]())
             return self.send(404, {'error': 'Không tìm thấy'})

@@ -34,6 +34,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 .secret{position:relative;display:block}.secret input{padding-right:62px!important}.secret button{position:absolute;right:5px;bottom:5px;min-height:38px;padding:4px 10px;border:0;background:none;color:#91c5ff;font-size:14px}
 .gate .actions{margin-top:4px}.gate .actions button.main{width:100%;min-height:50px;font-size:16px;font-weight:600;justify-content:center;border-radius:11px}.gate .actions span:empty{display:none}.gate #error{position:static;margin:0 0 14px}
 .gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
+@media(max-width:820px){.tabs{flex-wrap:wrap;overflow:visible}.tabs a{padding:10px 11px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px}button{min-height:40px}}
 </style></head><body><main>
 <header><h1>WG Controller <small id="appVersion" style="font-size:14px;font-weight:400;color:#aab9ce"></small></h1><button class="quiet" id="logout" hidden>Đăng xuất</button></header>
 <nav id="nav" class="tabs" aria-label="Mục chính" hidden><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
@@ -141,7 +142,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <label>Port đồng bộ (TCP)<input id="port" inputmode="numeric"><small>Agent kết nối vào port này.</small></label></div>
 <div id="rekeyBox" hidden><label>Đổi khóa đăng ký<input id="rekey" type="password" autocomplete="off"><small>Để trống nếu giữ khóa cũ. Đổi khóa thì mọi agent phải nhập lại.</small></label></div>
 <details id="more"><summary>Tùy chọn thêm: tường lửa, cách mở web, Windows agent</summary>
-<label>IP công khai của NAS (không bắt buộc)<input id="agents" placeholder="Ví dụ 203.0.113.7"><small>Có IP cố định thì nhập để lệnh tường lửa chỉ mở cho NAS. Nhiều IP cách nhau bằng dấu phẩy.</small></label>
+<label>IP công khai của NAS (không bắt buộc)<input id="agentsAllowed" placeholder="Ví dụ 203.0.113.7"><small>Có IP cố định thì nhập để lệnh tường lửa chỉ mở cho NAS. Nhiều IP cách nhau bằng dấu phẩy.</small></label>
 <label>Gateway chỉ nhận /32 (không bắt buộc)<input id="host_only" placeholder="Ví dụ 100.100.100.3"><small>IP của Windows agent. Web sẽ không cho đặt dải mạng cho gateway này.</small></label>
 <h3>Mở trang web này</h3><div class="stack">
 <label class="option"><input type="radio" name="web" value="local" checked><span><b>Chỉ trong VPS (127.0.0.1)</b><span class="hint">Vào qua SSH tunnel hoặc Cloudflare Tunnel. Không cần mở port web.</span></span></label>
@@ -254,7 +255,7 @@ async function scan() {
   if (found.web_public) document.querySelector("[name=web][value=public]").checked = true; webChanged();
 }
 function form() {
-  const data = {public_host: $("public_host").value, port: $("port").value, agents: $("agents").value, host_only: $("host_only").value, web_public: radio("web") === "public",
+  const data = {public_host: $("public_host").value, port: $("port").value, agents: $("agentsAllowed").value, host_only: $("host_only").value, web_public: radio("web") === "public",
     web_allow: $("web_allow").value, web_hosts: $("web_hosts").value, web_confirm: $("web_confirm").checked};
   if (step === "done") return {...data, key: $("rekey").value};
   if (!radio("interface")) throw new Error("Chọn interface đón client.");
@@ -287,7 +288,7 @@ async function overview(fill) {
   a.append(copyRow(`ssh -L ${d.web.port}:127.0.0.1:${d.web.port} USER@${c.host}`), copyRow(`http://127.0.0.1:${d.web.port}`));
   if (!fill) return;
   $("connectionTitle").textContent = "Kết nối và khóa"; $("check").hidden = true; $("save").textContent = "Lưu cài đặt"; $("rekeyBox").hidden = false; $("steps").replaceChildren();
-  $("public_host").value = c.host; $("port").value = c.port; $("agents").value = d.agents.join(", "); $("host_only").value = d.host_only; $("web_allow").value = d.web.allow.join(", "); $("web_hosts").value = d.web.hosts.join(", "); $("rekey").value = "";
+  $("public_host").value = c.host; $("port").value = c.port; $("agentsAllowed").value = d.agents.join(", "); $("host_only").value = d.host_only; $("web_allow").value = d.web.allow.join(", "); $("web_hosts").value = d.web.hosts.join(", "); $("rekey").value = "";
   document.querySelector(`[name=web][value=${d.web.public ? "public" : "local"}]`).checked = true; webChanged();
 }
 let last = "";
@@ -418,7 +419,7 @@ $("peer_result").onclose = () => { $("peer_result_body").replaceChildren(); if (
 const savePeer = (button, show) => busy(button, "Đang lưu…", async () => {
   const target = editing ? {wg_ip: editing.wg_ip, public_key: editing.public_key, new_ip: $("peer_ip").value} : {wg_ip: $("peer_ip").value === $("peer_ip").dataset.free ? "" : $("peer_ip").value};
   const p = await call(editing ? "change-peer" : "create-peer", {...target, label: $("peer_label").value, gateway: $("peer_gateway").value, gateways: nas.map(g => g.wg_ip).filter(ip => !skipped.has(ip)), gateway_allowed: $("peer_through").value, allowed: allowedNow(), dns: $("peer_dns").value, relay: $("peer_relay").checked, listen: $("peer_listen").value.trim()});
-  if (show && !p.managed) { $("peer_result_title").textContent = `${p.label} · ${p.wg_ip}`; $("peer_result_body").replaceChildren(...peerConfigNodes(p, "Quét bằng ứng dụng WireGuard, hoặc tải file. Mở lại được bất cứ lúc nào ở mục Thiết bị.")); $("peer_result").showModal(); }
+  if (show && !p.managed) { $("peer_result_title").textContent = `${p.label} · ${p.wg_ip}`; showPeerConfig($("peer_result_body"), p, "Quét bằng ứng dụng WireGuard, hoặc tải file. Mở lại được bất cứ lúc nào ở mục Thiết bị.", body => call("peer-config", body)); $("peer_result").showModal(); }
   if (editing) { Object.assign(editing, p); $("addTitle").textContent = `Sửa ${p.label} · ${p.wg_ip}`; done(p.managed ? "Đã lưu. Máy đó tự cập nhật sau vài giây." : "Đã lưu và báo cho gateway. Thiết bị CHƯA đổi cho tới khi quét lại QR; mở QR ở mục Thiết bị."); return issued(); }
   done(`Đã tạo ${p.label} · ${p.wg_ip}.` + (show ? "" : " Mở QR ở mục Thiết bị khi cần."));
   $("peer_label").value = $("peer_listen").value = ""; $("peer_relay").checked = false; dnsTyped = false; skipped.clear(); $("peer_gateway").value = usual(); await issued();

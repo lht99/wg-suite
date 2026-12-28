@@ -33,6 +33,7 @@ th{background:#1b2a40;color:#aab9ce;font-weight:600;position:sticky;top:0;z-inde
 tbody tr:nth-child(even){background:#182438}tbody tr:hover{background:#20314a}tbody tr:last-child td{border-bottom:0}
 td{overflow-wrap:anywhere}.time{white-space:nowrap;color:#9baac0;font-variant-numeric:tabular-nums}.event{font-family:ui-monospace,monospace;color:#dce8fa}
 details{margin-top:4px}summary{cursor:pointer;color:#91c5ff;font-size:12px}.empty{padding:14px;color:#9baac0}
+@media(max-width:820px){input,select{font-size:16px!important}button{min-height:38px}}
 @media(max-width:600px){main{padding:12px 9px}.panel{padding:12px}th,td{padding:8px}.time{white-space:normal}.logs{max-height:260px}}
 '''
 
@@ -60,6 +61,22 @@ for(const id of ['live-peers','other-peers'])document.getElementById(id).addEven
   const key=tr.dataset.key;peerOpen.has(key)?peerOpen.delete(key):peerOpen.add(key);filterPeers();
 });
 filterPeers();
+let flowing={},flowLine=null,flowOf='';
+const amount=n=>{if(n===null)return '—';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(1)+' '+u[i]};
+function showFlow(){  // This machine sent what the device downloaded.
+  const box=document.getElementById(document.getElementById('live-peers').hidden?'other-peers':'live-peers');
+  for(const tr of box.querySelectorAll('tr[data-on]')){
+    const f=flowing[tr.dataset.key];if(!f)continue;const [speed,total]=tr.querySelectorAll('[data-flow]'),put=(td,down,up,after)=>{const s=td.querySelectorAll('span');s[0].textContent='↓ '+down+after;s[1].textContent='↑ '+up+after};
+    put(speed,amount(f[3]),amount(f[2]),f[3]===null?'':'/s');speed.classList.toggle('idle',!(f[2]||f[3]));put(total,amount(f[1]),amount(f[0]),'');
+  }
+}
+function listen(){  // Only while someone looks. The agent sends new numbers every second.
+  const name=document.getElementById('wg-interface').value||document.getElementById('wg-interface').dataset.current;
+  if(document.hidden||name!==flowOf){flowLine?.close();flowLine=null;flowing={}}
+  if(document.hidden||flowLine&&flowLine.readyState!==2)return;
+  flowOf=name;flowLine=new EventSource('/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{flowing=JSON.parse(e.data);showFlow()};
+}
+document.addEventListener('visibilitychange',listen);document.getElementById('wg-interface').addEventListener('change',listen);setInterval(listen,3000);listen();
 '''
 
 
@@ -178,7 +195,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         'if(!a||!b||a.innerHTML===b.innerHTML||(id==="live-peers"&&selecting(a)))continue;const held=a.contains(document.activeElement)&&document.activeElement.closest("tr[data-key]")?.dataset.key;'
         'const open=[...a.querySelectorAll("details")].map(d=>d.open),box=a.querySelector(".scroll"),top=box?box.scrollTop:0,left=box?box.scrollLeft:0;'
         'a.innerHTML=b.innerHTML;a.querySelectorAll("details").forEach((d,i)=>{d.open=!!open[i]});'
-        'const next=a.querySelector(".scroll");if(next){next.scrollTop=top;next.scrollLeft=left}if(held)[...a.querySelectorAll("tr[data-key]")].find(t=>t.dataset.key===held)?.querySelector(".open").focus({preventScroll:true})}filterPeers()}catch(e){}},5000)</script>'
+        'const next=a.querySelector(".scroll");if(next){next.scrollTop=top;next.scrollLeft=left}if(held)[...a.querySelectorAll("tr[data-key]")].find(t=>t.dataset.key===held)?.querySelector(".open").focus({preventScroll:true})}filterPeers();showFlow()}catch(e){}},5000)</script>'
         + '''<script>
         const csrf=''' + "'" + CSRF + "'" + ''';
         document.getElementById('live-update').addEventListener('click',async e=>{
@@ -242,7 +259,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
               const r=await fetch('/console/peers?interface='+encodeURIComponent(name),{cache:'no-store'});
               if(!r.ok)throw Error('Không đọc được interface');
               const text=await r.text();if(select.value!==name||selecting(other))return;
-              other.innerHTML=text;filterPeers();
+              other.innerHTML=text;filterPeers();showFlow();
             }catch(e){if(select.value===name)other.textContent=e.message}
           }
           select.addEventListener('change',load);

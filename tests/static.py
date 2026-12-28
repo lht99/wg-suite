@@ -66,6 +66,15 @@ def scripts():
                 yield '%s: %s' % (path.relative_to(REPO), done.stderr[:300])
 
 
+def places():
+    """A browser scrolls to the element that is named like the address. A part of the page is shown by its address
+    already, so an element of that name made the page jump and hid the menu, first of all on phones."""
+    for page, script in (('ui.html', 'ui.js'), ('setup.html', 'setup.html')):
+        folder = REPO / 'app/next/controller'
+        names = re.findall(r'"(\w+)"', re.search(r'const VIEWS = \[(.*?)\]', (folder / script).read_text(encoding='utf-8'))[1])
+        yield from ('%s: id="%s" trùng tên một mục nên trang tự cuộn' % (page, n) for n in names if 'id="%s"' % n in (folder / page).read_text(encoding='utf-8'))
+
+
 def generated():
     folders = ('windows/app', 'app/windows')
     look = lambda: {p: p.read_bytes() for f in folders for p in (REPO / f).rglob('*') if p.is_file() and '__pycache__' not in p.parts}
@@ -76,6 +85,6 @@ def generated():
 
 
 if __name__ == '__main__':
-    wrong = [*generated(), *names_between_modules(), *flakes(), *scripts()]
+    wrong = [*generated(), *names_between_modules(), *flakes(), *scripts(), *places()]
     print('\n'.join(wrong) or 'Không thấy lỗi')
     raise SystemExit(1 if wrong else 0)

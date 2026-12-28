@@ -73,6 +73,19 @@ class Browser:
             text = exc.read().decode('utf-8', 'replace')
             raise Refused(path, exc.code, json.loads(text) if text.startswith('{') else text) from None
 
+    def listen(self, path, count, port=None):
+        """The next events of a page that is pushed to, with the seconds until each."""
+        start, found = time.monotonic(), []
+        request = urllib.request.Request('http://127.0.0.1:%d%s' % (port or self.port, path), headers={'Cookie': self.cookie})
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            assert answer.headers['Content-Type'].startswith('text/event-stream')
+            while len(found) < count:
+                line = answer.readline().decode()
+                assert line, 'luồng dừng sớm'
+                if line.startswith('data: '):
+                    found.append((time.monotonic() - start, json.loads(line[6:])))
+        return found
+
     def refused(self, *args, **more):
         """What an answer with an error said."""
         try:
