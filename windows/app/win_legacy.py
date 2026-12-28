@@ -11,6 +11,8 @@ import re
 import subprocess
 import time
 
+import suite
+
 # Get-ScheduledTask without a name fails on some computers, so the Task Scheduler is asked folder by folder.
 FIND = r'''$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $service=New-Object -ComObject Schedule.Service; $service.Connect()
@@ -88,7 +90,7 @@ def find():
     for item in powershell(FIND) + by_hand:
         path = config_path(item['arguments'])
         try:
-            config = json.loads(path.read_text(encoding='utf-8-sig'))
+            config = json.loads(suite.read_text(path, 'utf-8-sig'))
         except (OSError, ValueError):
             continue
         if isinstance(config, dict) and isinstance(config.get('interface'), str):

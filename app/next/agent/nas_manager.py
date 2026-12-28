@@ -188,7 +188,7 @@ def scan():
 def suggested():
     """Address of the Controller that made the installation package, or None. Only fills in the form."""
     try:
-        found = json.loads((store.ROOT / 'controller.json').read_text(encoding='utf-8-sig'))
+        found = json.loads(suite.read_text(store.ROOT / 'controller.json', 'utf-8-sig'))
         host, port = nas_pair.address(found)
         return {'controller': host, 'port': port, 'mode': 'client' if nas_client.AVAILABLE and found.get('mode') == 'client' else ''}
     except (OSError, ValueError, TypeError, AttributeError, KeyError):

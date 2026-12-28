@@ -66,6 +66,16 @@ def scripts():
                 yield '%s: %s' % (path.relative_to(REPO), done.stderr[:300])
 
 
+def readings():
+    """On Windows a file may be held by another program just while it is read. suite.read_text tries again; a plain reading
+    ended a move to another VPS. Files of the program itself and of Linux are left alone."""
+    allowed = r'suite\.read_text|settings\.read_text|__file__|HERE|/proc/|/run/|version\.py|str\(path\), .exec|\.log|IMPORT'
+    for path in [*(REPO / 'app/next/agent').glob('*.py'), *(REPO / 'windows/app').glob('*.py'), REPO / 'app/next/controller/mover.py']:
+        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if re.search(r'\.read_(text|bytes)\(', line) and not re.search(allowed, line) and path.name not in ('keep.py', 'suite.py', 'nas_telemetry.py'):
+                yield '%s:%d đọc file không thử lại, hãy dùng suite.read_text: %s' % (path.relative_to(REPO), number, line.strip()[:90])
+
+
 def places():
     """A browser scrolls to the element that is named like the address. A part of the page is shown by its address
     already, so an element of that name made the page jump and hid the menu, first of all on phones."""
@@ -85,6 +95,6 @@ def generated():
 
 
 if __name__ == '__main__':
-    wrong = [*generated(), *names_between_modules(), *flakes(), *scripts(), *places()]
+    wrong = [*generated(), *names_between_modules(), *flakes(), *scripts(), *places(), *readings()]
     print('\n'.join(wrong) or 'Không thấy lỗi')
     raise SystemExit(1 if wrong else 0)

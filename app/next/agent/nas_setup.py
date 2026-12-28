@@ -471,7 +471,7 @@ def prepare():
         DRAFT.update(store.setting('config'))
         print('Đang sửa cài đặt. Đồng bộ dừng cho tới khi lưu hoặc hủy.', flush=True)
     elif fresh_draft().is_file():
-        DRAFT.update(clean_import(keep.unpack(json.loads(fresh_draft().read_text(encoding='utf-8')))))
+        DRAFT.update(clean_import(keep.unpack(json.loads(suite.read_text(fresh_draft())))))
 
 
 def serve():

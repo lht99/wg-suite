@@ -12,6 +12,8 @@ import shutil
 import time
 import zipfile
 
+import suite
+
 TOP = 'WG-Agent-Windows/'
 
 
@@ -55,7 +57,7 @@ def note(state, name, data):
 def failure(state, version):
     """Why the last attempt with this version was undone, or ''."""
     try:
-        data = json.loads((folder(state) / 'result.json').read_text(encoding='utf-8'))
+        data = json.loads(suite.read_text(folder(state) / 'result.json'))
         return data['text'] if data['version'] == version and not data['ok'] else ''
     except (OSError, ValueError, KeyError, TypeError):
         return ''
@@ -74,7 +76,7 @@ def move(old, new):
 
 def exchange(state, program):
     """Put the prepared version in place. Returns its version, or '' when the old one stays."""
-    version = json.loads((folder(state) / 'ready.json').read_text(encoding='utf-8'))['version']
+    version = json.loads(suite.read_text(folder(state) / 'ready.json'))['version']
     (folder(state) / 'ready.json').unlink()  # First: a failure must not repeat for ever.
     app, new, old = program / 'app', program / 'app.new', program / 'app.old'
     try:

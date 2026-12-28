@@ -91,14 +91,14 @@ def put_in_place(temporary, path):
     os.replace(temporary, path)
 
 
-def read_text(path):
+def read_text(path, encoding='utf-8'):
     """Of a file that another process may replace just now. Windows refuses to open it in that moment."""
     for _ in range(100 if os.name == 'nt' else 0):
         try:
-            return Path(path).read_text(encoding='utf-8')
+            return Path(path).read_text(encoding=encoding)
         except PermissionError:
             time.sleep(0.01)
-    return Path(path).read_text(encoding='utf-8')
+    return Path(path).read_text(encoding=encoding)
 
 
 def tell(what, detail='', error=None):

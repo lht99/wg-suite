@@ -52,7 +52,7 @@ def replace(path, data):
 def main():
     path, page = place()
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(suite.read_text(path))
         name = data['auth']['username']
     except FileNotFoundError:
         raise SystemExit('Trang này chưa có tài khoản nào. Mở trang web và tạo tài khoản bằng mã cài đặt trong log.')
