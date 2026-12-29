@@ -152,13 +152,17 @@ class ServerTests(Case):
     def ask(self, **request):
         return main.ask(self.port, request)
 
-    def signed(self, secret, **request):
+    def sealed(self, env_secret, label, sign_key, **request):
+        """A request signed with sign_key, then encrypted with env_secret under `label` (a session id, or the public
+        key for a registration), as a 126 agent sends it; the reply is decrypted when it comes back encrypted."""
+        import pairing_crypto
         request.update(timestamp=int(time.time()), nonce=os.urandom(16).hex())
-        request['signature'] = sign_request(request, secret)
-        return self.ask(**request)
+        request['signature'] = sign_request(request, sign_key)
+        reply = main.ask(self.port, pairing_crypto.sync_seal(env_secret, label, request))
+        return pairing_crypto.sync_open(env_secret, label, reply) if isinstance(reply, dict) and reply.get('enc') else reply
 
     def register(self, secret='s' * 40, ip='10.8.0.1', public=key(1)):
-        return self.signed(secret, cmd='agent_register_v2', wg_ip=ip, public_key=public, role='gateway', peers=[])
+        return self.sealed(secret, public, secret, cmd='agent_register_v2', wg_ip=ip, public_key=public, role='gateway', peers=[])
 
     def test_unsigned_commands_are_gone(self):
         for command in ('gateway_add', 'gateway_remove', 'gateway_register', 'gateway_export', 'gateway_list', 'dump', 'nodes', 'sync', 'register', 'debug'):
@@ -166,13 +170,14 @@ class ServerTests(Case):
         self.assertEqual(self.rows('SELECT COUNT(*) FROM gateway_peers'), [(0,)])
 
     def test_register_and_export(self):
-        self.assertIn('signature', self.register('x' * 40)['message'])
+        self.assertIn('decrypt', self.register('x' * 40)['message'])  # A wrong key now fails at decryption, earlier than the signature.
         self.assertIn('pre-provisioned', self.register(public=key(7))['message'])
         self.assertIn('outside', self.register(ip='100.100.100.1')['message'])
         answer = self.register()
         self.assertEqual(answer['status'], 'ok')
         registry.apply()
-        export = self.signed(session_key('s' * 40, answer['session_id']), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=answer['session_id'])
+        sid = answer['session_id']
+        export = self.sealed('s' * 40, sid, session_key('s' * 40, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
         self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
         self.assertTrue(main.speaks(self.port, 's' * 40, '10.8.0.0/24'))
         self.assertFalse(main.speaks(self.port, 'x' * 40, '10.8.0.0/24'))
@@ -181,6 +186,7 @@ class ServerTests(Case):
         import pairing_crypto
         answer = self.register()
         self.assertEqual((answer['status'], answer.get('enc')), ('ok', True))  # The Controller offers encryption.
+        self.assertIsInstance(answer.get('controller_wg_ip'), str)  # It also carries its in-tunnel address (may be '' if unset).
         registry.apply()
         sid, secret = answer['session_id'], 's' * 40
         req = {'cmd': 'agent_export_v3', 'gateway_ip': '10.8.0.1', 'session_id': sid,
@@ -191,9 +197,13 @@ class ServerTests(Case):
         self.assertNotIn('peers', sealed)  # Nothing readable on the wire.
         export = pairing_crypto.sync_open(secret, sid, sealed)
         self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
-        # A plaintext request still works (an older agent): backward compatible.
-        plain = self.signed(session_key(secret, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
-        self.assertEqual([p['allowed_ips'] for p in plain['peers']], ['10.8.0.2/32'])
+
+    def test_plaintext_commands_are_refused_from_126(self):
+        answer = self.register()
+        plain = self.ask(cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=answer['session_id'],
+                         timestamp=int(time.time()), nonce=os.urandom(16).hex())
+        self.assertNotIn('peers', plain)  # A session command in the clear gives no data...
+        self.assertIn('126', str(plain.get('message')))  # ...just an upgrade notice.
 
     def test_silent_and_broken_clients_do_not_block_others(self):
         idle = [socket.create_connection(('127.0.0.1', self.port)) for _ in range(5)]

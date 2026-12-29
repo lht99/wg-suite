@@ -1,5 +1,7 @@
 # WG Suite
 
+![WG Suite — tổng quan](docs/images/hero.svg)
+
 Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **agent** trên NAS hoặc máy Windows. Một image Docker dùng cho cả VPS và NAS.
 
 *Self-hosted WireGuard management: a controller on your VPS, agents on NAS and Windows. The interface is in Vietnamese.*

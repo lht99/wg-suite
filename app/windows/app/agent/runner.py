@@ -122,6 +122,11 @@ def agent_control(action):
         raise ValueError("Chỉ điều khiển ở chế độ active")
     if action == "update":
         return nas_update.start(agent, agent.request_controller, record_event)
+    if action in ("auto-update-on", "auto-update-off"):
+        on = action.endswith("-on")
+        nas_update.set_auto(on)
+        record_event("Đã làm: %s tự cập nhật từ Controller" % ("bật" if on else "tắt"))
+        return {"status": "ok", "auto_update": on}
     with CONTROL_LOCK:
         if action == "restart":
             if PAUSE_FILE.exists():
@@ -196,6 +201,8 @@ def console_snapshot():
     status["wake"] = nas_wake.view() if INSTALLED_BY_WIZARD else []
     status["moving"] = nas_move.view() if INSTALLED_BY_WIZARD else ""
     status["update"] = nas_update.view(agent.CONTROLLER["version"])
+    status["auto_update"] = nas_update.auto_enabled()
+    status["auto_update_supported"] = nas_update.supported()
     events = JOURNAL.snapshot()
     return status, peers, events
 
@@ -480,7 +487,7 @@ REOPENING = """<!doctype html><html lang="vi"><meta charset="utf-8"><title>Sửa
 <body style="font:16px system-ui;background:#0b1220;color:#e4eaf4;padding:24px"><p id="t">Đang mở trang cài đặt…</p><script>
 (async()=>{for(let i=0;i<45;i++){await new Promise(r=>setTimeout(r,1000));
 try{if((await(await fetch('/ready',{cache:'no-store'})).json()).phase==='setup'){top.location.href='/install';return}}catch(e){}}
-document.getElementById('t').textContent='Chưa mở được. Xem log của container.'})()</script></body></html>""".encode()
+document.getElementById('t').textContent='Chưa mở được. Xem file log.'})()</script></body></html>""".encode()
 
 def legacy_login():
     token = Path("/run/secrets/web-token").read_text().strip()
@@ -670,6 +677,10 @@ def active():
                         nas_backup.tick(agent)
                     except Exception as exc:  # A copy must never stop the synchronization.
                         print("BACKUP ERROR", type(exc).__name__, flush=True)
+                    try:
+                        nas_update.auto(agent, agent.request_controller, record_event)
+                    except Exception as exc:  # Auto-update must never stop the synchronization.
+                        print("AUTOUPDATE ERROR", type(exc).__name__, flush=True)
             try:
                 added, failed = win_routes.ensure(agent.cfg["interface"], agent.MANAGED_NETWORK)
                 if added:

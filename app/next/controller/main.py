@@ -188,11 +188,19 @@ def ask(port, request):
 
 
 def speaks(port, key, network):
-    """A signed request from an unknown machine must be understood and refused for that reason only."""
+    """A sealed request from an unknown machine must be understood and refused for that reason only (from 126 the
+    registration is encrypted, so a wrong key fails earlier, at decryption)."""
+    import pairing_crypto
     request = {'cmd': 'agent_register_v2', 'role': 'gateway', 'wg_ip': str(ipaddress.ip_network(network)[1]),
                'public_key': 'A' * 43 + '=', 'peers': [], 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16)}
     request['signature'] = sign_request(request, key)
-    return 'pre-provisioned' in str(ask(port, request).get('message'))
+    reply = ask(port, pairing_crypto.sync_seal(key, request['public_key'], request))
+    if reply.get('enc'):
+        try:
+            reply = pairing_crypto.sync_open(key, request['public_key'], reply)
+        except ValueError:
+            return False
+    return 'pre-provisioned' in str(reply.get('message'))
 
 
 def answers(port):

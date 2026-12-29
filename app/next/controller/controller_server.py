@@ -14,7 +14,7 @@ import agent_enroll
 import gateway_address
 import pairing_crypto
 from logger import log
-from modules.agent_registration import session_secret
+from modules.agent_registration import session_secret, _SESSIONS
 import mover
 from modules.agent_move import agent_move
 from modules.agent_registration import agent_export, agent_export_v3, agent_register
@@ -46,6 +46,36 @@ COMMANDS = {
     'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
 }
 STATS, STATS_LOCK = SyncDiagnostics(log), threading.Lock()
+# Commands that must be encrypted from 126. move_v1 is the Controller-to-Controller migration channel (its own
+# signed protocol between the operator's own VPSes), so it is not gated here.
+GATED = set(COMMANDS) - {'move_v1'}
+# From version 126 every command but enrollment is encrypted. A known command in the clear comes from an agent
+# older than 126; the whole fleet must be on 126 together.
+UPGRADE = {'status': 'error', 'message': 'Controller đã lên bản 126 và chỉ nhận agent bản 126. Hãy nâng agent (và tất cả các máy) lên 126.'}
+
+
+def opened(message):
+    """(inner request, seal-the-reply function) for an encrypted envelope. The envelope's `sid` is either a live
+    session id (use that session's secret) or, for an encrypted registration, the agent's public key (try the keys
+    that may sign for that machine). Raises ValueError when nothing decrypts it."""
+    ident = message.get('sid')
+    if not isinstance(ident, str):
+        raise ValueError('bad envelope')
+    if ident in _SESSIONS:
+        secret = session_secret(ident)
+        return pairing_crypto.sync_open(secret, ident, message), lambda result: pairing_crypto.sync_seal(secret, ident, result)
+    import gateway_keys
+    # A key-signed command with no session: registration/move use the machine's gateway or shared key; a client-only
+    # machine uses its own client key. Try each; decrypting proves possession, like the signature does.
+    for candidate in gateway_keys.secrets_of(ident) + [gateway_keys.client_key(ident)]:
+        if not candidate or len(candidate) < 32:
+            continue
+        try:
+            inner = pairing_crypto.sync_open(candidate, ident, message)
+        except ValueError:
+            continue
+        return inner, (lambda result, key=candidate: pairing_crypto.sync_seal(key, ident, result))
+    raise ValueError('no key for encrypted request')
 
 
 def handle(request, source):
@@ -93,15 +123,17 @@ class Handler(socketserver.BaseRequestHandler):
             if not data.strip():
                 return
             message = json.loads(data)
-            secret = session_secret(message.get('sid')) if isinstance(message, dict) and message.get('enc') else ''
             self.request.settimeout(DEADLINE)
             if isinstance(message, dict) and message.get('enc'):
-                # Encrypted since version 122: decrypt with the session secret, answer encrypted the same way.
-                # The inner request is still signed, so authentication is unchanged; this only adds confidentiality.
-                if len(secret) < 32:
-                    return self.request.sendall(b'{"status":"error","message":"no session for encrypted request"}\n')
-                inner = pairing_crypto.sync_open(secret, message.get('sid'), message)
-                reply = pairing_crypto.sync_seal(secret, message.get('sid'), handle(inner, self.client_address[0]))
+                # Encrypted (every command but enrollment, from 126): decrypt with the session or registration key,
+                # answer encrypted the same way. The inner request is still signed, so authentication is unchanged.
+                try:
+                    inner, seal = opened(message)
+                except ValueError:
+                    return self.request.sendall(b'{"status":"error","message":"cannot decrypt; upgrade agent to 126"}\n')
+                reply = seal(handle(inner, self.client_address[0]))
+            elif isinstance(message, dict) and message.get('cmd') in GATED:
+                reply = UPGRADE  # A real command in the clear: an agent older than 126. Enrollment and discovery may stay clear.
             else:
                 reply = handle(message, self.client_address[0])
             self.request.sendall(json.dumps(reply, separators=(',', ':')).encode() + b'\n')

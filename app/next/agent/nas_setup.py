@@ -134,6 +134,8 @@ def explain(message, identity):
     text = str(message)
     known = (
         ('invalid registration signature', 'Khóa đăng ký không khớp với WG_AGENT_REGISTRATION_KEY trên Controller.'),
+        ('refused encryption', 'Khóa đăng ký không khớp với WG_AGENT_REGISTRATION_KEY trên Controller (hoặc Controller chưa lên bản 126).'),
+        ('cannot decrypt', 'Khóa đăng ký không khớp với WG_AGENT_REGISTRATION_KEY trên Controller.'),
         ('stale registration timestamp', 'Đồng hồ NAS và Controller lệch quá 60 giây. Bật đồng bộ giờ (NTP) trên cả hai.'),
         ('node does not match', 'Controller chưa có gateway %s với public key %s. Thêm peer này trên web VPS và đặt vai trò '
                                 'gateway, rồi kiểm tra lại.' % (identity['wg_ip'], identity['public_key'])),
@@ -225,8 +227,8 @@ def watch_controller():
     original = agent.request_controller
     if getattr(original, 'watched', False):
         return
-    def request(payload, host, port):
-        answer = original(payload, host, port)
+    def request(payload, host, port, *args, **kwargs):
+        answer = original(payload, host, port, *args, **kwargs)
         REJECTED.clear()
         if isinstance(answer, dict) and answer.get('status') != 'ok':
             REJECTED['message'] = str(answer.get('message', ''))

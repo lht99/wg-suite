@@ -88,22 +88,26 @@ def register():
         "peers": registration_peers(), "timestamp": int(time.time()),
         "nonce": secrets.token_hex(16), "agent_version": VERSION, **({"want_own_key": True} if signed_in else {}),
     }, options["key"])
-    result = request_controller(payload, cfg["controller"], cfg["port"])
+    from modules import controller as controller_tcp
+    # From 126 the registration itself is encrypted: sealed with this agent's own key, keyed by its public key.
+    result = request_controller(payload, cfg["controller"], cfg["port"], secret=options["key"], label=payload["public_key"])
     session_id, expires = result.get("session_id"), result.get("session_expires")
     if (result.get("status") != "ok" or not isinstance(session_id, str) or
             len(session_id) < 32 or type(expires) is not int or expires <= int(time.time()) + 60):
         SESSION.update(id=None, key=None, expires=0)
-        from modules import controller as controller_tcp
         controller_tcp.ENC.clear()
+        controller_tcp.TUNNEL.clear()
         return {"status": "error", "message": str(result.get("message") or "authenticated registration failed")[:200]}
     derived = hmac.new(options["key"].encode(),
                        ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
     SESSION.update(id=session_id, key=derived, expires=expires)
     CONTROLLER["version"] = clean(result.get("controller_version")) or ""
-    from modules import controller as controller_tcp  # Turn on encryption only when this Controller (122+) offers it.
     controller_tcp.ENC.clear()
-    if result.get("enc") is True:
-        controller_tcp.ENC.update(id=session_id, secret=options["key"], on=True)
+    controller_tcp.ENC.update(id=session_id, secret=options["key"], on=True)  # 126: always encrypt session commands.
+    controller_tcp.TUNNEL.clear()
+    tunnel_ip = result.get("controller_wg_ip")
+    if isinstance(tunnel_ip, str) and tunnel_ip:
+        controller_tcp.TUNNEL.update(ip=tunnel_ip)  # Prefer the tunnel for later sync; falls back to the public host.
     if signed_in:
         signed_in(result, payload["nonce"])
         if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.

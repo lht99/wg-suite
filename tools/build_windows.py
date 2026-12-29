@@ -23,7 +23,10 @@ def rename(path):
     text = text.replace('NAS Agent', 'Windows Agent')
     text = re.sub(r'(^|[.!?>"\'`]\s*)NAS\b', r'\1Máy Windows', text, flags=re.M)
     text = re.sub(r'\bNAS\b', 'máy Windows', text).replace('trong DSM', 'trong Windows')
-    path.write_bytes(text.replace('Kiểm tra container còn chạy.', 'Kiểm tra tác vụ WG-Agent trong Task Scheduler.').replace('log container', 'file log').encode())
+    # Drop the Linux-only "or run: sudo iptables ..." tails; Windows users get the Windows firewall step only.
+    text = re.sub(r", hoặc chạy: sudo iptables[^']*ACCEPT' % \(port, port, port\)", "' % (port, port)", text)  # also drop the now-unused format arg
+    text = re.sub(r' Nếu không dùng DSM: sudo iptables[^`]*?ACCEPT', '', text)
+    path.write_bytes(text.replace('Kiểm tra container còn chạy.', 'Kiểm tra tác vụ WG-Agent trong Task Scheduler.').replace('log của container', 'file log').replace('log container', 'file log').encode())
 
 
 if AGENT.exists():

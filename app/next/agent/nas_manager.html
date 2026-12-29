@@ -32,7 +32,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 .gate .actions{margin-top:4px}.gate .actions button.main{width:100%;min-height:50px;font-size:16px;font-weight:600;justify-content:center;border-radius:11px}.gate .actions span:empty{display:none}.gate #error{position:static;margin:0 0 14px}
 .gate #code{font:600 24px ui-monospace,Consolas,monospace;letter-spacing:.22em;text-align:center}.wrongSide{font-size:14px}.gate #codeCommand .copy{grid-template-columns:1fr}.gate #codeHelp{margin-bottom:16px}
 </style></head><body><main>
-<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="links" hidden><a href="/guide" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" style="color:#91c5ff">Giới thiệu</a> · <a href="#settings" style="color:#91c5ff">Cài đặt</a></p><div id="error" role="alert" hidden></div>
+<h1>NAS Agent</h1><p id="subtitle">Quản lý đồng bộ WireGuard</p><p id="links" hidden><a href="/guide" target="_blank" rel="noopener" style="color:#91c5ff">Hướng dẫn</a> · <a href="/guide#support" target="_blank" rel="noopener" style="color:#91c5ff">Kiểm tra và hỗ trợ</a> · <a href="/guide#about" target="_blank" rel="noopener" style="color:#91c5ff">Giới thiệu</a> · <a href="#settings" style="color:#91c5ff">Cài đặt</a></p><div id="error" role="alert" hidden></div>
 <section data-step="account" hidden><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.500" width="16" height="7" rx="2"/><rect x="4" y="13.500" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/></svg><div><b>Tạo tài khoản quản trị</b><small class="where" data-where="Agent trên NAS"></small></div></div>
 <p>Nhập mã 8 số trong log của container để xác nhận bạn là chủ máy. Chỉ cần làm một lần.</p>
 <p class="wrongSide">Trang này dành cho NAS. Nếu máy này là VPS, tạo tài khoản xong hãy chọn <b>Đổi chế độ</b> ở cuối trang.</p>
@@ -41,7 +41,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <h3>Cách 1: dòng lệnh</h3><p>Đăng nhập SSH vào NAS, dán lệnh này. Kết quả là đường link; 8 số cuối là mã.</p><div id="codeCommand"></div>
 <h3>Cách 2: Portainer</h3><p>Mở <b>Containers</b> → tên container → <b>Logs</b>. Tìm dòng <b>MÃ CÀI ĐẶT</b>. Nếu có nhiều dòng, dùng dòng cuối.</p>
 <h3>Cách 3: Container Manager trên Synology</h3><p>Mở <b>Container</b> → chọn container → <b>Chi tiết</b> → <b>Nhật ký</b>. Nếu ở đây trống, dùng cách 1.</p>
-<p>Mã được in lại mỗi 5 phút và mất hiệu lực khi tạo xong tài khoản. <a href="/guide" style="color:#91c5ff">Hướng dẫn cài đặt đầy đủ</a></p></details>
+<p>Mã được in lại mỗi 5 phút và mất hiệu lực khi tạo xong tài khoản. <a href="/guide" target="_blank" rel="noopener" style="color:#91c5ff">Hướng dẫn cài đặt đầy đủ</a></p></details>
 <label>Tên đăng nhập<input id="username" autocomplete="username" value="admin"></label>
 <div class="half"><label>Mật khẩu<input id="password" type="password" autocomplete="new-password"><small>Ít nhất 10 ký tự, không dấu.</small></label>
 <label>Nhập lại mật khẩu<input id="again" type="password" autocomplete="new-password"></label></div>
@@ -120,6 +120,8 @@ async function load() {
     if ($("code").value) $("codeHelp").open = false;
   }
   if (data.step !== "interfaces") return document.querySelector(`[data-step=${data.step}] input`).focus();
+  if (window.__ver && window.__ver !== data.version) return location.reload();  // Upgraded under us: open the new version's page (so the user need not press F5).
+  window.__ver = data.version;
   $("links").hidden = false; $("subtitle").textContent = "Quản lý đồng bộ WireGuard · phiên bản " + data.version;
   $("forwardWarn").hidden = data.forwarding !== false; drawSettings().catch(e => fail(e.message));
   if (!$("joinUdp").value) $("joinUdp").value = data.udp_port;

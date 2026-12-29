@@ -8,9 +8,13 @@ from modules.logger import log
 
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # Encrypted responses are hex-encoded (~2x); leave room for a large export.
-# Set once after a successful register: {'id': session_id, 'secret': key, 'on': True} when the Controller (122+)
-# said it supports encryption. Then session requests are encrypted; against an older Controller this stays off.
+# Set after a successful register: {'id': session_id, 'secret': key, 'on': True}. From 126 every command but
+# enrollment is encrypted and the agent never falls back to plaintext.
 ENC = {}
+# Preferred sync address inside the tunnel (the Controller's VPN IP), set from the register reply. Tried before the
+# public host; on any failure the public host (today's path) is used, so sync keeps working cold or when the tunnel is down.
+TUNNEL = {}
+TUNNEL_TIMEOUT = 2
 
 
 def _safe_log(value):
@@ -24,34 +28,49 @@ def _safe_log(value):
     return value
 
 
-def request_controller(req, host, port, timeout=10, connect=socket.create_connection):
-    log("TCP REQUEST", _safe_log(req), level="debug")
-    sealed = isinstance(req, dict) and req.get("session_id") and ENC.get("on") and req.get("session_id") == ENC.get("id")
-    try:
-        outgoing = pairing_crypto.sync_seal(ENC["secret"], req["session_id"], req) if sealed else req
-        with connect((host, port), timeout=10) as connection:
-            connection.settimeout(timeout)
-            connection.sendall((json.dumps(outgoing) + "\n").encode("utf-8"))
-            data = bytearray()
-            while b"\n" not in data:
-                part = connection.recv(4096)
-                if not part:
-                    break
-                data.extend(part)
-                if len(data) > MAX_RESPONSE_BYTES:
-                    raise ValueError("controller response exceeds size limit")
+def _exchange(envelope, host, port, timeout, connect):
+    with connect((host, port), timeout) as connection:
+        connection.settimeout(timeout)
+        connection.sendall((json.dumps(envelope) + "\n").encode("utf-8"))
+        data = bytearray()
+        while b"\n" not in data:
+            part = connection.recv(4096)
+            if not part:
+                break
+            data.extend(part)
+            if len(data) > MAX_RESPONSE_BYTES:
+                raise ValueError("controller response exceeds size limit")
+    if not data:
+        raise ValueError("empty controller response")
+    response = json.loads(bytes(data).split(b"\n", 1)[0].decode("utf-8"))
+    if not isinstance(response, dict):
+        raise ValueError("controller response must be an object")
+    return response
 
-        if not data:
-            raise ValueError("empty controller response")
-        response = json.loads(bytes(data).split(b"\n", 1)[0].decode("utf-8"))
-        if not isinstance(response, dict):
-            raise ValueError("controller response must be an object")
-        if sealed and response.get("enc"):  # A plaintext error (e.g. busy) is read as-is.
-            response = pairing_crypto.sync_open(ENC["secret"], req["session_id"], response)
-            if not isinstance(response, dict):
-                raise ValueError("controller response must be an object")
-        log("TCP RESPONSE", _safe_log(response), level="debug")
-        return response
-    except (OSError, ValueError, UnicodeError) as exc:
-        log("TCP ERROR", str(exc))
-        return {"status": "error", "message": str(exc)}
+
+def request_controller(req, host, port, timeout=10, connect=socket.create_connection, secret=None, label=None):
+    """Send one request. With a key (explicit for registration, or the live session's) the request is sealed and the
+    reply must be sealed too — the agent never accepts or sends plaintext for it. Without a key (enrollment only) it
+    goes in the clear. A sealed request is tried on the tunnel address first, then the public host."""
+    log("TCP REQUEST", _safe_log(req), level="debug")
+    if secret is None and isinstance(req, dict) and ENC.get("on") and req.get("session_id") == ENC.get("id"):
+        secret, label = ENC["secret"], req["session_id"]
+    hosts = ([TUNNEL["ip"]] if secret and TUNNEL.get("ip") else []) + [host]
+    error = "no controller"
+    for where in hosts:
+        try:
+            envelope = pairing_crypto.sync_seal(secret, label, req) if secret else req
+            response = _exchange(envelope, where, port, TUNNEL_TIMEOUT if (secret and where != host) else timeout, connect)
+            if secret:
+                if not response.get("enc"):
+                    raise ValueError("controller refused encryption")  # Fail-closed: never trust a plaintext reply.
+                response = pairing_crypto.sync_open(secret, label, response)
+                if not isinstance(response, dict):
+                    raise ValueError("controller response must be an object")
+            log("TCP RESPONSE", _safe_log(response), level="debug")
+            return response
+        except (OSError, ValueError, UnicodeError) as exc:
+            error = str(exc)
+            log("TCP TRY", "%s:%s %s" % (where, port, error), level="debug")
+    log("TCP ERROR", error)
+    return {"status": "error", "message": error}

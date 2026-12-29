@@ -23,6 +23,47 @@ except ImportError:
 
 LIMIT = 32 * 1024 * 1024
 STATUS, LOCK = {'state': '', 'text': ''}, threading.Lock()
+_TRIED = set()  # Versions this process already attempted automatically, so a running agent tries each once.
+
+
+def supported():
+    """This machine can install updates from its Controller (Windows). A máy Windows updates by changing its image."""
+    return windows is not None
+
+
+def auto_enabled():
+    """Auto-update is on unless the operator turned it off on this machine."""
+    from pathlib import Path
+    return not (Path(store.ROOT) / 'no-auto-update').exists()
+
+
+def set_auto(on):
+    from pathlib import Path
+    flag = Path(store.ROOT) / 'no-auto-update'
+    if on:
+        flag.unlink(missing_ok=True)
+    else:
+        flag.touch(exist_ok=True)
+
+
+def auto(agent, request, log):
+    """Install a newer version from the Controller on its own: Windows only, when turned on, once per version, and
+    never a version that already failed to come up here (service.py rolls a bad version back, so this cannot loop)."""
+    if windows is None or not auto_enabled() or not newer(agent.CONTROLLER['version']):
+        return
+    target = str(agent.CONTROLLER['version'])
+    with LOCK:
+        if STATUS['state'] or target in _TRIED:
+            return
+        _TRIED.add(target)
+    if windows.failure(store.ROOT, target):
+        log('Bỏ qua tự cập nhật bản %s: lần trước không lên được, cần xem lại bằng tay.' % target)
+        return
+    try:
+        start(agent, request, log)
+        log('Tự cập nhật lên bản %s từ Controller.' % target)
+    except ValueError:
+        pass
 
 
 class Failed(ValueError):

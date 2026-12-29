@@ -174,7 +174,10 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
             inspection[1] is not None), inspection[1]) + '</div>'
         + '<div class="head tools"><button type="button" data-agent="start"' + ('' if paused else ' hidden') + '>Tiếp tục đồng bộ</button>'
         + '<button type="button" data-agent="stop"' + (' hidden' if paused else '') + '>Tạm dừng đồng bộ</button>'
-        + '<button type="button" data-agent="restart">Kết nối lại VPS</button></div>'
+        + '<button type="button" data-agent="restart">Kết nối lại VPS</button>'
+        + ('<label style="display:flex;align-items:center;gap:6px;margin-left:auto"><input type="checkbox" data-auto'
+           + (' checked' if state.get('auto_update') else '') + '> Tự cập nhật từ Controller</label>' if state.get('auto_update_supported') else '')
+        + '</div>'
         + '<details><summary>Chẩn đoán</summary><div class="stats" id="live-stats">' + cards + '</div>'
         + '<div class="head tools"><button type="button" data-agent="status">Trạng thái</button>'
         + '<button type="button" data-agent="debug">So sánh endpoint</button>'
@@ -209,6 +212,10 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
           const r=await fetch('/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:'update'})});
           if(!r.ok){b.disabled=false;b.textContent='Thử lại';alert((await r.json()).error)}
         });
+        document.querySelectorAll('[data-auto]').forEach(box=>box.addEventListener('change',async()=>{
+          const r=await fetch('/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:box.checked?'auto-update-on':'auto-update-off'})});
+          if(!r.ok){box.checked=!box.checked;alert((await r.json()).error)}
+        }));
         document.querySelectorAll('[data-agent]').forEach(button=>button.addEventListener('click',async()=>{
           const action=button.dataset.agent, out=document.getElementById('agent-result');
           const control=['start','stop','restart'].includes(action);

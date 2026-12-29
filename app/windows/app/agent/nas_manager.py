@@ -260,7 +260,7 @@ def add(form):
         write(data)
         start(name, port)
     if not opened(port):
-        raise Invalid('Đã thêm %s nhưng trang chưa mở được. Xem log của container.' % name)
+        raise Invalid('Đã thêm %s nhưng trang chưa mở được. Xem file log.' % name)
     return {'port': port}
 
 
@@ -513,7 +513,7 @@ def watch_firewall(before={}):
         shut = udp_closed(path)
         if shut != before.get(name + ' udp', False):
             port = wg_tunnel.listen_port(path)
-            print('[%s] %s' % (name, 'CẢNH BÁO: tường lửa của máy Windows đang chặn UDP %d. Thiết bị vẫn có thể vào nhờ punch, nhưng nên mở: trong Windows thêm quy tắc Cho phép cho UDP %d, hoặc chạy: sudo iptables -I INPUT -p udp --dport %d -j ACCEPT' % (port, port, port)
+            print('[%s] %s' % (name, 'CẢNH BÁO: tường lửa của máy Windows đang chặn UDP %d. Thiết bị vẫn có thể vào nhờ punch, nhưng nên mở: trong Windows thêm quy tắc Cho phép cho UDP %d' % (port, port)
                                if shut else 'Tường lửa của máy Windows đã mở port UDP %d.' % port), flush=True)
             before[name + ' udp'] = shut
 
@@ -709,7 +709,7 @@ def create_account(form):
             if FAILURES >= 10:
                 new_code()
                 raise Invalid('Sai mã quá nhiều lần. Mã mới đã được in ra log.')
-            raise Invalid('Mã không đúng. Lấy mã mới nhất trong log của container.')
+            raise Invalid('Mã không đúng. Lấy mã mới nhất trong file log.')
         username, password = str(form.get('username', '')).strip(), str(form.get('password') or '')
         if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,40}', username):
             raise Invalid('Tên đăng nhập chỉ gồm chữ, số và các dấu _ . @ -')
@@ -858,7 +858,8 @@ def serve():
     if data is None:
         new_code()
     threading.Thread(target=server.serve_forever, daemon=True).start()  # First, so the page opens even when a tunnel cannot start.
-    print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
+    print('ĐÃ CÀI/CHẠY: agent bản %s. Trang quản lý ở http://%s:%d — mở lại trang (F5) để thấy bản mới.'
+          % (version.VERSION.replace('-win', ''), BIND, PORT), flush=True)
     for name in nas_client.names():
         try:
             nas_client.start(name)

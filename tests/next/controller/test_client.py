@@ -74,10 +74,10 @@ class ClientTests(unittest.TestCase):
     def pc_wg(self, cmd, **options):
         self.actions.append(cmd[5:])
 
-    def call(self, request, host, port, timeout=10):
+    def call(self, request, host, port, timeout=10, secret=None, label=None, **kwargs):
         if host in self.dead:
             return {'status': 'error', 'message': 'timed out'}
-        with self.asked:
+        with self.asked:  # Stands in for the decrypted path: the sealing params are accepted and ignored here.
             return json.loads(json.dumps(controller_server.handle(request, '1.1.1.1')))
 
     def join(self, **form):
@@ -252,7 +252,7 @@ class ClientTests(unittest.TestCase):
         self.assertIn('Endpoint = vpn.example:51820', nas_client.keep.read_tunnel(client.file()))
         client.save(retry=0)
         answers = self.call
-        def call(request, host, port, timeout=10):
+        def call(request, host, port, timeout=10, secret=None, label=None, **kwargs):
             self.direction = {'state': 'here'} if port == 9777 else {'state': 'finished', 'move': {'id': 'x', 'host': 'new.example', 'port': 9777, 'udp': 51999}}
             return answers(request, host, port, timeout)
         client.request = call

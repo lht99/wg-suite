@@ -8,17 +8,17 @@ Vui lòng kèm: cách tái hiện, phiên bản, và ảnh hưởng. Tôi cố g
 
 ## Phiên bản được hỗ trợ
 
-Chỉ bản mới nhất được hỗ trợ. Controller, NAS và Windows nâng cấp vào lúc khác nhau, nên mỗi bản
-chạy được với **bản ngay trước nó** (ví dụ 122 với 121); hãy nâng cấp tuần tự, đừng nhảy cách nhiều bản.
+Chỉ bản mới nhất được hỗ trợ. **Từ bản 126, Controller chỉ nhận agent 126** — hãy nâng Controller và mọi agent
+trong cùng một đợt (máy còn bản cũ mất đồng bộ tới khi nâng). Các bản sau 126 lại chạy được với bản ngay trước nó.
 
 ## Phạm vi và thiết kế
 
-- **Kênh đồng bộ (TCP)**: lệnh của agent được ký (HMAC theo khóa phiên). Từ bản 122, nội dung còn được
-  **mã hóa** khi cả hai đầu ở bản hỗ trợ (thương lượng tự động; bản cũ dùng bản rõ như trước để vẫn tương thích).
-  Mã hóa này **chống nghe lén thụ động**. Việc bật mã hóa được thương lượng bằng một cờ trong câu trả lời đăng ký
-  (dạng bản rõ để tương thích ngược), nên kẻ tấn công **chủ động** chen giữa và sửa được gói tin về lý thuyết có thể
-  ép hai bên quay về bản rõ. Nếu lo ngại điều này, hãy đưa kênh đồng bộ qua một lớp đã xác thực (ví dụ đặt Controller
-  sau HTTPS/Cloudflare Tunnel, hoặc chỉ cho agent nối tới qua đường tin cậy).
+- **Kênh đồng bộ (TCP)**: lệnh của agent được ký (HMAC theo khóa phiên). Từ bản **126** nội dung được **mã hóa
+  bắt buộc** — mọi lệnh sau bước kết nạp, kể cả đăng ký, đều niêm phong bằng khóa chung (chỉ bước kết nạp ban đầu,
+  vốn là trao khóa, đi ngoài). Controller từ chối mọi gói bản rõ (trừ kết nạp) và agent không bao giờ rơi về bản rõ,
+  nên **không còn hạ cấp được** như các bản 122–125 (lúc đó mã hóa chỉ là tùy chọn có thương lượng). Dù vậy đây là
+  mã hóa dùng thư viện chuẩn (để agent Windows chạy được) chứ không phải TLS; nếu mở Controller ra Internet nên vẫn
+  đặt sau một lớp đã xác thực (ví dụ HTTPS/Cloudflare Tunnel).
 - **Trang quản trị (web)**: cookie `HttpOnly; SameSite=Strict` (thêm `Secure` khi chạy HTTPS), chặn DNS-rebinding
   bằng danh sách host, chặn CSRF bằng header `X-Admin-Request`, khóa IP 60 giây sau 5 lần sai mật khẩu.
   Nếu mở trang ra Internet, hãy đặt sau HTTPS (ví dụ Cloudflare Tunnel).

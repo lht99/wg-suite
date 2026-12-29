@@ -806,7 +806,8 @@ def serve():
     if data is None:
         new_code()
     threading.Thread(target=server.serve_forever, daemon=True).start()  # First, so the page opens even when a tunnel cannot start.
-    print('Trang quản lý đang chạy ở http://%s:%d' % (BIND, PORT), flush=True)
+    print('ĐÃ CÀI/CHẠY: agent bản %s. Trang quản lý ở http://%s:%d — mở lại trang (F5) để thấy bản mới.'
+          % (version.VERSION.replace('-win', ''), BIND, PORT), flush=True)
     for name in nas_client.names():
         try:
             nas_client.start(name)

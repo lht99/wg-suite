@@ -68,8 +68,6 @@ class SyncDiagnostics:
         self.last_file_attempt = float("-inf")
 
     def observe(self, request, response):
-        if os.environ.get("WG_SYNC_STATS") != "1":
-            return
         if not isinstance(request, dict) or not isinstance(response, dict):
             return
         cmd = request.get("cmd")
@@ -81,33 +79,45 @@ class SyncDiagnostics:
         if ip is None:
             if not ok:
                 self.unattributed_errors += 1
-        else:
-            row = self.rows.setdefault(ip, {"register_ok": 0, "register_error": 0,
-                "export_ok": 0, "export_error": 0, "export_error_streak": 0,
-                "last_register_ok": None, "last_export_ok": None, "agent_version": None})
-            kind = "register" if cmd == "agent_register_v2" else "export"
-            row[kind + ("_ok" if ok else "_error")] += 1
-            if ok:
-                if kind == "register":
-                    row["agent_version"] = version.clean(request.get("agent_version"))
-                row["last_" + kind + "_ok"] = int(self.wall())
-                if kind == "export":
-                    row["export_error_streak"] = 0
+            return
+        row = self.rows.setdefault(ip, {"register_ok": 0, "register_error": 0,
+            "export_ok": 0, "export_error": 0, "export_error_streak": 0,
+            "last_register_ok": None, "last_export_ok": None, "agent_version": None})
+        kind = "register" if cmd == "agent_register_v2" else "export"
+        row[kind + ("_ok" if ok else "_error")] += 1
+        message = str(response.get("message") or "")[:100]
+        # Concise event lines, always on, one per notable change — like the agent's log, easy to follow in docker logs.
+        if ok:
+            if kind == "register":
+                fresh = version.clean(request.get("agent_version"))
+                if fresh != row["agent_version"]:
+                    self.emit("AGENT", ip, "đăng ký, bản", fresh or "?")
+                row["agent_version"] = fresh
             else:
-                if kind == "export":
-                    row["export_error_streak"] += 1
-                message = response.get("message")
-                reason = message if isinstance(message, str) and message in _REASONS else "other"
-                key = (ip, cmd, reason)
-                if now - self.last_diag.get(key, float("-inf")) >= 30:
-                    self.last_diag[key] = now
-                    self.emit("SYNC_DIAG", ip, cmd, reason)
-        self.write_status(now)
-        if now - self.last_summary >= 300:
-            for ip, row in sorted(self.rows.items()):
-                self.emit("SYNC_STATS", json.dumps({"gateway": ip, **row}, sort_keys=True))
-            self.emit("SYNC_STATS_UNATTRIBUTED", self.unattributed_errors)
-            self.last_summary = now
+                if row["export_error_streak"] >= 3:
+                    self.emit("AGENT", ip, "đồng bộ lại bình thường")
+                row["export_error_streak"] = 0
+            row["last_" + kind + "_ok"] = int(self.wall())
+        else:
+            if kind == "register":
+                self.emit("AGENT", ip, "đăng ký bị từ chối:", message)
+            else:
+                row["export_error_streak"] += 1
+                if row["export_error_streak"] == 1:
+                    self.emit("AGENT", ip, "đồng bộ lỗi:", message)
+            reason = message if message in _REASONS else "other"
+            key = (ip, cmd, reason)
+            if now - self.last_diag.get(key, float("-inf")) >= 30:
+                self.last_diag[key] = now
+                self.emit("SYNC_DIAG", ip, cmd, reason)
+        # The long per-gateway counters stay opt-in (WG_SYNC_STATS=1); the event lines above replace them for day-to-day use.
+        if os.environ.get("WG_SYNC_STATS") == "1":
+            self.write_status(now)
+            if now - self.last_summary >= 300:
+                for gw, counters in sorted(self.rows.items()):
+                    self.emit("SYNC_STATS", json.dumps({"gateway": gw, **counters}, sort_keys=True))
+                self.emit("SYNC_STATS_UNATTRIBUTED", self.unattributed_errors)
+                self.last_summary = now
 
     def write_status(self, now):
         """Publish a sanitized snapshot when explicitly configured."""

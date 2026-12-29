@@ -252,7 +252,7 @@ class Client(threading.Thread):
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
         body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'page': {**nas_password.report(), **RDP()}}
-        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, **(BESIDE(self.label) if outside else {'timeout': 4}))
+        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, secret=self.data['key'], label=body['public_key'], **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
         return answer if isinstance(answer, dict) and hmac.compare_digest(str(reply.get('mac')).encode(), good.encode()) else None
@@ -333,7 +333,7 @@ class Client(threading.Thread):
         if not known or self.state != 'ok' or not self.wanted() or not host:
             return 1
         body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known}
-        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35)
+        reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35, secret=self.data['key'], label=body['public_key'])
         if not isinstance(reply, dict) or reply.get('status') != 'ok' or not isinstance(reply.get('version'), str) or reply.get('busy'):
             return 10  # The usual question goes on.
         if reply['version'] != known:

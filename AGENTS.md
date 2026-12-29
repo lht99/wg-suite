@@ -90,7 +90,7 @@ Dữ liệu ngoài tunnel được ký nhưng không mã hóa, trừ khóa gửi
 
 - **Agent chỉ xóa peer mà nó đã thêm**, hoặc peer bị xóa hẳn trên Controller. Danh sách rỗng hay sai chữ ký không được làm mất peer.
 - **Không động vào interface, rule firewall hay route mà chương trình không tạo.**
-- **Tương thích hai chiều.** VPS, NAS và Windows được nâng cấp vào lúc khác nhau. Bản mới phải chạy được với bản ngay trước nó (125 với 124; cũ hơn không cần). Trường mới là tùy chọn. Không đổi nghĩa lệnh cũ, hãy thêm lệnh mới. Dữ liệu cũ trên đĩa thì luôn phải đọc được.
+- **Tương thích.** Từ bản **126** kênh đồng bộ **bắt buộc mã hóa** và **cắt tương thích** với bản cũ: Controller 126 chỉ nhận agent 126, nên phải nâng Controller và **mọi** agent trong cùng một đợt (máy còn <126 mất đồng bộ tới khi nâng). Dữ liệu cũ trên đĩa vẫn luôn phải đọc được, và khóa đăng ký giữ nguyên (đã kết nạp thì chỉ cần nâng, không kết nạp lại). Các bản **sau** 126 lại giữ tương thích với bản ngay trước (trường mới là tùy chọn; không đổi nghĩa lệnh cũ, chỉ thêm lệnh mới).
 - **Không ghi khóa, mật khẩu, token hay link chia sẻ** vào log, thông báo lỗi hoặc câu trả lời API. Mã cài đặt in trong log lúc cài là ngoại lệ có chủ ý.
 - File bí mật ghi qua `settings.write_private`, `keep` hoặc hàm có sẵn: thay nguyên file, chỉ chủ đọc được.
 - File cài đặt bị hỏng thì dừng, không coi là chưa có, vì khi đó ai cũng tạo được tài khoản quản trị.

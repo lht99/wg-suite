@@ -219,7 +219,7 @@ async function finish(message) {
     try { if ((await (await fetch("/ready", {cache: "no-store"})).json()).phase === "agent") {
       $("doneTitle").textContent = "Agent đã chạy"; $("doneText").textContent = "Đang mở trang quản lý…"; $("open").hidden = false; setTimeout(() => location.href = "/", 1200); return; } } catch { /* restarting */ }
   }
-  $("doneTitle").textContent = "Agent chưa khởi động xong"; $("doneText").textContent = "Xem log của container để biết lý do.";
+  $("doneTitle").textContent = "Agent chưa khởi động xong"; $("doneText").textContent = "Xem file log để biết lý do.";
 }
 $("manager").onclick = () => { const u = new URL(location.origin); u.port = info.manager; location.href = u.href; };
 $("open").onclick = () => { location.href = "/"; };

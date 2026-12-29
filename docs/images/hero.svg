@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" font-family="system-ui,Segoe UI,Roboto,sans-serif" role="img" aria-label="Sơ đồ tổng quan WG Suite: Controller trên VPS điều phối các gateway NAS và Windows, thiết bị nối qua WireGuard mã hóa">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d1526"/><stop offset="1" stop-color="#0b1220"/>
+    </linearGradient>
+    <linearGradient id="vps" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d3b63"/><stop offset="1" stop-color="#12664f"/>
+    </linearGradient>
+    <style>
+      .card{fill:#131f32;stroke:#304057;stroke-width:1.5;rx:14}
+      .t{fill:#e4eaf4}.d{fill:#9baac0}.g{fill:#c4d3e7}
+    </style>
+  </defs>
+  <rect width="920" height="420" rx="18" fill="url(#bg)"/>
+  <text x="40" y="52" class="t" font-size="28" font-weight="700">WG Suite</text>
+  <text x="40" y="78" class="d" font-size="15">Quản lý WireGuard bằng trang web · một Controller, nhiều agent · NAT hole-punching, không cần mở port</text>
+
+  <!-- tunnels (behind the cards) -->
+  <g stroke="#3b6ea5" stroke-width="2.2" fill="none" stroke-dasharray="6 5" opacity="0.8">
+    <path d="M250 180 L430 150"/>
+    <path d="M670 180 L490 150"/>
+    <path d="M250 300 L440 200"/>
+    <path d="M670 300 L480 200"/>
+  </g>
+  <g stroke="#24876c" stroke-width="2.2" fill="none" opacity="0.85">
+    <path d="M250 210 Q460 360 670 210"/>
+  </g>
+
+  <!-- Controller -->
+  <rect x="360" y="120" width="200" height="86" rx="14" fill="url(#vps)" stroke="#4c79b0" stroke-width="1.5"/>
+  <text x="460" y="152" text-anchor="middle" class="t" font-size="17" font-weight="700">Controller · VPS</text>
+  <text x="460" y="174" text-anchor="middle" class="g" font-size="13">điều phối · 10.9.9.1</text>
+  <text x="460" y="193" text-anchor="middle" class="g" font-size="12">đồng bộ TCP (mã hóa)</text>
+
+  <!-- NAS gateway -->
+  <rect x="80" y="170" width="170" height="76" rx="13" class="card" fill="#131f32" stroke="#304057"/>
+  <text x="165" y="200" text-anchor="middle" class="t" font-size="15" font-weight="600">Gateway · NAS</text>
+  <text x="165" y="221" text-anchor="middle" class="d" font-size="12">Synology/Docker</text>
+  <text x="165" y="237" text-anchor="middle" class="d" font-size="12">vào mạng nhà · ra Internet</text>
+
+  <!-- Windows gateway -->
+  <rect x="670" y="170" width="170" height="76" rx="13" class="card" fill="#131f32" stroke="#304057"/>
+  <text x="755" y="200" text-anchor="middle" class="t" font-size="15" font-weight="600">Gateway · Windows</text>
+  <text x="755" y="221" text-anchor="middle" class="d" font-size="12">tự cập nhật từ Controller</text>
+  <text x="755" y="237" text-anchor="middle" class="d" font-size="12">WoL · RDP qua VPN</text>
+
+  <!-- devices -->
+  <rect x="300" y="300" width="150" height="62" rx="13" class="card" fill="#131f32" stroke="#304057"/>
+  <text x="375" y="328" text-anchor="middle" class="t" font-size="14" font-weight="600">Điện thoại</text>
+  <text x="375" y="347" text-anchor="middle" class="d" font-size="12">QR · không quét lại</text>
+
+  <rect x="470" y="300" width="150" height="62" rx="13" class="card" fill="#131f32" stroke="#304057"/>
+  <text x="545" y="328" text-anchor="middle" class="t" font-size="14" font-weight="600">Laptop</text>
+  <text x="545" y="347" text-anchor="middle" class="d" font-size="12">về nhà tự nối thẳng LAN</text>
+
+  <!-- feature chips -->
+  <g font-size="12.5">
+    <g><rect x="40" y="384" width="118" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="99" y="401" text-anchor="middle" class="g">🔒 Mã hóa đồng bộ</text></g>
+    <g><rect x="168" y="384" width="120" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="228" y="401" text-anchor="middle" class="g">Nhiều gateway</text></g>
+    <g><rect x="298" y="384" width="132" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="364" y="401" text-anchor="middle" class="g">Biểu đồ lưu lượng</text></g>
+    <g><rect x="440" y="384" width="96" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="488" y="401" text-anchor="middle" class="g">WoL · RDP</text></g>
+    <g><rect x="546" y="384" width="80" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="586" y="401" text-anchor="middle" class="g">DDNS</text></g>
+    <g><rect x="636" y="384" width="128" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="700" y="401" text-anchor="middle" class="g">Tự cập nhật (Win)</text></g>
+    <g><rect x="774" y="384" width="106" height="26" rx="13" fill="#17243a" stroke="#355480"/><text x="827" y="401" text-anchor="middle" class="g">Sao lưu</text></g>
+  </g>
+</svg>

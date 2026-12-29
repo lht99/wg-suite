@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-VERSION = '125-win'
+VERSION = '126-win'
 
 
 def clean(value):

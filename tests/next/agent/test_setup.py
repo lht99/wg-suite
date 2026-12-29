@@ -25,11 +25,18 @@ FORM = {'port': 0, 'controller': '127.0.0.1', 'key': SECRET, 'selection': 'wg5|1
 class Controller(socketserver.StreamRequestHandler):
     def handle(self):
         import gateway_agent as agent
+        import pairing_crypto
         line = self.rfile.readline()
         if not line:
             return
-        request = json.loads(line)
-        signature = request.pop('signature')
+        outer = json.loads(line)
+        sid = outer.get('sid')
+        try:  # From 126 the request is encrypted: register is keyed by the public key, export by the session id.
+            request = pairing_crypto.sync_open(SECRET, sid, outer)
+        except (ValueError, KeyError, TypeError):
+            self.wfile.write(b'{"status":"error","message":"cannot decrypt; upgrade agent to 126"}\n')
+            return
+        signature = request.pop('signature', None)
         good = agent.signed_request(dict(request), SECRET)['signature'] == signature
         if request['cmd'] == 'agent_register_v2':
             answer = ({'status': 'ok', 'session_id': 's' * 40, 'session_expires': int(time.time()) + 3600} if good
@@ -43,7 +50,7 @@ class Controller(socketserver.StreamRequestHandler):
                 'request_timestamp': request['timestamp'], 'response': dict(answer)}, agent.SESSION['key'])
             answer['response_auth'] = {'version': 3, 'request_nonce': request['nonce'],
                                        'request_timestamp': request['timestamp'], 'mac': envelope['signature']}
-        self.wfile.write((json.dumps(answer) + '\n').encode())
+        self.wfile.write((json.dumps(pairing_crypto.sync_seal(SECRET, sid, answer)) + '\n').encode())
 
 
 class SetupTests(unittest.TestCase):

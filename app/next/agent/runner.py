@@ -119,6 +119,11 @@ def agent_control(action):
         raise ValueError("Chỉ điều khiển ở chế độ active")
     if action == "update":
         return nas_update.start(agent, agent.request_controller, record_event)
+    if action in ("auto-update-on", "auto-update-off"):
+        on = action.endswith("-on")
+        nas_update.set_auto(on)
+        record_event("Đã làm: %s tự cập nhật từ Controller" % ("bật" if on else "tắt"))
+        return {"status": "ok", "auto_update": on}
     with CONTROL_LOCK:
         if action == "restart":
             if PAUSE_FILE.exists():
@@ -193,6 +198,8 @@ def console_snapshot():
     status["wake"] = nas_wake.view() if INSTALLED_BY_WIZARD else []
     status["moving"] = nas_move.view() if INSTALLED_BY_WIZARD else ""
     status["update"] = nas_update.view(agent.CONTROLLER["version"])
+    status["auto_update"] = nas_update.auto_enabled()
+    status["auto_update_supported"] = nas_update.supported()
     events = JOURNAL.snapshot()
     return status, peers, events
 
@@ -668,6 +675,10 @@ def active():
                         nas_backup.tick(agent)
                     except Exception as exc:  # A copy must never stop the synchronization.
                         print("BACKUP ERROR", type(exc).__name__, flush=True)
+                    try:
+                        nas_update.auto(agent, agent.request_controller, record_event)
+                    except Exception as exc:  # Auto-update must never stop the synchronization.
+                        print("AUTOUPDATE ERROR", type(exc).__name__, flush=True)
             return result
     interval = max(1, min(3600, int(agent.cfg.get("sync_interval", 2))))
     def tracked():

@@ -7,7 +7,7 @@ import socket
 import threading
 import time
 
-from harness import NETWORK, PASSWORD, Gateway, Phone, Refused, free_port, ready, wait
+from harness import NETWORK, PASSWORD, Gateway, Phone, Refused, System, free_port, ready, wait
 
 ONE, RANGE = '11.11.11.11/32', '12.12.12.0/24'
 
@@ -360,30 +360,27 @@ def daily(folder, windows):
         s.close()
 
 
-def mixed(folder, windows, before):
-    """The version before this one still works with this one, in both directions. `before` is its source."""
-    for sources in ({'controller': before}, {'agent': before}):
-        part = Path(folder) / next(iter(sources))
-        s, g, lan, store = ready(part, windows, **sources)
-        try:
-            s.link(g.ip, lan['wg_ip'], '%s/32,%s' % (lan['wg_ip'], RANGE))
-            wait(lambda: s.applied(g.ip, lan['wg_ip'])['state'] == 'match' and RANGE in g.networks(lan))
-            if 'controller' in sources:
-                assert g.manual({'action': 'add', 'network': ONE, 'key': store['public_key']})['routes'][0]['state'] == 'on'
-                time.sleep(3)
-                assert s.applied(g.ip, store['wg_ip'])['state'] == 'match'  # Not taken for a mistake.
-                exact(g.web.listen('/api/v1/flow', 3, port=g.page)[-1][1])
-            else:
-                now = s.vps.listen('/api/flow', 3)[-1][1]
-                exact(now['vps'])
-                exact(now['gateways'][g.ip])
-                word = s.vps('/api/agent-password', {'action': 'reset', 'wg_ip': g.ip, 'public_key': g.key})
-                wait(lambda: s.vps('/api/agent-password', {'action': 'state', 'public_key': g.key, 'order': word['id']})['state'] == 'done')
-                g.web.login(word['password'])
-            g.wait_ok()
-            s.said('bản trước ở phía %s: đồng bộ bình thường' % next(iter(sources)))
-        finally:
-            s.close()
+def refused(folder, windows, before):
+    """From 126 a peer older than 126 is refused with an upgrade notice. `before` is the previous version's source;
+    here a previous-version agent reaches a 126 Controller, enrolls, but is turned away when it tries to sync."""
+    system = System(folder, windows, agent=before)
+    try:
+        system.install()
+        gateway = Gateway(system)
+        request = gateway.request()
+        system.vps('/api/approve', {'id': request['id'], 'approve': True, 'grant_all': True, 'wg_ip': '', 'label': 'NAS nhà'})
+        made = wait(lambda: gateway.join_state(), what='interface mới')
+        chosen = '%s|%s' % (made['interface'], made['wg_ip'])
+        ask = lambda path, body=None: gateway.web('/install/' + path, body, port=made['page'])
+        wait(lambda: ask('state'))
+        ask('find', {'selection': chosen})
+        result = ask('test', {'controller': '127.0.0.1', 'port': system.sync, 'key': '', 'selection': chosen,
+                              'role': 'gateway', 'sync_interval': 2, 'persistent_keepalive': 2})
+        assert not result['ok'], result  # The sync step is refused...
+        assert '126' in json.dumps(result, ensure_ascii=False), result  # ...with a notice to upgrade to 126.
+        system.said('agent bản trước: kết nạp được nhưng bị từ chối đồng bộ, báo nâng lên 126')
+    finally:
+        system.close()
 
 
 ODD = (None, '', 'x', -1, 0, 10 ** 30, True, False, [], {}, ['x'], {'a': 1}, 'é' * 300, '../../etc', "' OR 1=1 --", '<b>', '10.0.0.999', '\x00')
@@ -783,4 +780,4 @@ def home(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, mixed, buttons, moving, wake, home]
+ALL = [routes, sign_in, copies, client, daily, odd, refused, buttons, moving, wake, home]

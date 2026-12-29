@@ -60,7 +60,8 @@ def ask_old(agent, host, port, report=''):
     if not key:
         return None
     body = {'cmd': 'agent_move_v1', 'wg_ip': agent.cfg['wg_ip'], 'public_key': agent.local_public_key(), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'report': report}
-    reply = request_controller(dict(body, signature=signed(body, key)), host, port, 5)
+    # Encrypted like registration (no session with the old VPS yet): sealed with this agent's key, keyed by its public key.
+    reply = request_controller(dict(body, signature=signed(body, key)), host, port, 5, secret=key, label=body['public_key'])
     answer = reply.get('answer')
     if not isinstance(answer, dict) or not hmac.compare_digest(str(reply.get('mac')).encode(), signed({'protocol': 'agent-move-v1', 'nonce': body['nonce'], 'answer': answer}, key).encode()):
         return None

@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 126
+
+> **Cắt tương thích.** Từ 126, Controller **chỉ nhận agent 126**. Hãy nâng Controller và **mọi** agent trong cùng một đợt; máy còn bản cũ sẽ mất đồng bộ (kèm thông báo nâng cấp) cho tới khi nâng. Đã kết nạp thì chỉ cần nâng, **không** phải kết nạp lại (khóa đăng ký giữ nguyên).
+
+- **Mã hóa toàn bộ kênh đồng bộ.** Trước đây chỉ bước sau đăng ký mới mã hóa; nay **mọi lệnh** (đăng ký, export, backup, chờ, cập nhật, báo cáo, client, chuyển VPS) đều được niêm phong, kể cả bước đăng ký — chỉ bước kết nạp ban đầu (trao khóa) đi ngoài. Controller **từ chối mọi gói bản rõ** (trừ kết nạp) kèm thông báo nâng cấp. Agent **không bao giờ rơi về bản rõ**: thương lượng hỏng thì báo lỗi và thử lại.
+- **Đồng bộ ưu tiên qua tunnel.** Khi tunnel sống, agent sync qua địa chỉ trong tunnel; tunnel đứt thì tự rơi về TCP công khai (vẫn mã hóa) để phối hợp dựng lại, không bao giờ rơi về bản rõ. Chạy được cả khi vừa khởi động, tunnel chưa lên.
+- **Tự cập nhật từ Controller (agent Windows).** Khi Controller có bản mới hơn, agent Windows tự tải gói (ký + mã hóa) rồi tự cài; nếu bản mới không lên được, bản cũ tự chạy lại (rollback). Có ô **bật/tắt** trên trang agent, mỗi bản chỉ thử một lần, bỏ qua bản từng lỗi. Agent NAS trên Docker vẫn cập nhật thủ công bằng cách đổi `image`.
+- **Log Controller theo sự kiện.** Ghi dòng gọn mỗi khi có việc (đăng ký kèm bản, đồng bộ lỗi/hồi phục) thay cho bản thống kê dài; bản thống kê chi tiết chuyển sang bật theo yêu cầu (`WG_SYNC_STATS=1`).
+- **Windows**: menu Trợ giúp mở ở tab mới (không mất phiên đăng nhập); trang tự tải lại khi agent lên bản mới (khỏi phải F5); log khởi động ghi rõ đã cài/chạy bản nào; bỏ các câu Linux còn sót trong thông báo (ví dụ gợi ý `sudo iptables`).
+
 ## 125
 
 - **Tunnel cũ coi là cổng cố định**: dấu đánh cổng được đảo thành `# wg-suite: autoport`, chỉ ghi khi agent tự sinh cổng. Tunnel tạo từ bản cũ, hoặc cổng do người dùng/Controller đặt (kể cả đã forward trên router), không có dấu này nên được coi là **cố định** — khi cổng bị chiếm agent chỉ báo, không tự đổi. Trước đây (124) tunnel cũ bị coi là tự sinh và có thể bị đổi cổng, phá port-forward.

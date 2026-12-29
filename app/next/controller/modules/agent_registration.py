@@ -18,6 +18,16 @@ from version import VERSION
 from modules.gateway_db import db
 from wgenv import NETWORK as WG_NETWORK
 
+
+def _controller_wg_ip():
+    """The Controller's own address inside the VPN, so an agent can reach sync through the tunnel. '' if unknown."""
+    try:
+        import settings
+        address = (settings.read('settings.json') or {}).get('address')
+        return str(ipaddress.ip_interface(address).ip) if address else ''
+    except Exception:
+        return ''
+
 _SEEN = {}
 _SESSIONS = {}
 _REPLAY_LOCK = threading.Lock()
@@ -184,7 +194,8 @@ def agent_register(req):
                     _SESSIONS.pop(old, None)
             _SESSIONS[token] = (own_ip, own_key, expires, secret)
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
-                      "session_id": token, "session_expires": expires, "controller_version": VERSION, "enc": True}
+                      "session_id": token, "session_expires": expires, "controller_version": VERSION, "enc": True,
+                      "controller_wg_ip": _controller_wg_ip()}
             import gateway_keys
             has_own = secret == gateway_keys.own(own_key)
             if role in ("gateway", "dual"):
