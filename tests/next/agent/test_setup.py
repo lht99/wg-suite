@@ -23,6 +23,8 @@ FORM = {'port': 0, 'controller': '127.0.0.1', 'key': SECRET, 'selection': 'wg5|1
 
 
 class Controller(socketserver.StreamRequestHandler):
+    session_secret = None  # 128: the forward-secret session secret from agent_register_v3, shared across requests.
+
     def handle(self):
         import gateway_agent as agent
         import pairing_crypto
@@ -31,16 +33,32 @@ class Controller(socketserver.StreamRequestHandler):
             return
         outer = json.loads(line)
         sid = outer.get('sid')
-        try:  # From 126 the request is encrypted: register is keyed by the public key, export by the session id.
-            request = pairing_crypto.sync_open(SECRET, sid, outer)
+        # From 126 the request is encrypted: register is keyed by the public key with the long-term secret; a later
+        # session request is keyed by the session id with the forward-secret secret derived at registration (128).
+        register = sid == KEY
+        transport = SECRET if register else (Controller.session_secret or SECRET)
+        try:
+            request = pairing_crypto.sync_open(transport, sid, outer)
         except (ValueError, KeyError, TypeError):
             self.wfile.write(b'{"status":"error","message":"cannot decrypt; upgrade agent to 126"}\n')
             return
         signature = request.pop('signature', None)
         good = agent.signed_request(dict(request), SECRET)['signature'] == signature
-        if request['cmd'] == 'agent_register_v2':
-            answer = ({'status': 'ok', 'session_id': 's' * 40, 'session_expires': int(time.time()) + 3600} if good
-                      else {'status': 'error', 'message': 'invalid registration signature'})
+        if request['cmd'] in ('agent_register_v2', 'agent_register_v3'):
+            token = 's' * 40
+            if not good:
+                answer = {'status': 'error', 'message': 'invalid registration signature'}
+            else:
+                answer = {'status': 'ok', 'session_id': token, 'session_expires': int(time.time()) + 3600}
+                if request['cmd'] == 'agent_register_v3':  # 128 forward secrecy: echo an ephemeral and derive the secret.
+                    agent_eph = bytes.fromhex(request['eph'])
+                    priv, pub = pairing_crypto.new_key()
+                    Controller.session_secret = pairing_crypto.session_dh(
+                        priv, agent_eph, agent_eph, pub, token, request['public_key'])
+                    answer['eph'] = pub.hex()
+                else:
+                    Controller.session_secret = SECRET
+            reply_secret = SECRET  # The registration reply is sealed with the long-term key, like the real Controller.
         else:
             answer = {'status': 'ok', 'gateway': '100.100.100.100', 'export_complete': True,
                       'peers': [{'wg_ip': '100.100.100.5', 'public_key': 'B' * 42 + 'A=',
@@ -50,7 +68,8 @@ class Controller(socketserver.StreamRequestHandler):
                 'request_timestamp': request['timestamp'], 'response': dict(answer)}, agent.SESSION['key'])
             answer['response_auth'] = {'version': 3, 'request_nonce': request['nonce'],
                                        'request_timestamp': request['timestamp'], 'mac': envelope['signature']}
-        self.wfile.write((json.dumps(pairing_crypto.sync_seal(SECRET, sid, answer)) + '\n').encode())
+            reply_secret = Controller.session_secret or SECRET
+        self.wfile.write((json.dumps(pairing_crypto.sync_seal(reply_secret, sid, answer)) + '\n').encode())
 
 
 class SetupTests(unittest.TestCase):
@@ -74,6 +93,7 @@ class SetupTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         setup.DRAFT.clear()
+        Controller.session_secret = None
         store.manager_path().write_text(json.dumps({'version': 1, 'instances': [],
                                                     'auth': store.hash_login('admin', 'matkhau-123')}))
         setup.prepare()

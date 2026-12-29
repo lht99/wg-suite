@@ -14,7 +14,7 @@ import time
 import gateway_keys
 import pairing_crypto
 import peer_issue
-from modules.agent_registration import _SESSIONS, session_of, session_secret
+from modules.agent_registration import _SESSIONS, session_of, registration_secret
 from modules.gateway_db import db, db_readonly
 from peer_removal import tables
 from settings import Invalid
@@ -33,7 +33,7 @@ def receive(req):
     if not isinstance(sealed, str) or len(sealed) > 2 * LIMIT + 65:
         return {'status': 'error', 'message': 'invalid backup'}
     try:
-        text = pairing_crypto.unwrap(session_secret(req['session_id']), 'agent-backup:' + nonce, sealed, LIMIT)
+        text = pairing_crypto.unwrap(registration_secret(req['session_id']), 'agent-backup:' + nonce, sealed, LIMIT)
         if not isinstance(json.loads(text), dict):
             raise ValueError('backup')
     except ValueError:

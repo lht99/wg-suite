@@ -24,6 +24,7 @@ from modules.state import load_managed_keys, save_managed_keys
 from modules.wg_apply import ERRORS, apply
 from modules.wg_dump import dump, recent
 import store
+import pairing_crypto
 from version import VERSION, clean
 import wg_tunnel
 
@@ -82,15 +83,29 @@ signed_in = None
 
 def register():
     options = registration_options()
-    payload = signed_request({
-        "cmd": "agent_register_v2", "wg_ip": cfg["wg_ip"],
-        "public_key": local_public_key(), "role": options["role"],
-        "peers": registration_peers(), "timestamp": int(time.time()),
-        "nonce": secrets.token_hex(16), "agent_version": VERSION, **({"want_own_key": True} if signed_in else {}),
-    }, options["key"])
+    ae_private, ae_public = pairing_crypto.new_key()
+
+    def signed(cmd, **extra):
+        return signed_request({
+            "cmd": cmd, "wg_ip": cfg["wg_ip"],
+            "public_key": local_public_key(), "role": options["role"],
+            "peers": registration_peers(), "timestamp": int(time.time()),
+            "nonce": secrets.token_hex(16), "agent_version": VERSION,
+            **extra, **({"want_own_key": True} if signed_in else {}),
+        }, options["key"])
+
     from modules import controller as controller_tcp
     # From 126 the registration itself is encrypted: sealed with this agent's own key, keyed by its public key.
+    # 128 forward secrecy: offer an ephemeral x25519 key (agent_register_v3) so the session is keyed from a shared
+    # point, not the long-term key. Against a Controller older than 128 (an explicit "unsupported command") fall back
+    # to the long-term key (v2) — logged, never silent, and never on an authentication failure.
+    payload = signed("agent_register_v3", eph=ae_public.hex())
     result = request_controller(payload, cfg["controller"], cfg["port"], secret=options["key"], label=payload["public_key"])
+    if result.get("status") == "error" and "unsupported command" in str(result.get("message")):
+        log("REGISTER", "controller has no forward secrecy (v3); using the long-term key (v2)")
+        ae_private = None
+        payload = signed("agent_register_v2")
+        result = request_controller(payload, cfg["controller"], cfg["port"], secret=options["key"], label=payload["public_key"])
     session_id, expires = result.get("session_id"), result.get("session_expires")
     if (result.get("status") != "ok" or not isinstance(session_id, str) or
             len(session_id) < 32 or type(expires) is not int or expires <= int(time.time()) + 60):
@@ -98,12 +113,32 @@ def register():
         controller_tcp.ENC.clear()
         controller_tcp.TUNNEL.clear()
         return {"status": "error", "message": str(result.get("message") or "authenticated registration failed")[:200]}
-    derived = hmac.new(options["key"].encode(),
+    if ae_private is not None:
+        # Finish the forward-secret exchange. The Controller's ephemeral arrives sealed under the long-term key, so a
+        # man in the middle cannot swap it; any failure here is fatal — never fall back to the long-term key once
+        # forward secrecy was negotiated.
+        peer = result.get("eph")
+        try:
+            controller_eph = bytes.fromhex(peer) if isinstance(peer, str) else b""
+            if len(controller_eph) != 32:
+                raise ValueError("missing controller ephemeral")
+            secret = pairing_crypto.session_dh(ae_private, controller_eph, ae_public, controller_eph,
+                                               session_id, payload["public_key"])
+        except (ValueError, TypeError):
+            SESSION.update(id=None, key=None, expires=0)
+            controller_tcp.ENC.clear()
+            controller_tcp.TUNNEL.clear()
+            return {"status": "error", "message": "forward secrecy handshake failed"}
+    else:
+        secret = options["key"]
+    derived = hmac.new(secret.encode(),
                        ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
     SESSION.update(id=session_id, key=derived, expires=expires)
     CONTROLLER["version"] = clean(result.get("controller_version")) or ""
     controller_tcp.ENC.clear()
-    controller_tcp.ENC.update(id=session_id, secret=options["key"], on=True)  # 126: always encrypt session commands.
+    # 126: always encrypt session commands. 128: use the binary length-framed envelope when the Controller announced
+    # it understands frames (a 127 reply omits "frame"), so the wire stays half the size without breaking 127.
+    controller_tcp.ENC.update(id=session_id, secret=secret, on=True, frame=(result.get("frame") is True))
     controller_tcp.TUNNEL.clear()
     tunnel_ip = result.get("controller_wg_ip")
     if isinstance(tunnel_ip, str) and tunnel_ip:
@@ -187,8 +222,43 @@ def verify_export_response(request, response, session_key):
     return hmac.compare_digest(expected, mac)
 
 
+def verify_unchanged(request, response, session_key):
+    """Verify the Controller's signed 'your list is unchanged' answer (128 version sync). Same MAC scheme as
+    verify_export_response, but the payload carries only the confirmed version, no peer list."""
+    if not isinstance(response, dict) or response.get("status") != "ok" or response.get("unchanged") is not True:
+        return False
+    if response.get("gateway") != request.get("gateway_ip"):
+        return False
+    if not isinstance(response.get("version"), str) or len(response["version"]) != 32:
+        return False
+    auth = response.get("response_auth")
+    if not isinstance(auth, dict) or type(auth.get("version")) is not int or auth["version"] != 3:
+        return False
+    nonce, timestamp = request.get("nonce"), request.get("timestamp")
+    if not isinstance(nonce, str) or len(nonce) != 32 or type(timestamp) is not int:
+        return False
+    if auth.get("request_nonce") != nonce or auth.get("request_timestamp") != timestamp:
+        return False
+    mac = auth.get("mac")
+    if not isinstance(mac, str) or len(mac) != 64 or not isinstance(session_key, str) or not session_key:
+        return False
+    payload = dict(response)
+    payload.pop("response_auth", None)
+    envelope = {
+        "protocol": "ops4-agent-export-response-v3",
+        "request_nonce": nonce,
+        "request_timestamp": timestamp,
+        "response": payload,
+    }
+    canonical = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    expected = hmac.new(session_key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, mac)
+
+
 _PUSHED = None  # (session, list) that came with the news.
 _MADE = 0  # When the Controller made the last list that was used.
+_LAST_EXPORT = None  # The last full export this agent verified and applied; reused on an "unchanged" answer (128).
+_VERSION = None  # The version hash of _LAST_EXPORT, echoed as "known" so the Controller can answer "unchanged".
 
 
 def pushed():
@@ -210,24 +280,41 @@ def take_pushed(request, export, session):
 
 
 def export_gateway():
-    global _MADE
+    global _MADE, _LAST_EXPORT, _VERSION
     if not SESSION["id"] or SESSION["expires"] <= int(time.time()):
         return {"status": "error", "message": "session expired or invalid"}
     ready = pushed()
     if ready:
+        _LAST_EXPORT = ready
+        _VERSION = ready["version"] if isinstance(ready.get("version"), str) else None
         return ready
+    # 128 version sync: tell the Controller which list we already hold. If it is still current it answers "unchanged"
+    # (tiny and signed) and we reuse our copy; otherwise it sends the full list, which stays the single source of truth.
+    known = _VERSION if (_LAST_EXPORT is not None and isinstance(_VERSION, str)) else None
     payload = signed_request({
         "cmd": "agent_export_v3", "gateway_ip": cfg["wg_ip"],
         "session_id": SESSION["id"], "timestamp": int(time.time()),
         "nonce": secrets.token_hex(16),
+        **({"known": known} if known else {}),
     }, SESSION["key"])
     result = request_controller(payload, cfg["controller"], cfg["port"])
+    if result.get("status") == "ok" and result.get("unchanged") is True:
+        if (known and verify_unchanged(payload, result, SESSION["key"])
+                and _LAST_EXPORT is not None and result.get("version") == _VERSION):
+            # Reuse the cached list, but take the fresh live "watched" flag so peer-status still ramps at once.
+            _LAST_EXPORT = dict(_LAST_EXPORT, watched=result.get("watched"))
+            return _LAST_EXPORT
+        _LAST_EXPORT, _VERSION = None, None  # Something is off: forget the cache and fetch the full list next beat.
+        return {"status": "error", "message": "invalid export response authentication"}
     if result.get("status") == "ok":
         if not verify_export_response(payload, result, SESSION["key"]):
             return {"status": "error", "message": "invalid export response authentication"}
         _MADE = result["made"] if type(result.get("made")) is float else 0
+        _LAST_EXPORT = result
+        _VERSION = result["version"] if isinstance(result.get("version"), str) else None
     if result.get("status") == "error" and result.get("message") == "session expired or invalid":
         SESSION.update(id=None, key=None, expires=0)
+        _LAST_EXPORT, _VERSION = None, None
     return result
 
 
@@ -381,6 +468,15 @@ def sync():
         _MISSING_CONFIRMED = {}
         log("EXPORT ERROR", export)
         return {"status": "error", "reason": "controller"}
+
+    # 128: the export response says whether someone is on the live-speeds page, so peer-status reporting ramps to its
+    # fast cadence within one sync beat even when its own idle beat was slowed. A 127 Controller omits "watched".
+    looked = export.get("watched")
+    if looked is True and not WATCHED.is_set():
+        WATCHED.set()
+        REPORT.set()  # fire a peer-status report at once; the loop then stays fast while watched
+    elif looked is False and WATCHED.is_set():
+        WATCHED.clear()
 
     try:
         desired = build_desired(export)
@@ -637,7 +733,12 @@ def phase25_peer_status_loop():
                 report_peer_status()
         except Exception:
             pass
-        REPORT.wait(max(0.2, 1 - (time.monotonic() - start)) if WATCHED.is_set() else 2)
+        # Watched (someone is on the live-speeds page): ~1s, for a fresh per-second number. Otherwise the only consumer
+        # is the device table (online/offline, handshake age, totals), which tolerates a slower beat, so report less
+        # often to cut short TCP connections (128). A local change still reports at once through REPORT, so the table
+        # never goes stale on an actual change; only the idle refresh slows.
+        idle = max(5, int(cfg.get("sync_interval", 2) or 2))
+        REPORT.wait(max(0.2, 1 - (time.monotonic() - start)) if WATCHED.is_set() else idle)
 
 WAKE = threading.Event()  # The Controller has news: sync now instead of at the next interval.
 

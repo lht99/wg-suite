@@ -106,3 +106,61 @@ class NewsTests(unittest.TestCase):
         self.pushed_lists(agent)
         with patch.dict(agent.SESSION, id=None, key=None, expires=0):
             self.assertEqual(ask({'status': 'ok', 'version': 'B'}), ((None, 1), False))
+
+    def test_version_sync_reuses_the_list_and_rejects_a_forgery(self):
+        import gateway_agent as agent
+        import hashlib
+        import hmac
+        import json
+        secret = 'k' * 64
+
+        def sign(payload, req, key=secret):
+            body = {'protocol': 'ops4-agent-export-response-v3', 'request_nonce': req['nonce'],
+                    'request_timestamp': req['timestamp'], 'response': payload}
+            mac = hmac.new(key.encode(), json.dumps(body, sort_keys=True, separators=(',', ':')).encode(), hashlib.sha256).hexdigest()
+            return dict(payload, response_auth={'version': 3, 'request_nonce': req['nonce'], 'request_timestamp': req['timestamp'], 'mac': mac})
+
+        mode, known = ['full'], []
+
+        def request(req, host, port, timeout=10):
+            known.append(req.get('known'))
+            if mode[0] == 'full':
+                return sign({'status': 'ok', 'gateway': req['gateway_ip'], 'peers': [peer()], 'export_complete': True, 'made': 50.0, 'version': 'V' * 32}, req)
+            key = ('x' * 64) if mode[0] == 'forged' else secret
+            return sign({'status': 'ok', 'gateway': req['gateway_ip'], 'unchanged': True, 'version': 'V' * 32, 'watched': False}, req, key)
+        with patch.dict(agent.SESSION, id='s', key=secret, expires=NOW * 2), patch.dict(agent.cfg, controller='c', port=1, wg_ip='10.8.0.1'), \
+                patch.object(agent, 'request_controller', request), patch.object(agent, '_PUSHED', None), \
+                patch.object(agent, '_LAST_EXPORT', None), patch.object(agent, '_VERSION', None):
+            first = agent.export_gateway()
+            self.assertEqual(([p['allowed_ips'] for p in first['peers']], known[-1]), (['10.8.0.2/32'], None))
+            mode[0] = 'unchanged'
+            again = agent.export_gateway()  # The Controller says unchanged; the agent reuses its cached list.
+            self.assertEqual(([p['allowed_ips'] for p in again['peers']], known[-1]), (['10.8.0.2/32'], 'V' * 32))
+            mode[0] = 'forged'
+            bad = agent.export_gateway()  # A forged "unchanged" (wrong MAC) is rejected and the cache is dropped.
+            self.assertIn('authentication', bad['message'])
+            self.assertIsNone(agent._LAST_EXPORT)
+
+    def test_register_falls_back_to_v2_against_an_old_controller(self):
+        import gateway_agent as agent
+        import hashlib
+        import hmac
+        cmds = []
+
+        def request(payload, host, port, **kw):
+            cmds.append(payload['cmd'])
+            if payload['cmd'] == 'agent_register_v3':
+                return {'status': 'error', 'message': 'unsupported command'}
+            self.assertNotIn('eph', payload)  # The fallback offers no ephemeral.
+            return {'status': 'ok', 'session_id': 's' * 40, 'session_expires': NOW * 2}
+        with patch.dict(agent.SESSION, id=None, key=None, expires=0), \
+                patch.dict(agent.cfg, controller='c', port=1, wg_ip='10.8.0.1', interface='wg0',
+                           registration={'enabled': True, 'role': 'gateway', 'key': 'm' * 40}), \
+                patch.object(agent, 'local_public_key', lambda: 'A' * 43 + '='), \
+                patch.object(agent, 'registration_peers', lambda: []), \
+                patch.object(agent, 'request_controller', request), patch.object(agent, 'signed_in', None):
+            result = agent.register()
+            self.assertEqual((result['status'], cmds), ('ok', ['agent_register_v3', 'agent_register_v2']))
+            # No forward secrecy against an old Controller: the session falls back to the long-term key.
+            self.assertEqual(agent.SESSION['key'],
+                             hmac.new(('m' * 40).encode(), ('ops4-session:' + 's' * 40).encode(), hashlib.sha256).hexdigest())

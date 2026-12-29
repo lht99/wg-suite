@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import struct
 
 P = 2 ** 255 - 19
 
@@ -143,3 +144,89 @@ def sync_open(secret, session_id, envelope, limit=4 * 1024 * 1024):
     if not isinstance(nonce, str) or not 1 <= len(nonce) <= 64 or not isinstance(envelope.get('c'), str):
         raise ValueError('bad sync envelope')
     return json.loads(unwrap(secret, 'sync:%s:%s' % (session_id, nonce), envelope['c'], limit).decode())
+
+
+# --- Binary length-framed envelope (128+). The same keystream and MAC as the hex envelope above (the label is still
+# 'sync:<sid>:<nonce-hex>'), but the ciphertext and MAC travel as raw bytes inside a length-prefixed frame instead of
+# hex inside JSON, which roughly halves the bytes on the wire. The frame names its session id and nonce in the clear,
+# exactly like the JSON envelope's sid/n, so a receiver looks up the key before it decrypts. The magic's first byte is
+# not '{' (0x7b) or whitespace, so a reader tells a binary frame from the newline-JSON a 127 peer still sends. ---
+FRAME_MAGIC = b'\x93WGb'
+FRAME_HEAD = len(FRAME_MAGIC) + 4  # magic + a 4-byte big-endian payload length
+
+
+def _pack(secret, label, data):
+    stream, mac = _once(secret, label, len(data))
+    ct = bytes(a ^ b for a, b in zip(data, stream))
+    return ct, hmac.new(mac, ct, hashlib.sha256).digest()
+
+
+def _unpack(secret, label, ct, tag, limit):
+    if len(ct) > limit:
+        raise ValueError('framed data too long')
+    stream, mac = _once(secret, label, len(ct))
+    if not hmac.compare_digest(hmac.new(mac, ct, hashlib.sha256).digest(), tag):
+        raise ValueError('framed data was changed')
+    return bytes(a ^ b for a, b in zip(ct, stream))
+
+
+def seal_frame(secret, session_id, obj):
+    """One sync message as a binary length-framed envelope: the whole frame, magic and length included."""
+    body = json.dumps(obj, separators=(',', ':'), ensure_ascii=True).encode()
+    nonce = secrets.token_bytes(16)
+    ct, tag = _pack(secret, 'sync:%s:%s' % (session_id, nonce.hex()), body)
+    sid = session_id.encode()
+    if len(sid) > 255:
+        raise ValueError('session id too long')
+    payload = bytes([len(sid)]) + sid + nonce + tag + ct
+    return FRAME_MAGIC + struct.pack('>I', len(payload)) + payload
+
+
+def frame_length(header):
+    """Total frame size from its first FRAME_HEAD bytes, or ValueError if the magic is wrong."""
+    if len(header) < FRAME_HEAD or header[:len(FRAME_MAGIC)] != FRAME_MAGIC:
+        raise ValueError('not a binary frame')
+    return FRAME_HEAD + struct.unpack('>I', header[len(FRAME_MAGIC):FRAME_HEAD])[0]
+
+
+def frame_sid(frame):
+    """The session id named in a whole frame, without decrypting. ValueError if malformed."""
+    payload = frame[FRAME_HEAD:]
+    if not payload:
+        raise ValueError('bad frame')
+    sid_len = payload[0]
+    if len(payload) < 1 + sid_len + 16 + 32:
+        raise ValueError('bad frame')
+    return payload[1:1 + sid_len].decode()
+
+
+def open_frame(secret, frame, limit=4 * 1024 * 1024):
+    """The object inside a whole frame, or ValueError if it was changed or malformed."""
+    payload = frame[FRAME_HEAD:]
+    if not payload:
+        raise ValueError('bad frame')
+    sid_len = payload[0]
+    off = 1 + sid_len
+    if len(payload) < off + 16 + 32:
+        raise ValueError('bad frame')
+    sid = payload[1:off].decode()
+    nonce, tag, ct = payload[off:off + 16], payload[off + 16:off + 48], payload[off + 48:]
+    body = _unpack(secret, 'sync:%s:%s' % (sid, nonce.hex()), ct, tag, limit)
+    return json.loads(body.decode())
+
+
+# --- Forward-secret session secret (128+). Registration already proves each side holds the long-term key: the agent
+# signs the request with it, and the Controller seals the reply with it. On top of that proof the two sides run a fresh
+# ephemeral x25519 exchange and derive the session secret from the shared point, so a later leak of the long-term key
+# cannot recover a past session's traffic. A 127 peer sends no ephemeral and keeps using the long-term key directly. ---
+def session_dh(private, peer_public, agent_ephemeral, controller_ephemeral, session_id, agent_public_key):
+    """The session secret (64 hex chars) both sides derive from one ephemeral exchange. `private` is this side's
+    ephemeral private key and `peer_public` the other side's ephemeral public key; both sides pass the same four
+    context values in the same order. Raises ValueError on a low-order peer key, so the session is never opened and
+    a swapped ephemeral (which also changes the shared point) can never produce a usable secret."""
+    shared = x25519(private, peer_public)
+    if not any(shared):
+        raise ValueError('invalid ephemeral key')
+    context = agent_ephemeral + controller_ephemeral + session_id.encode() + b'|' + agent_public_key.encode()
+    root = hmac.new(b'ops4-fs-session-v1', shared, hashlib.sha256).digest()
+    return hmac.new(root, b'session-secret:' + hashlib.sha256(context).digest(), hashlib.sha256).hexdigest()

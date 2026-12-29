@@ -198,6 +198,64 @@ class ServerTests(Case):
         export = pairing_crypto.sync_open(secret, sid, sealed)
         self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
 
+    def register_v3(self, secret='s' * 40, ip='10.8.0.1', public=key(1)):
+        """A 128 registration: offer an ephemeral key and finish the exchange. Returns (answer, session secret)."""
+        import pairing_crypto
+        priv, pub = pairing_crypto.new_key()
+        answer = self.sealed(secret, public, secret, cmd='agent_register_v3', wg_ip=ip, public_key=public,
+                             role='gateway', peers=[], eph=pub.hex())
+        fs = None
+        if answer.get('status') == 'ok' and isinstance(answer.get('eph'), str):
+            peer = bytes.fromhex(answer['eph'])
+            fs = pairing_crypto.session_dh(priv, peer, pub, peer, answer['session_id'], public)
+        return answer, fs
+
+    def test_forward_secrecy_keys_the_session_off_the_long_term_key(self):
+        answer, fs = self.register_v3()
+        self.assertEqual(answer['status'], 'ok')
+        self.assertIsInstance(answer.get('eph'), str)   # The Controller returned its ephemeral.
+        self.assertNotEqual(fs, 's' * 40)               # The session secret is not the long-term key.
+        registry.apply()
+        sid = answer['session_id']
+        export = self.sealed(fs, sid, session_key(fs, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
+        self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
+        # A later leak of the long-term key cannot open this session: it no longer keys the traffic.
+        leaked = self.sealed('s' * 40, sid, session_key('s' * 40, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
+        self.assertNotIn('peers', leaked)
+        self.assertIn('decrypt', str(leaked.get('message')))
+
+    def test_a_swapped_ephemeral_cannot_open_the_session(self):
+        import pairing_crypto
+        answer, fs = self.register_v3()
+        registry.apply()
+        sid, peer = answer['session_id'], bytes.fromhex(answer['eph'])
+        wrong = pairing_crypto.session_dh(pairing_crypto.new_key()[0], peer, b'Z' * 32, peer, sid, key(1))
+        self.assertNotEqual(wrong, fs)
+        bad = self.sealed(wrong, sid, session_key(wrong, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
+        self.assertIn('decrypt', str(bad.get('message')))
+
+    def test_registration_v2_has_no_forward_secrecy_and_still_works(self):
+        answer = self.register()  # A 127 agent: agent_register_v2, no ephemeral offered.
+        self.assertEqual(answer['status'], 'ok')
+        self.assertNotIn('eph', answer)
+        registry.apply()
+        sid = answer['session_id']
+        export = self.sealed('s' * 40, sid, session_key('s' * 40, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
+        self.assertEqual([p['allowed_ips'] for p in export['peers']], ['10.8.0.2/32'])
+
+    def test_version_sync_skips_a_resend_but_a_stale_agent_gets_the_truth(self):
+        answer, fs = self.register_v3()
+        registry.apply()
+        sid = answer['session_id']
+        full = self.sealed(fs, sid, session_key(fs, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid)
+        self.assertIsInstance(full.get('version'), str)
+        again = self.sealed(fs, sid, session_key(fs, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid, known=full['version'])
+        self.assertTrue(again.get('unchanged'))
+        self.assertNotIn('peers', again)             # Nothing resent when the list is the same.
+        self.assertEqual(again['version'], full['version'])
+        stale = self.sealed(fs, sid, session_key(fs, sid), cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=sid, known='0' * 32)
+        self.assertEqual([p['allowed_ips'] for p in stale['peers']], ['10.8.0.2/32'])  # A wrong version still gets the full list.
+
     def test_plaintext_commands_are_refused_from_126(self):
         answer = self.register()
         plain = self.ask(cmd='agent_export_v3', gateway_ip='10.8.0.1', session_id=answer['session_id'],

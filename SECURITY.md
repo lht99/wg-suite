@@ -18,7 +18,10 @@ trong cùng một đợt (máy còn bản cũ mất đồng bộ tới khi nâng
   vốn là trao khóa, đi ngoài). Controller từ chối mọi gói bản rõ (trừ kết nạp) và agent không bao giờ rơi về bản rõ,
   nên **không còn hạ cấp được** như các bản 122–125 (lúc đó mã hóa chỉ là tùy chọn có thương lượng). Dù vậy đây là
   mã hóa dùng thư viện chuẩn (để agent Windows chạy được) chứ không phải TLS; nếu mở Controller ra Internet nên vẫn
-  đặt sau một lớp đã xác thực (ví dụ HTTPS/Cloudflare Tunnel).
+  đặt sau một lớp đã xác thực (ví dụ HTTPS/Cloudflare Tunnel). Từ bản **128** mỗi phiên có **khóa phù du
+  (forward secrecy)**: lúc kết nạp hai bên trao đổi một khóa x25519 tạm thời (được khóa dài hạn xác thực) và lấy khóa
+  phiên từ đó, nên nếu sau này khóa dài hạn bị lộ cũng không giải mã được lưu lượng của các phiên đã ghi trước đó.
+  Nếu gặp Controller cũ (trước 128) thì lùi về dùng khóa dài hạn, có ghi log, và không lùi khi bắt tay đã bắt đầu.
 - **Trang quản trị (web)**: cookie `HttpOnly; SameSite=Strict` (thêm `Secure` khi chạy HTTPS), chặn DNS-rebinding
   bằng danh sách host, chặn CSRF bằng header `X-Admin-Request`, khóa IP 60 giây sau 5 lần sai mật khẩu.
   Nếu mở trang ra Internet, hãy đặt sau HTTPS (ví dụ Cloudflare Tunnel).

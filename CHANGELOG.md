@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 128
+
+> **Tương thích với 127** — chỉ cần nâng bình thường, không phải nâng cả đợt hay kết nạp lại. Nên nâng Controller trước hoặc cùng lúc với agent để bật được các tính năng mới; agent 128 gặp Controller cũ thì tự lùi về cách cũ (có ghi log).
+
+- **Khóa phiên phù du (forward secrecy).** Mỗi lần kết nạp nay chạy thêm một trao đổi **x25519 tạm thời** (được khóa dài hạn xác thực: agent ký yêu cầu, Controller niêm phong trả lời bằng khóa dài hạn), rồi lấy **khóa phiên** từ điểm chung đó thay vì dùng thẳng khóa dài hạn. Nhờ vậy nếu **sau này** khóa dài hạn bị lộ cũng **không giải mã được** lưu lượng của các phiên đã ghi trước đó. Kẻ đứng giữa không thể tráo ephemeral (đổi là sai chữ ký/niêm phong, và điểm chung lệch → phiên không mở được). Agent 128 gặp Controller cũ (trả "unsupported command") thì lùi về cách cũ dùng khóa dài hạn — **có ghi log, không âm thầm**, và không bao giờ lùi khi bắt tay FS đã bắt đầu mà hỏng xác thực (fail-closed). Agent Windows vẫn dùng x25519 thuần (không thêm phụ thuộc).
+- **Khung nhị phân cho kênh đồng bộ — nhẹ một nửa.** Từ 128 các lệnh trong phiên có thể đi trong một **khung nhị phân có tiền tố độ dài** thay cho JSON hex, giảm khoảng **một nửa** số byte trên dây (hex làm đôi kích thước). Cùng keystream và MAC như cũ; thương lượng theo khả năng (Controller báo `frame`, agent 127 không có nên vẫn nhận JSON như thường) nên **không phá tương thích**.
+- **Đồng bộ theo phiên bản — bỏ gửi lại thừa.** Agent gửi kèm **mã phiên bản** của danh sách nó đang giữ; nếu Controller thấy **không đổi** thì trả một gói **rất nhỏ, có ký** ("unchanged") thay vì gửi lại cả danh sách, và agent dùng lại bản đã có. Khi lệch (hoặc agent cũ không gửi mã) thì vẫn gửi **cả danh sách đầy đủ** — danh sách đầy đủ luôn là nguồn sự thật, nên lệnh xóa peer vẫn tới được cả agent vừa online lại.
+- **Gộp nhịp báo cáo trạng thái.** Khi **không có ai** xem trang tốc-độ-trực-tiếp, nhịp báo cáo peer-status rảnh được giãn ra để cắt bớt kết nối TCP ngắn; khi có người xem, cờ `watched` (đi kèm cả gói đồng bộ lẫn gói "unchanged", đều có ký) kéo nhịp về nhanh ngay trong một vòng đồng bộ. Thay đổi cục bộ trên máy vẫn báo ngay, nên bảng thiết bị không bao giờ cũ khi có thay đổi thật.
+- **Giãn nhịp vòng chờ dài (long-poll).** Vì lệnh đổi phân quyền do tiến trình admin ghi còn long-poll chạy ở tiến trình con, việc phát hiện thay đổi vẫn phải qua một phép **PRAGMA** rẻ (thấy commit từ mọi tiến trình). Khoảng cách giữa hai lần kiểm nay **giãn dần** trong lúc chờ yên (cắt CPU vòng chờ), và đặt lại ở mỗi vòng nhìn đầy đủ nên độ trễ thực tế vẫn dưới ~0,1 giây.
+
 ## 127
 
 > **Tương thích với 126** — chỉ cần nâng bình thường, không phải nâng cả đợt hay kết nạp lại.

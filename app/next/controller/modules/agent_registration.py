@@ -14,6 +14,7 @@ import time
 import threading
 import sqlite3
 
+import pairing_crypto
 from version import VERSION
 from modules.gateway_db import db
 from wgenv import NETWORK as WG_NETWORK
@@ -58,9 +59,17 @@ def session_key(master_key, session_id):
 
 
 def session_secret(token):
-    """The key that this session was opened with: the machine's own, or the shared one."""
+    """The key the session channel is encrypted with: forward-secret (128) or, against an older agent, the long-term one."""
     session = _SESSIONS.get(token)
     return session[3] if session and len(session) > 3 else os.environ.get("WG_AGENT_REGISTRATION_KEY", "")
+
+
+def registration_secret(token):
+    """The long-term key the agent authenticated with. The session channel became forward-secret in 128, but an agent
+    still wraps some inner payloads (its backup body) with this long-term key, so those are unwrapped with it, not the
+    session secret. Falls back to the session secret for a session opened the old way (where the two were the same)."""
+    session = _SESSIONS.get(token)
+    return session[4] if session and len(session) > 4 else session_secret(token)
 
 
 def _claim_nonce(key, now, error="replayed session request"):
@@ -192,10 +201,30 @@ def agent_register(req):
             for old, value in list(_SESSIONS.items()):
                 if value[2] <= time.time():
                     _SESSIONS.pop(old, None)
-            _SESSIONS[token] = (own_ip, own_key, expires, secret)
+            # 128 forward secrecy: when the agent offers an ephemeral key (agent_register_v3), run a fresh x25519
+            # exchange and key this session from the shared point instead of the long-term key, so a later leak of the
+            # long-term key cannot decrypt this session's recorded traffic. A 127 agent sends no "eph" and keeps the
+            # long-term key as the session secret. The reply's ephemeral is sealed with the long-term key (opened()
+            # answers a registration with that key), so a man in the middle cannot swap it.
+            session_secret_value, controller_eph = secret, None
+            offered = req.get("eph")
+            if isinstance(offered, str):
+                try:
+                    agent_eph = bytes.fromhex(offered)
+                except ValueError:
+                    raise ValueError("invalid ephemeral key")
+                if len(agent_eph) != 32:
+                    raise ValueError("invalid ephemeral key")
+                eph_private, controller_eph = pairing_crypto.new_key()
+                session_secret_value = pairing_crypto.session_dh(
+                    eph_private, agent_eph, agent_eph, controller_eph, token, own_key)
+            _SESSIONS[token] = (own_ip, own_key, expires, session_secret_value, secret)  # [4]: long-term key for backup unwrap.
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
                       "session_id": token, "session_expires": expires, "controller_version": VERSION, "enc": True,
+                      "frame": True,  # 128: this Controller understands the binary length-framed envelope; a 127 reply omits it.
                       "controller_wg_ip": _controller_wg_ip()}
+            if controller_eph is not None:
+                result["eph"] = controller_eph.hex()  # 128: authenticated by the long-term seal around this reply.
             import gateway_keys
             has_own = secret == gateway_keys.own(own_key)
             if role in ("gateway", "dual"):
@@ -334,9 +363,48 @@ def signed_list(ip, public, signed_key, req, version):
             return {"status": "error", "message": "export unavailable"}
     else:
         response = export_gateway(ip)
+    from modules.agent_wait import export_version  # Lazy import: agent_wait imports this module at load time.
+    current = export_version(response)
+    known = req.get("known")
+    if version == 3 and isinstance(known, str) and len(known) == 32 and known == current:
+        # 128 version sync: the agent already holds exactly this list, so answer tiny and signed and let it reuse its
+        # copy. A mismatch, or any older agent that sends no "known", still gets the full list below (the truth).
+        # The live "watched" flag changes on its own (it is not part of the version), so carry it here too, or the
+        # agent would stop ramping peer-status to its fast cadence whenever the list happens not to change.
+        watched = False
+        try:
+            import traffic
+            watched = bool(traffic.somebody_looks())
+        except Exception as exc:
+            print("WATCHED ERROR", type(exc).__name__, flush=True)
+        return sign_unchanged_response(signed_key, req, ip, current, watched, version=version)
     try:
         from modules import applied
         applied.sent(ip, response)
     except Exception as exc:  # A line in the log must never stop the list.
         print("APPLIED ERROR", type(exc).__name__, flush=True)
-    return sign_export_response_v2(signed_key, req, dict(response, made=made), version=version)
+    export = dict(response, made=made, version=current)  # 128: the agent echoes "version" next time to skip a resend.
+    try:  # 128: tell the agent whether someone is on the live-speeds page, so it ramps peer-status to its fast
+        import traffic  # cadence within one sync beat even when its own idle beat was slowed. Signed below, so it is authenticated.
+        export["watched"] = bool(traffic.somebody_looks())
+    except Exception as exc:
+        print("WATCHED ERROR", type(exc).__name__, flush=True)
+    return sign_export_response_v2(signed_key, req, export, version=version)
+
+
+def sign_unchanged_response(signed_key, req, gateway, current, watched, *, version=3):
+    """128 version sync: a tiny signed 'your list is unchanged' answer. Same MAC scheme and session key as the full
+    export, so the agent authenticates it the same way, but it carries no peer list — only the version it confirms
+    and the live "watched" flag (which is not part of the version, yet the agent must keep acting on it)."""
+    nonce, timestamp = req.get("nonce"), req.get("timestamp")
+    payload = {"status": "ok", "gateway": gateway, "unchanged": True, "version": current, "watched": bool(watched)}
+    envelope = {
+        "protocol": f"ops4-agent-export-response-v{version}",
+        "request_nonce": nonce,
+        "request_timestamp": timestamp,
+        "response": payload,
+    }
+    mac = sign_request(envelope, signed_key)
+    result = dict(payload)
+    result["response_auth"] = {"version": version, "request_nonce": nonce, "request_timestamp": timestamp, "mac": mac}
+    return result

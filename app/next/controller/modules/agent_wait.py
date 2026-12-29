@@ -16,13 +16,19 @@ from modules.gateway_db import db_readonly
 from modules.gateway_manager import export_gateway
 
 HOLD, STEP, LOOK = 20, 0.05, 1  # Seconds: one question, between two glances, between two full looks.
+STEP_MAX = 0.1  # 128: the gap between glances backs off up to here while nothing changes, to cut the idle poll's CPU.
 ERROR = {'status': 'error', 'message': 'session expired or invalid'}
 
 
-def version(gateway):
-    export = export_gateway(gateway)
+def export_version(export):
+    """A short, stable hash of everything in an export that the agent must act on. It changes exactly when the list
+    the agent would apply changes, so both the long-poll and the 128 version sync use it to tell 'same as before'."""
     peers = sorted(export['peers'], key=lambda p: p['wg_ip'])
     return hashlib.sha256(json.dumps([peers, sorted(export['removed']), export.get('move'), export.get('udp'), export.get('address'), export.get('wake'), export.get('wakes'), export.get('wake_orders'), export.get('password'), export.get('help_refused'), export.get('need_otp'), export.get('otp_off'), export.get('restore')], sort_keys=True).encode()).hexdigest()[:32]
+
+
+def version(gateway):
+    return export_version(export_gateway(gateway))
 
 
 def glance(con):
@@ -50,8 +56,15 @@ def hold(known, current, look=LOOK, sleep=time.sleep, clock=time.monotonic, glan
             found, again = current(), clock() + look
             if found != known or clock() >= end:
                 return found
+            # 128: There is no in-process signal to wait on — the admin writes the database from the main process while
+            # this long-poll runs in the controller_server child — so change is still found by polling glance() (a cheap
+            # PRAGMA that reflects a commit from any process). The gap starts short, for a prompt answer when a change is
+            # imminent, and backs off up to STEP_MAX during a quiet hold, which cuts the idle poll's CPU. It resets at the
+            # next full look, so worst-case latency stays about STEP_MAX, not the whole hold.
+            step = STEP
             while True:
-                sleep(STEP)
+                sleep(step)
+                step = min(STEP_MAX, step * 1.6)
                 try:
                     if seen is None or glance(con) != seen:
                         break

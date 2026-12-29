@@ -10,7 +10,8 @@ from pathlib import Path
 from modules.agent_registration import session_key, session_secret, sign_request, WG_NETWORK
 import version
 
-_COMMANDS = {"agent_register_v2", "agent_export_v2", "agent_export_v3"}
+_COMMANDS = {"agent_register_v2", "agent_register_v3", "agent_export_v2", "agent_export_v3"}
+_REGISTER = {"agent_register_v2", "agent_register_v3"}
 _REASONS = {
     "missing session", "session expired or invalid", "registration disabled",
     "invalid registration signature", "stale registration timestamp",
@@ -29,7 +30,7 @@ def signed_claim(request):
         if len(secret) < 32:
             return None
         command = request.get("cmd")
-        raw_ip = request.get("wg_ip" if command == "agent_register_v2" else "gateway_ip")
+        raw_ip = request.get("wg_ip" if command in _REGISTER else "gateway_ip")
         if not isinstance(raw_ip, str) or len(raw_ip) > 15:
             return None
         address = ipaddress.IPv4Address(raw_ip)
@@ -38,7 +39,7 @@ def signed_claim(request):
         signature = request.get("signature")
         if not isinstance(signature, str) or len(signature) != 64:
             return None
-        if command == "agent_register_v2":
+        if command in _REGISTER:
             import gateway_keys
             keys = gateway_keys.secrets_of(request.get("public_key"))
         elif command in ("agent_export_v2", "agent_export_v3"):
@@ -83,7 +84,7 @@ class SyncDiagnostics:
         row = self.rows.setdefault(ip, {"register_ok": 0, "register_error": 0,
             "export_ok": 0, "export_error": 0, "export_error_streak": 0,
             "last_register_ok": None, "last_export_ok": None, "agent_version": None})
-        kind = "register" if cmd == "agent_register_v2" else "export"
+        kind = "register" if cmd in _REGISTER else "export"
         row[kind + ("_ok" if ok else "_error")] += 1
         message = str(response.get("message") or "")[:100]
         # Concise event lines, always on, one per notable change — like the agent's log, easy to follow in docker logs.

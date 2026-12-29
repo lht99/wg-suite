@@ -42,7 +42,7 @@ MAX_OPEN = _limit('WG_SYNC_MAX_OPEN', 256, 16)
 MAX_PER_SOURCE = _limit('WG_SYNC_MAX_PER_SOURCE', 64, 8)
 BUSY = b'{"status":"error","message":"too many connections from your network"}\n'
 COMMANDS = {
-    'agent_register_v2': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
+    'agent_register_v2': agent_register, 'agent_register_v3': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
     'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
 }
 STATS, STATS_LOCK = SyncDiagnostics(log), threading.Lock()
@@ -78,6 +78,25 @@ def opened(message):
     raise ValueError('no key for encrypted request')
 
 
+def opened_frame(frame):
+    """(inner request, seal-the-reply function) for a binary length-framed envelope (128+), like opened() for a JSON
+    envelope. Frames come only from a live 128 session, so the session id is found first and its secret used."""
+    ident = pairing_crypto.frame_sid(frame)
+    if ident in _SESSIONS:
+        secret = session_secret(ident)
+        return pairing_crypto.open_frame(secret, frame), lambda result: pairing_crypto.seal_frame(secret, ident, result)
+    import gateway_keys
+    for candidate in gateway_keys.secrets_of(ident) + [gateway_keys.client_key(ident)]:
+        if not candidate or len(candidate) < 32:
+            continue
+        try:
+            inner = pairing_crypto.open_frame(candidate, frame)
+        except ValueError:
+            continue
+        return inner, (lambda result, key=candidate: pairing_crypto.seal_frame(key, ident, result))
+    raise ValueError('no key for encrypted frame')
+
+
 def handle(request, source):
     command = request.get('cmd') if isinstance(request, dict) else None
     if not isinstance(command, str):
@@ -100,7 +119,7 @@ def handle(request, source):
                 STATS.rows.pop(old, None)
                 STATS.last_file_attempt = float('-inf')  # Tell the page at once, not in half a minute.
                 forget(old)
-            if command == 'agent_register_v2' and result.get('status') == 'ok':
+            if command in ('agent_register_v2', 'agent_register_v3') and result.get('status') == 'ok':
                 STATS.last_file_attempt = float('-inf')  # The version of that agent, at once.
             STATS.observe(request, result)
     except Exception as exc:  # Statistics must never change an answer.
@@ -109,36 +128,77 @@ def handle(request, source):
 
 
 class Handler(socketserver.BaseRequestHandler):
+    def _recv_exactly(self, count, end):
+        data = bytearray()
+        while len(data) < count:
+            self.request.settimeout(max(0.01, end - time.monotonic()))
+            part = self.request.recv(min(65536, count - len(data)))
+            if not part:
+                raise ValueError('connection closed early')
+            data.extend(part)
+        return bytes(data)
+
     def handle(self):
-        end, data = time.monotonic() + DEADLINE, b''
+        end = time.monotonic() + DEADLINE
         try:
-            while b'\n' not in data:
-                self.request.settimeout(max(0.01, end - time.monotonic()))
-                part = self.request.recv(8192)
-                if not part:
-                    break
-                data += part
-                if len(data) > LIMIT:
-                    return
-            if not data.strip():
+            self.request.settimeout(max(0.01, end - time.monotonic()))
+            first = self.request.recv(8192)
+            if not first:
                 return
-            message = json.loads(data)
-            self.request.settimeout(DEADLINE)
-            if isinstance(message, dict) and message.get('enc'):
-                # Encrypted (every command but enrollment, from 126): decrypt with the session or registration key,
-                # answer encrypted the same way. The inner request is still signed, so authentication is unchanged.
-                try:
-                    inner, seal = opened(message)
-                except ValueError:
-                    return self.request.sendall(b'{"status":"error","message":"cannot decrypt; upgrade agent to 126"}\n')
-                reply = seal(handle(inner, self.client_address[0]))
-            elif isinstance(message, dict) and message.get('cmd') in GATED:
-                reply = UPGRADE  # A real command in the clear: an agent older than 126. Enrollment and discovery may stay clear.
+            if first[:1] == pairing_crypto.FRAME_MAGIC[:1]:
+                self._handle_frame(first, end)
             else:
-                reply = handle(message, self.client_address[0])
-            self.request.sendall(json.dumps(reply, separators=(',', ':')).encode() + b'\n')
+                self._handle_json(first, end)
         except (OSError, ValueError, RecursionError):
             pass  # Port scanners and broken connections are normal on a public port.
+
+    def _handle_json(self, data, end):
+        data = bytearray(data)
+        while b'\n' not in data:
+            self.request.settimeout(max(0.01, end - time.monotonic()))
+            part = self.request.recv(8192)
+            if not part:
+                break
+            data += part
+            if len(data) > LIMIT:
+                return
+        if not data.strip():
+            return
+        message = json.loads(data)
+        self.request.settimeout(DEADLINE)
+        if isinstance(message, dict) and message.get('enc'):
+            # Encrypted (every command but enrollment, from 126): decrypt with the session or registration key,
+            # answer encrypted the same way. The inner request is still signed, so authentication is unchanged.
+            try:
+                inner, seal = opened(message)
+            except ValueError:
+                return self.request.sendall(b'{"status":"error","message":"cannot decrypt; upgrade agent to 126"}\n')
+            reply = seal(handle(inner, self.client_address[0]))
+        elif isinstance(message, dict) and message.get('cmd') in GATED:
+            reply = UPGRADE  # A real command in the clear: an agent older than 126. Enrollment and discovery may stay clear.
+        else:
+            reply = handle(message, self.client_address[0])
+        self.request.sendall(json.dumps(reply, separators=(',', ':')).encode() + b'\n')
+
+    def _handle_frame(self, first, end):
+        # Binary length-framed envelope (128+): read the fixed header, then the rest of the frame, decrypt, and reply
+        # with a frame sealed the same way. Only a live 128 session sends these; fail closed on anything malformed.
+        head = bytearray(first)
+        while len(head) < pairing_crypto.FRAME_HEAD:
+            head += self._recv_exactly(pairing_crypto.FRAME_HEAD - len(head), end)
+        total = pairing_crypto.frame_length(bytes(head[:pairing_crypto.FRAME_HEAD]))
+        if total > LIMIT:
+            return
+        frame = bytes(head)
+        if total > len(frame):
+            frame += self._recv_exactly(total - len(frame), end)
+        frame = frame[:total]
+        self.request.settimeout(DEADLINE)
+        try:
+            inner, seal = opened_frame(frame)
+        except ValueError:
+            return  # Fail-closed: a frame that will not decrypt gets no reply.
+        self.request.sendall(seal(handle(inner, self.client_address[0])))
 
 
 class Server(socketserver.ThreadingTCPServer):
