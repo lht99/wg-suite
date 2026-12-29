@@ -30,20 +30,30 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:124
+    image: lht99/wg-suite:latest
     container_name: wg-suite
-    network_mode: host
+    network_mode: host                 # bắt buộc: cần mạng host để dựng WireGuard
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
-    cap_add: [NET_ADMIN, NET_RAW]
-    security_opt: ["no-new-privileges:true"]
+    cap_add: [NET_ADMIN, NET_RAW]      # bắt buộc: để tạo/quản lý interface WireGuard
+    security_opt: [ "no-new-privileges:true" ]
     stop_grace_period: 20s
-    tmpfs: [/tmp, /run]
+    logging:                           # NAS Synology: XÓA 3 dòng này nếu không DSM không hiện log
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    tmpfs: [ /tmp, /run ]              # bắt buộc khi read_only: nơi ghi tạm
     environment:
-      WG_MODE: "controller"
+      WG_MODE: "controller"            # ★ BẮT BUỘC — "controller" trên VPS, "agent" trên NAS
+
+      # ----- Dưới đây đều KHÔNG bắt buộc, bỏ dấu # khi cần -----
+      # WEB_PORT: "18080"              # Port trang quản trị. Mặc định: VPS tự chọn port trống; NAS bắt đầu 44350
+      # WEB_BIND: "192.168.1.10"       # Địa chỉ trang web nghe. Mặc định: VPS trong máy; NAS tự tìm IP LAN
+      # WEB_HOSTS: "vpn.example.com"   # Danh sách host/domain được phép mở trang (chặn DNS-rebinding) khi mở qua tên miền
+      # WG_SYNC_MAX_PER_SOURCE: "64"   # Số kết nối đồng bộ tối đa từ một IP công khai (nhiều thiết bị sau cùng NAT)
+      # WG_SYNC_MAX_OPEN: "256"        # Tổng số kết nối đồng bộ cùng lúc
     volumes:
-      - ./state:/state
+      - /home/controller/state:/state  # bắt buộc: giữ khóa & tài khoản. NAS: ví dụ /volume1/docker/wg-suite/state
 ```
 
 ```bash
