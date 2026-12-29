@@ -298,6 +298,14 @@ class ClientTests(unittest.TestCase):
         body = {'cmd': 'client_wait_v1', 'public_key': key, 'timestamp': int(nas_client.time.time()), 'nonce': 'c' * 32, 'version': ''}
         self.assertEqual(self.call(dict(body, signature='0' * 64), 'h', 1)['status'], 'error')
 
+    def test_client_wait_survives_a_device_change_mid_poll(self):
+        # A device deleted or re-addressed while a wait is held must not turn the long-poll into a server error.
+        with patch.object(client_config, 'authentic', lambda req, purpose: ('PUB', 'k')), \
+                patch.object(client_config, 'described', lambda public: (_ for _ in ()).throw(ValueError('changing'))), \
+                patch.object(client_config.agent_wait, 'hold', lambda version, getter, **k: getter()):
+            reply = client_config.client_wait({'version': 'v1'})
+        self.assertEqual(reply, {'status': 'ok', 'version': 'v1'})
+
     def test_another_address_is_heard_outside_the_tunnel(self):
         client, ip, key = self.join()
         issue.move(DATA, ip, key, '10.8.0.6')

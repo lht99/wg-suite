@@ -101,8 +101,13 @@ def client_wait(req, **timing):
         return REFUSED
     if not HELD.acquire(blocking=False):
         return {'status': 'ok', 'version': '', 'busy': True}
+    def current():
+        try:
+            return described(who[0])['version']
+        except ValueError:  # The device is being changed or removed right now: look unchanged and re-check next tick.
+            return req.get('version') or ''
     try:
-        return {'status': 'ok', 'version': agent_wait.hold(req.get('version'), lambda: described(who[0])['version'], look=5, **timing)}
+        return {'status': 'ok', 'version': agent_wait.hold(req.get('version'), current, look=5, **timing)}
     finally:
         HELD.release()
 
