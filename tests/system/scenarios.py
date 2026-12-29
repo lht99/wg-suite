@@ -360,9 +360,9 @@ def daily(folder, windows):
         s.close()
 
 
-def refused(folder, windows, before):
-    """From 126 a peer older than 126 is refused with an upgrade notice. `before` is the previous version's source;
-    here a previous-version agent reaches a 126 Controller, enrolls, but is turned away when it tries to sync."""
+def compat(folder, windows, before):
+    """A version after 126 stays compatible with the one just before it (AGENTS.md). `before` is the previous
+    version's source; here a previous-version agent reaches the current Controller, enrolls, and syncs cleanly."""
     system = System(folder, windows, agent=before)
     try:
         system.install()
@@ -376,9 +376,9 @@ def refused(folder, windows, before):
         ask('find', {'selection': chosen})
         result = ask('test', {'controller': '127.0.0.1', 'port': system.sync, 'key': '', 'selection': chosen,
                               'role': 'gateway', 'sync_interval': 2, 'persistent_keepalive': 2})
-        assert not result['ok'], result  # The sync step is refused...
-        assert '126' in json.dumps(result, ensure_ascii=False), result  # ...with a notice to upgrade to 126.
-        system.said('agent bản trước: kết nạp được nhưng bị từ chối đồng bộ, báo nâng lên 126')
+        assert result['ok'], result  # The previous-version agent enrolls and syncs with the newer Controller...
+        assert all(step['ok'] for step in result['steps']), result  # ...every step, including the signed export.
+        system.said('agent bản trước kết nạp và đồng bộ được với Controller mới (tương thích ngược)')
     finally:
         system.close()
 
@@ -780,4 +780,4 @@ def home(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, refused, buttons, moving, wake, home]
+ALL = [routes, sign_in, copies, client, daily, odd, compat, buttons, moving, wake, home]

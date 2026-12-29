@@ -1,6 +1,6 @@
 """The whole suite with a pretended WireGuard. Usage: python -X utf8 tests/system/run.py [nas|windows] [scenario ...]
 
-Six parts, on a NAS and on Windows (Windows only on a Windows computer). `refused` takes the version before from git.
+Six parts, on a NAS and on Windows (Windows only on a Windows computer). `compat` takes the version before from git.
 """
 from concurrent.futures import ThreadPoolExecutor
 import inspect
