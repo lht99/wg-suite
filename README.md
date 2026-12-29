@@ -30,7 +30,7 @@ Tạo file `compose.yml`:
 ```yaml
 services:
   wg-suite:
-    image: lht99/wg-suite:123
+    image: lht99/wg-suite:124
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped
@@ -71,6 +71,20 @@ Trang web tự hỏi GitHub và Docker Hub xem có bản mới không, và chỉ
 - **Windows**: khi VPS đã lên bản mới, bấm **Cập nhật** ở Tổng quan của agent. Khóa và cài đặt được giữ.
 
 Thư mục `state` chứa khóa riêng và tài khoản. Hãy giữ kín và sao lưu.
+
+## Biến môi trường (Docker compose)
+
+Đặt trong mục `environment:` của `compose.yml`. Hầu hết để trống là chạy được; danh sách này để tham khảo.
+
+| Biến | Ý nghĩa | Mặc định |
+|---|---|---|
+| `WG_MODE` | `controller` trên VPS, `agent` trên NAS | bắt buộc |
+| `WEB_PORT` | Port trang quản trị | VPS tự chọn port trống; NAS bắt đầu từ 44350 |
+| `WEB_BIND` | Địa chỉ cho trang web nghe | NAS tự tìm IP LAN |
+| `WG_SYNC_MAX_PER_SOURCE` | Số kết nối đồng bộ tối đa từ một IP công khai (nhiều thiết bị sau cùng NAT) | 64 |
+| `WG_SYNC_MAX_OPEN` | Tổng số kết nối đồng bộ cùng lúc | 256 |
+
+Các biến đặt tự động khi cài, bình thường không cần sửa tay: `WG_SYNC_PORT` (port đồng bộ TCP), `WG_NETWORK` (dải VPN), `WG_AGENT_REGISTRATION_KEY` (khóa đăng ký, là bí mật — không chia sẻ), `WG_SYNC_BIND` (địa chỉ cổng đồng bộ nghe).
 
 ## Ảnh từng tính năng
 

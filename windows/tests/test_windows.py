@@ -96,11 +96,22 @@ class CommandTests(unittest.TestCase):
 
 class PortTests(unittest.TestCase):
     """Changing the port reserves it on Windows so the dynamic allocator leaves it alone after a reboot."""
-    def test_reserve_runs_the_exclusion_command(self):
-        calls = []
-        with patch.object(win, 'text_of', lambda command, timeout=30: calls.append([str(c) for c in command]) or SimpleNamespace(returncode=0, stdout='', stderr='')):
-            win.reserve_udp_port('51830')
-        self.assertEqual(calls, [['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=51830', 'numberofports=1', 'store=persistent']])
+    def test_reserve_true_only_when_the_exclusion_is_verified(self):
+        def added(command, timeout=30):  # The show after the add confirms the '*' for this port.
+            words = [str(c) for c in command]
+            out = '     51830       51830    *\n' if words[:5] == ['netsh', 'int', 'ipv4', 'show', 'excludedportrange'] else ''
+            return SimpleNamespace(returncode=0, stdout=out, stderr='')
+        with patch.object(win, 'text_of', added):
+            self.assertTrue(win.reserve_udp_port('51830'))
+        with patch.object(win, 'text_of', lambda command, timeout=30: SimpleNamespace(returncode=1, stdout='', stderr='từ chối')):
+            self.assertFalse(win.reserve_udp_port('51830'))  # add failed and still no '*'.
+
+    def test_claim_reclaims_then_reserves(self):
+        order = []
+        with patch.object(win, 'reclaim_port', lambda p: order.append('reclaim') or True), \
+                patch.object(win, 'reserve_udp_port', lambda p: order.append('reserve') or True):
+            self.assertTrue(win.claim('51830'))
+        self.assertEqual(order, ['reclaim', 'reserve'])
 
     def listing(self, reserved):
         head = 'Protocol udp Port Exclusion Ranges\n\nStart Port    End Port\n----------    --------\n'

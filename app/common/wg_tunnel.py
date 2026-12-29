@@ -20,6 +20,8 @@ import wg_forward
 FOLDER = 'wireguard'
 FORWARD = '# wg-suite: forward'  # In the file: also keep the forwarding and NAT rules.
 RELAY = '# wg-suite: relay'  # Also let devices reach each other through this machine.
+FIXEDPORT = '# wg-suite: fixedport'  # The port was chosen on purpose (user or Controller): do not move it on its own.
+PORT_TRIES = 256  # How many ports to try when looking for a free one, before giving up instead of looping.
 NAMES = ['wgs%d' % n for n in range(10)]
 NO_KERNEL = ('Không tạo được interface. Nhân hệ điều hành của máy này có thể chưa hỗ trợ WireGuard. '
              'Hãy tạo interface bằng công cụ đang dùng (ví dụ WGDashboard) rồi quét lại.')
@@ -74,15 +76,32 @@ def udp_free(port):
             return False
 
 
-def free_udp(first=51820):
-    for port in range(first, first + 200):
+def free_udp(first=51820, taken=(), tries=PORT_TRIES):
+    """A UDP port nothing else uses: not held/reserved by the system (udp_free binds to test), and not a port
+    another tunnel of this machine already has (`taken`). Prefers the usual range, then picks at random, so two
+    tunnels that both have to move do not keep colliding. Raises instead of looping forever when none is free."""
+    taken = {int(p) for p in taken if p}
+    ordered = [p for p in range(first, first + 200) if p not in taken]
+    pool = [p for p in range(20000, 60000) if p not in taken and not (first <= p < first + 200)]
+    secrets.SystemRandom().shuffle(pool)
+    for port in ordered + pool[:tries]:
         if udp_free(port):
             return port
     raise Failed('Không tìm được port UDP trống cho WireGuard.')
 
 
-def text(address, private, listen_port, peers, forward=False):
-    lines = ([FORWARD] if forward else []) + ['[Interface]', 'PrivateKey = ' + private, 'Address = ' + address, 'ListenPort = %d' % listen_port, 'MTU = 1420']
+def taken_ports(folder, skip=None):
+    """The UDP ports other tunnels made here already use, so a new or moved tunnel avoids them."""
+    return {listen_port(path) for name, path in saved(folder).items() if name != skip}
+
+
+def fixed_port(path):
+    """The port was set on purpose (by the user or the Controller), so the agent must not move it by itself."""
+    return FIXEDPORT in keep.read_tunnel(path).splitlines()
+
+
+def text(address, private, listen_port, peers, forward=False, fixed=False):
+    lines = ([FORWARD] if forward else []) + ([FIXEDPORT] if fixed else []) + ['[Interface]', 'PrivateKey = ' + private, 'Address = ' + address, 'ListenPort = %d' % listen_port, 'MTU = 1420']
     for peer in peers:
         lines += ['', '[Peer]', 'PublicKey = ' + peer['public_key'], 'Endpoint = ' + peer['endpoint'],
                   'AllowedIPs = ' + peer['allowed_ips'], 'PersistentKeepalive = 25']
@@ -190,14 +209,15 @@ def create(folder, address, private='', listen_port=0, peers=(), name='', forwar
         raise Failed('Đã có quá nhiều interface do chương trình này tạo.')
     check_kernel()
     path = Path(folder) / FOLDER / (name + '.conf')
-    listen = listen_port or free_udp()
-    keep.write_tunnel(path, text(str(wanted), private or new_key(), listen, peers, forward))
+    listen = int(listen_port) if listen_port else free_udp(taken=taken_ports(folder))
+    claim_port(listen)  # Reserve the port BEFORE the tunnel binds it (Windows), so the dynamic allocator cannot take it.
+    keep.write_tunnel(path, text(str(wanted), private or new_key(), listen, peers, forward, fixed=bool(listen_port)))
     try:
         quick('up', path)
     except Failed:
         keep.remove_tunnel(path)
         raise
-    port_changed(name, listen)  # On Windows: reserve the port now (not only at the next startup) and open the firewall.
+    port_changed(name, listen)  # Open the Windows firewall for the port.
     if forward:
         try:
             wg_forward.ensure(name, wanted.network)
@@ -216,28 +236,51 @@ def reclaim_port(port):
     from the NAT service (which can grab a whole block after a reboot) and reserves it. Elsewhere it does nothing."""
 
 
+def claim_port(port):
+    """Platform hook: reserve a UDP port for WireGuard before it binds (Windows). Elsewhere nothing to do."""
+
+
+def port_holder(port):
+    """Platform hook: a short note on which program holds a UDP port (name/PID), or '' when it cannot be found."""
+    return ''
+
+
+def _retry_up(path):
+    try:
+        quick('down', path)  # Drop a stuck service / half-up interface so it re-reads the port.
+    except Failed:
+        pass
+    quick('up', path)
+
+
 def bring_up(folder, name, path):
-    """Start the interface. If its UDP port cannot be bound because something holds it (on Windows the NAT
-    service often grabs a block of ports after a reboot), first try to reclaim that exact port; if it still
-    cannot be had, move to a free one. change_port rewrites the file and, on Windows, reserves the new port;
-    either way report() then tells the Controller the port in use."""
+    """Start the interface. If its UDP port cannot be bound:
+      - Windows grabbed it into a dynamic reservation → reclaim it and keep the same port.
+      - a real program/another tunnel holds it, and this is an auto-chosen port → move to a free port and tell the
+        Controller (change_port reserves the new port before binding).
+      - a real program holds it and the port was set on purpose → do not touch it; report which program holds it
+        and suggest a free port, for the person to decide (so a router port-forward is not broken silently)."""
     try:
         quick('up', path)
+        return
     except Failed:
         port = listen_port(path)
         if not port or udp_free(port):
-            raise  # Not a held-port problem; let the real reason through.
-        reclaim_port(port)
-        moved = None if udp_free(port) else free_udp()  # Got it back, or take a free one (freed by the reclaim).
-        if moved:
-            change_port(folder, name, moved)
-        try:
-            quick('down', path)  # Drop a stuck service / half-up interface so it re-reads the port.
-        except Failed:
-            pass
-        quick('up', path)
-        say('Cổng UDP %d của %s bị máy giữ mất; %s.'
-            % (port, name, ('đã chuyển sang cổng %d và sẽ báo Controller' % moved) if moved else 'đã đòi lại và bật lại trên cổng cũ'))
+            raise  # Not a port problem; let the real reason through.
+    reclaim_port(port)  # Windows only, and only when the port is in a dynamic reservation.
+    if udp_free(port):
+        _retry_up(path)
+        say('Cổng UDP %d của %s bị máy giữ sau khi khởi động; đã đòi lại và bật lại trên cổng cũ.' % (port, name))
+        return
+    if fixed_port(path):  # Set on purpose: never move it, only report.
+        spare = free_udp(taken=taken_ports(folder, name))
+        holder = port_holder(port) or 'một chương trình khác'
+        raise Failed('Cổng UDP %d của %s đang bị %s giữ. Đây là cổng đặt cố định nên agent không tự đổi; hãy đổi sang cổng trống (ví dụ %d) ở trang agent và sửa port-forward trên router nếu có.'
+                     % (port, name, holder, spare))
+    fresh = free_udp(taken=taken_ports(folder, name))  # Auto-chosen port is occupied: move to a free one.
+    change_port(folder, name, fresh, fixed=False)
+    _retry_up(path)
+    say('Cổng UDP %d của %s bị chiếm; đã tự chuyển sang cổng %d và sẽ báo Controller. Nếu router có port-forward, hãy trỏ sang %d.' % (port, name, fresh, fresh))
 
 
 def restore(folder, skip=()):
@@ -285,24 +328,33 @@ def port_changed(name, port):
     """Windows opens its firewall here."""
 
 
-def change_port(folder, name, port):
-    """New listen port, without taking the interface down."""
+def change_port(folder, name, port, fixed=True):
+    """New listen port, without taking the interface down. `fixed` marks whether the port was chosen on purpose
+    (user or Controller) so the agent will not move it later; an automatic move passes fixed=False.
+
+    The new port is reserved BEFORE the tunnel binds it (claim_port), even when it equals the current port, so a
+    deliberate port is held against the Windows dynamic allocator right away."""
+    port = int(port)
     path = saved(folder).get(name)
     if path is None:
         raise Failed('Interface này không do chương trình tạo. Hãy đổi port ở nơi đã tạo ra nó.')
     before = listen_port(path)
-    if port == before:
+    claim_port(port)  # Reserve first, even if the number is unchanged.
+    content = keep.read_tunnel(path)
+    marked = FIXEDPORT in content.splitlines()
+    if port == before and marked == fixed:
         return
-    if not udp_free(port):
+    if port != before and not udp_free(port):
         raise Failed('Port UDP %d đang có chương trình khác dùng.' % port)
     running = name in interfaces()
     try:
-        if running:
+        if running and port != before:
             run('wg', 'set', name, 'listen-port', str(port))
-        keep.write_tunnel(path, re.sub(r'^ListenPort = .*$', 'ListenPort = %d' % port, keep.read_tunnel(path), flags=re.M))
+        lines = [l for l in re.sub(r'^ListenPort = .*$', 'ListenPort = %d' % port, content, flags=re.M).splitlines() if l != FIXEDPORT]
+        keep.write_tunnel(path, '\n'.join(([FIXEDPORT] if fixed else []) + lines) + '\n')
     except (OSError, subprocess.SubprocessError):
         try:
-            if running:
+            if running and port != before:
                 run('wg', 'set', name, 'listen-port', str(before))
         except (OSError, subprocess.SubprocessError):
             pass

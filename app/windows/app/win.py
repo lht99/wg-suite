@@ -82,11 +82,14 @@ def wait_for(test, seconds=25):
     return False
 
 
-def reserve_udp_port(port):
-    """Keep Windows' dynamic allocator (NAT / Hyper-V) from taking this UDP port, so the tunnel keeps it after a
-    reboot. Returns True when the port is reserved (added now, already administered, or otherwise not held)."""
-    done = text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
-    return done.returncode == 0 or not udp_excluded(port)  # "already exists" is non-zero but still fine.
+def _excluded_ranges():
+    """[(start, end, administered)] that Windows keeps out of its dynamic UDP range; '*' marks administered ones."""
+    found = []
+    for line in text_of(['netsh', 'int', 'ipv4', 'show', 'excludedportrange', 'udp']).stdout.splitlines():
+        match = re.match(r'\s*(\d+)\s+(\d+)\s*(\*?)\s*$', line)
+        if match:
+            found.append((int(match[1]), int(match[2]), bool(match[3])))
+    return found
 
 
 def udp_excluded(port):
@@ -94,11 +97,44 @@ def udp_excluded(port):
     reboot), so a bind is refused. An administered exclusion (marked * in the listing) is ours and does not count:
     it only keeps the port free for WireGuard to bind."""
     port = int(port)
-    for line in text_of(['netsh', 'int', 'ipv4', 'show', 'excludedportrange', 'udp']).stdout.splitlines():
-        match = re.match(r'\s*(\d+)\s+(\d+)\s*(\*?)\s*$', line)
-        if match and not match[3] and int(match[1]) <= port <= int(match[2]):
-            return True
-    return False
+    return any(start <= port <= end and not administered for start, end, administered in _excluded_ranges())
+
+
+def udp_administered(port):
+    """True when this UDP port has an administered exclusion (a '*' line): reserved for an app to bind, e.g. by us."""
+    port = int(port)
+    return any(start <= port <= end and administered for start, end, administered in _excluded_ranges())
+
+
+def reserve_udp_port(port):
+    """Keep Windows' dynamic allocator (NAT / Hyper-V) from taking this UDP port. Returns True only once verified
+    that the port really has an administered exclusion afterwards (added now, or already there); False if the add
+    failed and there is still no administered exclusion."""
+    text_of(['netsh', 'int', 'ipv4', 'add', 'excludedportrange', 'protocol=udp', 'startport=%d' % int(port), 'numberofports=1', 'store=persistent'])
+    return udp_administered(port)
+
+
+def claim(port):
+    """Make a UDP port ready for WireGuard to bind and keep: free it from a dynamic reservation if Windows grabbed
+    it, then reserve it (administered). Returns True when it is reserved."""
+    reclaim_port(port)
+    return reserve_udp_port(port)
+
+
+def port_holder(port):
+    """Best-effort 'name (PID n)' of a process bound to this UDP port, or '' — for telling the user who holds it."""
+    port = int(port)
+    try:
+        for line in text_of(['netstat', '-a', '-n', '-o', '-p', 'UDP']).stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[0].upper() == 'UDP' and parts[1].rsplit(':', 1)[-1] == str(port):
+                pid = parts[-1]
+                shown = text_of(['tasklist', '/fi', 'PID eq %s' % pid, '/nh', '/fo', 'csv']).stdout
+                found = re.search(r'"([^"]+)"', shown)
+                return '%s (PID %s)' % (found[1] if found else '?', pid)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    return ''
 
 
 def reclaim_port(port):

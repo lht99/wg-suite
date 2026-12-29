@@ -1,5 +1,13 @@
 # Thay đổi
 
+## 124
+
+- **Đặt trước cổng trước khi dựng, cả khi đổi cổng**: `change_port` (đổi cổng từ trang agent hoặc theo lệnh Controller) nay đặt trước cổng mới **trước** khi tunnel bind, giống `create`. Cổng đặt cố định được giữ ngay, không phải đợi lần khởi động sau.
+- **Xác minh khi đặt trước cổng**: `reserve_udp_port` chỉ báo thành công sau khi kiểm tra cổng thật sự có trong vùng đặt chỗ của Windows; đặt trước hỏng thì ghi CẢNH BÁO rõ cổng nào, nhưng không làm hỏng việc đổi cổng (tunnel vẫn chạy, sẽ thử lại lúc khởi động).
+- **Cổng bị chiếm thật thì không đụng winnat**: nếu cổng bị một chương trình/tunnel khác giữ (không phải Windows đặt chỗ động): cổng **tự sinh** thì agent tự chuyển sang một cổng trống ngẫu nhiên (đặt trước trước khi bind, mở lại firewall, báo cổng cũ → cổng mới và nhắc sửa port-forward); cổng **người dùng tự đặt** thì giữ nguyên, chỉ báo chương trình nào đang giữ và gợi ý cổng trống để người dùng tự quyết. Không tắt chương trình khác, không dừng winnat.
+- **Không lặp vô hạn khi hết cổng**: tìm cổng trống tối đa một số lần rồi báo lỗi rõ ràng. Mọi lệnh dừng dịch vụ đều có `/y` và timeout.
+- **README**: thêm mục giải thích các biến môi trường của Docker compose.
+
 ## 123
 
 - **Đặt trước cổng ngay khi tạo tunnel**: trước đây cổng chỉ được đặt trước ở lần agent khởi động kế tiếp, nên máy mới tạo tunnel rồi khởi động lại trước đó vẫn có thể bị Windows giành cổng. Nay `create()` đặt trước cổng ngay sau khi dựng.

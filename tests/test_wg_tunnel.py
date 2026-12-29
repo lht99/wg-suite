@@ -76,30 +76,74 @@ class TunnelTests(unittest.TestCase):
         tunnel.delete(self.folder, name)
         self.assertEqual((list(machine.links), tunnel.saved(self.folder)), (['wg0'], {}))
 
-    def test_create_reserves_the_port(self):
+    def test_create_reserves_the_port_and_marks_fixed(self):
         self.machine()
-        seen = []
-        with patch.object(tunnel, 'port_changed', lambda name, port: seen.append((name, port))):
+        seen, claimed = [], []
+        with patch.object(tunnel, 'port_changed', lambda name, port: seen.append((name, port))), \
+                patch.object(tunnel, 'claim_port', lambda port: claimed.append(port)):
             tunnel.create(self.folder, '10.66.0.3/24', listen_port=51840)
-        self.assertEqual(seen, [('wgs0', 51840)])  # Reserved at creation, not only at the next startup.
+        self.assertEqual((claimed, seen), ([51840], [('wgs0', 51840)]))  # Reserved before/after, at creation.
+        self.assertTrue(tunnel.fixed_port(tunnel.saved(self.folder)['wgs0']))  # A given port is fixed.
 
-    def test_restore_moves_off_a_held_port(self):
+    def test_create_without_a_port_is_auto(self):
+        self.machine()
+        tunnel.create(self.folder, '10.66.0.4/24')  # No port given.
+        self.assertFalse(tunnel.fixed_port(tunnel.saved(self.folder)['wgs0']))
+
+    def test_free_udp_avoids_taken_ports(self):
+        with patch.object(tunnel, 'udp_free', lambda port: True):
+            self.assertNotIn(tunnel.free_udp(first=51820, taken={51820, 51821}), {51820, 51821})
+
+    def test_change_port_claims_before_binding_and_marks_fixed(self):
         machine = self.machine()
-        tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)
-        del machine.links['wgs0']  # Reboot: the interface is gone and its port is now held, so it cannot bind.
-        held, real_quick, said = {51820}, tunnel.quick, []
+        tunnel.create(self.folder, '10.66.0.2/24')  # Auto.
+        path, order, real_run = tunnel.saved(self.folder)['wgs0'], [], tunnel.run
+        def run(*cmd):
+            if cmd[:3] == ('wg', 'set', 'wgs0'):
+                order.append('bind')
+            return real_run(*cmd)
+        with patch.object(tunnel, 'claim_port', lambda port: order.append('claim')), \
+                patch.object(tunnel, 'udp_free', lambda port: True), patch.object(tunnel, 'run', run):
+            tunnel.change_port(self.folder, 'wgs0', 51901)  # Deliberate: fixed by default.
+        self.assertEqual(order[:2], ['claim', 'bind'])  # Reserved before the tunnel binds.
+        self.assertEqual(tunnel.listen_port(path), 51901)
+        self.assertTrue(tunnel.fixed_port(path))
+        with patch.object(tunnel, 'claim_port', lambda port: None), patch.object(tunnel, 'udp_free', lambda port: True):
+            tunnel.change_port(self.folder, 'wgs0', 51902, fixed=False)  # An automatic move.
+        self.assertEqual((tunnel.listen_port(path), tunnel.fixed_port(path)), (51902, False))
 
-        def quick(action, path):
-            if action == 'up' and tunnel.listen_port(path) in held:
-                raise tunnel.Failed('wg-quick up %s không thành công: Access is denied.' % path.stem)
-            if action == 'down' and path.stem not in machine.links:
-                return ''  # Already down after the reboot.
-            return real_quick(action, path)
-        with patch.object(tunnel, 'quick', quick), patch.object(tunnel, 'udp_free', lambda port: port not in held), patch.object(tunnel, 'say', said.append):
+    def test_restore_moves_off_an_occupied_auto_port(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.9/24')  # Auto port: the agent may move it.
+        path = tunnel.saved(self.folder)['wgs0']
+        port = tunnel.listen_port(path)
+        del machine.links['wgs0']
+        held, real_quick, said = {port}, tunnel.quick, []
+
+        def quick(action, p):
+            if action == 'up' and tunnel.listen_port(p) in held:
+                raise tunnel.Failed('bind refused')
+            if action == 'down' and p.stem not in machine.links:
+                return ''
+            return real_quick(action, p)
+        with patch.object(tunnel, 'quick', quick), patch.object(tunnel, 'udp_free', lambda pt: pt not in held), patch.object(tunnel, 'say', said.append):
             self.assertEqual(tunnel.restore(self.folder), ['wgs0'])
-        self.assertEqual(tunnel.listen_port(tunnel.saved(self.folder)['wgs0']), 51821)  # Moved to the next free port.
+        self.assertNotEqual(tunnel.listen_port(path), port)  # Moved off the occupied port.
+        self.assertFalse(tunnel.fixed_port(path))
         self.assertIn('wgs0', machine.links)
-        self.assertTrue(said and '51821' in said[0])
+        self.assertTrue(said and 'chuyển sang' in said[0])
+
+    def test_restore_reports_an_occupied_fixed_port_without_moving(self):
+        machine = self.machine()
+        tunnel.create(self.folder, '10.66.0.9/24', listen_port=51820)  # Fixed.
+        path = tunnel.saved(self.folder)['wgs0']
+        del machine.links['wgs0']
+        with patch.object(tunnel, 'quick', lambda a, p: '' if a == 'down' else (_ for _ in ()).throw(tunnel.Failed('bind refused'))), \
+                patch.object(tunnel, 'udp_free', lambda pt: pt != 51820), patch.object(tunnel, 'port_holder', lambda pt: 'ABC (PID 9)'):
+            with self.assertRaisesRegex(tunnel.Failed, 'cố định'):
+                tunnel.restore(self.folder)
+        self.assertEqual(tunnel.listen_port(path), 51820)  # Unchanged: a fixed port is never moved.
+        self.assertTrue(tunnel.fixed_port(path))
 
     def test_restore_reclaims_the_same_port(self):
         machine = self.machine()
@@ -177,7 +221,8 @@ class TunnelTests(unittest.TestCase):
             before = path.read_text()
             tunnel.change_port(self.folder, 'wgs0', 41000)
             self.assertEqual(machine.sets, [('wgs0', 'listen-port', '41000')])
-            self.assertEqual((path.read_text(), tunnel.listen_port(path)), (before.replace('51820', '41000'), 41000))
+            self.assertEqual((path.read_text(), tunnel.listen_port(path)),
+                             (tunnel.FIXEDPORT + '\n' + before.replace('51820', '41000'), 41000))  # Deliberate change marks it fixed.
             for name, port in (('wgs0', 40000), ('wg0', 42000)):
                 with self.assertRaises(tunnel.Failed):
                     tunnel.change_port(self.folder, name, port)
