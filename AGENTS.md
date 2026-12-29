@@ -90,7 +90,7 @@ Dữ liệu ngoài tunnel được ký nhưng không mã hóa, trừ khóa gửi
 
 - **Agent chỉ xóa peer mà nó đã thêm**, hoặc peer bị xóa hẳn trên Controller. Danh sách rỗng hay sai chữ ký không được làm mất peer.
 - **Không động vào interface, rule firewall hay route mà chương trình không tạo.**
-- **Tương thích hai chiều.** VPS, NAS và Windows được nâng cấp vào lúc khác nhau. Bản mới phải chạy được với bản ngay trước nó (124 với 123; cũ hơn không cần). Trường mới là tùy chọn. Không đổi nghĩa lệnh cũ, hãy thêm lệnh mới. Dữ liệu cũ trên đĩa thì luôn phải đọc được.
+- **Tương thích hai chiều.** VPS, NAS và Windows được nâng cấp vào lúc khác nhau. Bản mới phải chạy được với bản ngay trước nó (125 với 124; cũ hơn không cần). Trường mới là tùy chọn. Không đổi nghĩa lệnh cũ, hãy thêm lệnh mới. Dữ liệu cũ trên đĩa thì luôn phải đọc được.
 - **Không ghi khóa, mật khẩu, token hay link chia sẻ** vào log, thông báo lỗi hoặc câu trả lời API. Mã cài đặt in trong log lúc cài là ngoại lệ có chủ ý.
 - File bí mật ghi qua `settings.write_private`, `keep` hoặc hàm có sẵn: thay nguyên file, chỉ chủ đọc được.
 - File cài đặt bị hỏng thì dừng, không coi là chưa có, vì khi đó ai cũng tạo được tài khoản quản trị.

@@ -76,41 +76,61 @@ class TunnelTests(unittest.TestCase):
         tunnel.delete(self.folder, name)
         self.assertEqual((list(machine.links), tunnel.saved(self.folder)), (['wg0'], {}))
 
-    def test_create_reserves_the_port_and_marks_fixed(self):
+    def test_create_with_a_given_port_is_fixed(self):
         self.machine()
         seen, claimed = [], []
         with patch.object(tunnel, 'port_changed', lambda name, port: seen.append((name, port))), \
                 patch.object(tunnel, 'claim_port', lambda port: claimed.append(port)):
             tunnel.create(self.folder, '10.66.0.3/24', listen_port=51840)
         self.assertEqual((claimed, seen), ([51840], [('wgs0', 51840)]))  # Reserved before/after, at creation.
-        self.assertTrue(tunnel.fixed_port(tunnel.saved(self.folder)['wgs0']))  # A given port is fixed.
+        self.assertFalse(tunnel.auto_port(tunnel.saved(self.folder)['wgs0']))  # A given port is fixed (no auto mark).
 
     def test_create_without_a_port_is_auto(self):
         self.machine()
         tunnel.create(self.folder, '10.66.0.4/24')  # No port given.
-        self.assertFalse(tunnel.fixed_port(tunnel.saved(self.folder)['wgs0']))
+        self.assertTrue(tunnel.auto_port(tunnel.saved(self.folder)['wgs0']))
+
+    def test_an_old_tunnel_without_a_mark_is_treated_as_fixed(self):
+        self.machine()
+        tunnel.create(self.folder, '10.66.0.5/24')
+        path = tunnel.saved(self.folder)['wgs0']
+        tunnel.keep.write_tunnel(path, '\n'.join(l for l in tunnel.keep.read_tunnel(path).splitlines() if l != tunnel.AUTOPORT) + '\n')
+        self.assertFalse(tunnel.auto_port(path))  # No mark → fixed, so it will only be reported, never moved.
 
     def test_free_udp_avoids_taken_ports(self):
         with patch.object(tunnel, 'udp_free', lambda port: True):
             self.assertNotIn(tunnel.free_udp(first=51820, taken={51820, 51821}), {51820, 51821})
 
-    def test_change_port_claims_before_binding_and_marks_fixed(self):
-        machine = self.machine()
+    def test_free_udp_shuffle_does_not_prefer_the_usual_range(self):
+        with patch.object(tunnel, 'udp_free', lambda port: True):
+            picks = {tunnel.free_udp(taken=(), shuffle=True) for _ in range(8)}
+        self.assertFalse(picks <= set(range(51820, 52020)))  # At least one pick is outside the usual range.
+
+    def test_change_port_checks_free_before_reserving_and_clears_auto(self):
+        self.machine()
         tunnel.create(self.folder, '10.66.0.2/24')  # Auto.
-        path, order, real_run = tunnel.saved(self.folder)['wgs0'], [], tunnel.run
+        path, order = tunnel.saved(self.folder)['wgs0'], []
+        real_run = tunnel.run
         def run(*cmd):
             if cmd[:3] == ('wg', 'set', 'wgs0'):
                 order.append('bind')
             return real_run(*cmd)
         with patch.object(tunnel, 'claim_port', lambda port: order.append('claim')), \
-                patch.object(tunnel, 'udp_free', lambda port: True), patch.object(tunnel, 'run', run):
-            tunnel.change_port(self.folder, 'wgs0', 51901)  # Deliberate: fixed by default.
-        self.assertEqual(order[:2], ['claim', 'bind'])  # Reserved before the tunnel binds.
+                patch.object(tunnel, 'udp_free', lambda port: order.append('free') or True), patch.object(tunnel, 'run', run):
+            tunnel.change_port(self.folder, 'wgs0', 51901)  # Deliberate: clears the auto mark.
+        self.assertEqual(order[:3], ['free', 'claim', 'bind'])  # Checked free, then reserved, then bound.
         self.assertEqual(tunnel.listen_port(path), 51901)
-        self.assertTrue(tunnel.fixed_port(path))
-        with patch.object(tunnel, 'claim_port', lambda port: None), patch.object(tunnel, 'udp_free', lambda port: True):
-            tunnel.change_port(self.folder, 'wgs0', 51902, fixed=False)  # An automatic move.
-        self.assertEqual((tunnel.listen_port(path), tunnel.fixed_port(path)), (51902, False))
+        self.assertFalse(tunnel.auto_port(path))
+
+    def test_change_port_to_an_occupied_port_reserves_nothing(self):
+        self.machine()
+        tunnel.create(self.folder, '10.66.0.2/24')
+        claimed = []
+        with patch.object(tunnel, 'claim_port', lambda port: claimed.append(port)), \
+                patch.object(tunnel, 'udp_free', lambda port: False):  # 51901 is held by another program.
+            with self.assertRaises(tunnel.Failed):
+                tunnel.change_port(self.folder, 'wgs0', 51901)
+        self.assertEqual(claimed, [])  # No stray reservation written for someone else's port.
 
     def test_restore_moves_off_an_occupied_auto_port(self):
         machine = self.machine()
@@ -129,7 +149,7 @@ class TunnelTests(unittest.TestCase):
         with patch.object(tunnel, 'quick', quick), patch.object(tunnel, 'udp_free', lambda pt: pt not in held), patch.object(tunnel, 'say', said.append):
             self.assertEqual(tunnel.restore(self.folder), ['wgs0'])
         self.assertNotEqual(tunnel.listen_port(path), port)  # Moved off the occupied port.
-        self.assertFalse(tunnel.fixed_port(path))
+        self.assertTrue(tunnel.auto_port(path))  # Still an auto port after the move.
         self.assertIn('wgs0', machine.links)
         self.assertTrue(said and 'chuyển sang' in said[0])
 
@@ -143,7 +163,7 @@ class TunnelTests(unittest.TestCase):
             with self.assertRaisesRegex(tunnel.Failed, 'cố định'):
                 tunnel.restore(self.folder)
         self.assertEqual(tunnel.listen_port(path), 51820)  # Unchanged: a fixed port is never moved.
-        self.assertTrue(tunnel.fixed_port(path))
+        self.assertFalse(tunnel.auto_port(path))
 
     def test_restore_reclaims_the_same_port(self):
         machine = self.machine()
@@ -222,7 +242,7 @@ class TunnelTests(unittest.TestCase):
             tunnel.change_port(self.folder, 'wgs0', 41000)
             self.assertEqual(machine.sets, [('wgs0', 'listen-port', '41000')])
             self.assertEqual((path.read_text(), tunnel.listen_port(path)),
-                             (tunnel.FIXEDPORT + '\n' + before.replace('51820', '41000'), 41000))  # Deliberate change marks it fixed.
+                             (before.replace(tunnel.AUTOPORT + '\n', '').replace('51820', '41000'), 41000))  # Deliberate change clears the auto mark.
             for name, port in (('wgs0', 40000), ('wg0', 42000)):
                 with self.assertRaises(tunnel.Failed):
                     tunnel.change_port(self.folder, name, port)

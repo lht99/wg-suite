@@ -2,7 +2,7 @@
 version: "3.8"
 services:
   wg-suite-test75:
-    image: lht99/wg-suite:124
+    image: lht99/wg-suite:125
     container_name: wg-suite-test75
     network_mode: host
     restart: unless-stopped

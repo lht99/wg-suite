@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 125
+
+- **Tunnel cũ coi là cổng cố định**: dấu đánh cổng được đảo thành `# wg-suite: autoport`, chỉ ghi khi agent tự sinh cổng. Tunnel tạo từ bản cũ, hoặc cổng do người dùng/Controller đặt (kể cả đã forward trên router), không có dấu này nên được coi là **cố định** — khi cổng bị chiếm agent chỉ báo, không tự đổi. Trước đây (124) tunnel cũ bị coi là tự sinh và có thể bị đổi cổng, phá port-forward.
+- **Đổi cổng: kiểm trống trước, đặt trước sau**: `change_port` kiểm `udp_free` **trước** rồi mới đặt trước cổng. Đổi sang cổng đang bị chương trình khác giữ thì bị từ chối ngay, không để lại administered exclusion thừa cho cổng của chương trình kia.
+- **Tự chuyển cổng thì ngẫu nhiên thật**: khi cổng tự sinh bị chiếm, cổng mới chọn ngẫu nhiên (không còn ưu tiên quét 51820→ tuần tự), nên hai tunnel cùng phải đổi không đụng nhau và cổng mới không đoán được; lúc tạo tunnel mới vẫn ưu tiên dải quen thuộc.
+
 ## 124
 
 - **Đặt trước cổng trước khi dựng, cả khi đổi cổng**: `change_port` (đổi cổng từ trang agent hoặc theo lệnh Controller) nay đặt trước cổng mới **trước** khi tunnel bind, giống `create`. Cổng đặt cố định được giữ ngay, không phải đợi lần khởi động sau.
