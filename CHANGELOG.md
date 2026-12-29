@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 129
+
+> **Tương thích với 128** — chỉ cần nâng bình thường, không phải nâng cả đợt hay kết nạp lại. Chỉ thêm trường tùy chọn và không đổi nghĩa lệnh cũ; agent 129 chạy với Controller 128 (coi như chưa có quyền failover) và ngược lại.
+
+- **Tự chuyển Internet qua VPS khi mất đường trực tiếp tới gateway (failover).** Máy chỉ-làm-client (agent Windows/NAS) chọn một gateway sau NAT làm đường ra Internet: khi **punch trực tiếp chết** — gateway **không còn lưu lượng** và một **phép thăm dò ra 1.1.1.1/8.8.8.8 qua tunnel** thất bại — máy **tự chuyển 0.0.0.0/0 sang peer VPS** để vẫn có Internet, đồng thời **giữ peer gateway ở /32** (keepalive ngắn) để tiếp tục punch. Khi đường trực tiếp **bắt tay lại được** (có handshake mới, bằng chứng hai chiều) và ổn định một lúc, máy **tự đưa Internet về lại gateway**. Có **thời gian chờ tối thiểu + hysteresis** nên một lần mất gói không gây nhảy đường, và gateway **offline hẳn** thì ở yên trên VPS **không nhảy vòng**.
+- **Chỉ failover khi được cấp quyền.** Mỗi thiết bị có cờ **"Tự chuyển Internet qua VPS"** (mặc định **tắt**; giao diện **gợi ý bật** ngay khi chọn gateway sau NAT làm đường Internet). Quyền này đi trong **cấu hình có ký** của client; chương trình **không tự mở quyền mới**. Lệnh chuyển đường do **chính client** quyết định cục bộ, đi trong kênh đồng bộ đã xác thực — **không hạ cấp mã hóa, không gửi bản rõ**. Controller **ghi log** mỗi lần chuyển (đi trực tiếp / tạm qua VPS, kèm lý do và thời điểm).
+- **Client tự thăm dò ra Internet.** Để biết đường trực tiếp còn sống hay không, client **mở kết nối ra 1.1.1.1 và 8.8.8.8 (cổng 443)** và hỏi DNS đã cấu hình — việc này vốn đã có từ trước và nay dùng thêm cho failover; nêu ở đây để minh bạch.
+- **Thiết bị QR tĩnh không tự failover.** WireGuard tĩnh không chuyển đường theo sức khỏe kết nối, và hai peer không thể cùng giữ 0.0.0.0/0. Trang cấu hình nay **cảnh báo rõ** điều này và hướng dẫn chuyển 0.0.0.0/0 sang VPS thủ công, hoặc dùng máy có agent.
+- **Số đo (từ test mô phỏng, chưa kiểm trên CGNAT/symmetric NAT thật):** phát hiện ~9–13 giây (ngưỡng im lặng 9s + một nhịp kiểm 4s + thăm dò); áp đường mới dưới 1 giây (chỉ vài lệnh `wg set`, không phải dựng lại tunnel); quay về gateway sau ~20 giây ổn định kèm một handshake mới.
+
 ## 128
 
 > **Tương thích với 127** — chỉ cần nâng bình thường, không phải nâng cả đợt hay kết nạp lại. Nên nâng Controller trước hoặc cùng lúc với agent để bật được các tính năng mới; agent 128 gặp Controller cũ thì tự lùi về cách cũ (có ghi log).

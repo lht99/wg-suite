@@ -34,6 +34,8 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
 | `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
 
+Failover Internet qua VPS (bản 129) không có kịch bản cả-hệ-thống vì WireGuard giả không dựng được punch thật. Logic quyết định (chuyển khi mất đường trực tiếp, quay lại khi có handshake mới, gateway offline hẳn không nhảy vòng, chỉ khi được cấp quyền, đổi exit thủ công lúc đang failover) thử ở `tests/next/agent/test_client_failover.py`; cờ quyền trong cấu hình client ở `tests/next/controller/test_peer_issue.py`. **Chưa kiểm trên CGNAT/symmetric NAT thật.**
+
 ## Lỗi đã gặp và chỗ bắt được
 
 | Lỗi | Bài thử |

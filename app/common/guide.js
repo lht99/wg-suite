@@ -130,7 +130,7 @@
         p("Router không thêm được bản ghi DNS: ở cửa sổ QR, chọn **Dùng ở đâu** → **Trong nhà** rồi quét thành một tunnel thứ hai. Laptop Windows có agent thì tự đổi đường, không cần làm gì."),
         p("Có nhiều gateway thì mã QR dày, khó quét. Ở cửa sổ QR, mở **Chọn gateway cho mã QR này**, chỉ đánh dấu vài gateway cần dùng rồi bấm **Tạo lại mã QR**. Quyền của thiết bị không đổi."),
         h("Laptop Windows tự nhận thay đổi"), p("Muốn khỏi quét lại mỗi khi sửa, cài laptop ở chế độ client:"),
-        steps("Mục **Gateway** → chọn loại gói chỉ làm client → **Tạo gói Windows**.", "Chạy `Install.cmd` trên laptop bằng quyền Administrator, mở trang agent, chọn **Chỉ làm client** rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt. Từ đó laptop tự đổi theo mỗi khi bạn sửa.")]],
+        steps("Mục **Gateway** → chọn loại gói chỉ làm client → **Tạo gói Windows**.", "Chạy `Install.cmd` trên laptop bằng quyền Administrator, mở trang agent, chọn **Chỉ làm client** rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt. Từ đó laptop tự đổi theo mỗi khi bạn sửa."), p("Khi laptop đi Internet qua một gateway sau NAT, bật **Tự chuyển Internet qua VPS** trong phần sửa thiết bị (nên bật): mất punch trực tiếp thì laptop tự đưa Internet tạm qua VPS rồi tự quay lại khi kết nối hồi phục. Để biết đường còn sống, client tự mở thử kết nối ra **1.1.1.1** và **8.8.8.8**. Thiết bị QR tĩnh không tự chuyển.")]],
       addressPart(7), relayPart(8), accountPart(9, "Cài đặt → Tài khoản"),
       ["10. Theo dõi và chăm sóc thiết bị", "watch", [
         p("Ở mục **Thiết bị**, bấm **Khác** trên dòng của máy:"),

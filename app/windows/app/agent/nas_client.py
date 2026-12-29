@@ -5,6 +5,10 @@ may use. The Controller is asked for it every few seconds, signed with a key tha
 else. A new address of a gateway is set on the running tunnel; other routes, DNS or IP need a restart of
 the tunnel, about two seconds. When the VPS cannot be reached through the tunnel it is asked at its
 public address, so a locked or deleted device and a moved VPS are noticed as well.
+
+When this device may use the VPS as a fallback and the chosen exit is a gateway behind NAT, a dead direct way (no
+traffic and no handshake, confirmed by a probe out to 1.1.1.1/8.8.8.8) moves the Internet to the VPS peer by itself,
+and it returns to the gateway once the direct way handshakes again.
 """
 import hashlib
 import hmac
@@ -34,6 +38,9 @@ AVAILABLE = os.name == 'nt'
 FILE = 'client.json'
 EVERY, OUTSIDE_AFTER, TRIAL, PAUSE, LOOK_EVERY = 5, 3, 120, 300, 60
 PROOF, NEAR_AGAIN = 15, 600  # Seconds to see that the way inside the LAN works, and until it is tried again.
+# Failover of the Internet to the VPS when the direct way to the exit gateway is proven dead. The checks are frequent,
+# but the switch is made only on sustained evidence and never oftener than MIN_DWELL, so one lost packet cannot flap it.
+EXIT_EVERY, RX_QUIET, RX_FRESH, HANDSHAKE_OLD, BACK_STABLE, MIN_DWELL = 4, 9, 6, 150, 20, 15
 RUNNING = {}
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
 RDP = lambda: {}  # Windows: what the Controller hears about Remote Desktop.
@@ -63,7 +70,7 @@ def checked(config):
                       'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80],
                       'lan': [str(a) for a in inside(peer)], 'lan_port': peer['lan_port'] if inside(peer) else 0})
     return {'address': str(address), 'network': str(network), 'label': str(config.get('label') or '')[:80], 'dns': dns, 'peers': peers,
-            'missing': [str(m)[:15] for m in config.get('missing', [])][:64]}
+            'failover': config.get('failover') is True, 'missing': [str(m)[:15] for m in config.get('missing', [])][:64]}
 
 
 def inside(peer):
@@ -180,6 +187,8 @@ class Client(threading.Thread):
         self.version = ''  # Of the last answer.
         self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
+        self.base = self.data['config']  # The configuration as the Controller gave it, before any local failover.
+        self.failover, self.failover_at, self.failover_why, self.failover_hs, self.direct_ok = False, 0, '', 0, 0
 
     # --- The tunnel
     def file(self):
@@ -204,10 +213,12 @@ class Client(threading.Thread):
             wg_tunnel.quick('down', self.file())
             READER.discovered_at = None
 
-    def use(self, new):
-        """Change the file and the tunnel. The earlier configuration comes back if WireGuard refuses the new one."""
-        old = self.data['config']
+    def use(self, base):
+        """Change the file and the tunnel to the Controller's configuration, with any local failover applied to it.
+        The earlier configuration comes back if WireGuard refuses the new one."""
+        self.base, old = base, self.data['config']
         known = {p['public_key']: p['endpoint'] for p in old['peers']}
+        new = self._effective(base)
         new = dict(new, peers=[p if p['live'] else dict(p, endpoint=known.get(p['public_key'], p['endpoint'])) for p in new['peers']])
         if new == old:
             return
@@ -251,7 +262,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'page': {**nas_password.report(), **RDP()}}
+        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': 'vps' if self.failover else '', 'exit_why': self.failover_why, 'page': {**nas_password.report(), **RDP()}}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, secret=self.data['key'], label=body['public_key'], **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
@@ -414,9 +425,88 @@ class Client(threading.Thread):
             self.internet = found
         threading.Thread(target=check, daemon=True).start()
 
+    # --- Failover of the Internet to the VPS when the direct way to the exit gateway dies
+    def _effective(self, base):
+        """`base` is the Controller's configuration. While failing over, the Internet ranges move from the exit gateway
+        to the VPS peer, and the gateway keeps only its own /32 so the direct punch goes on and can be seen to recover."""
+        if not (self.failover and base.get('failover')):
+            return base
+        gw, vps = self._exit_gateway(base), next((p for p in base['peers'] if p['public_key'] == self.data.get('vps')), None)
+        if gw is None or vps is None:
+            return base
+        keep_gw = [gw['wg_ip'] + '/32']
+        moved = [n for n in gw['allowed_ips'] if n not in keep_gw]
+        peers = [dict(p, allowed_ips=keep_gw) if p['public_key'] == gw['public_key']
+                 else dict(p, allowed_ips=list(dict.fromkeys(p['allowed_ips'] + moved))) if p['public_key'] == vps['public_key']
+                 else p for p in base['peers']]
+        return dict(base, peers=peers)
+
+    def _exit_gateway(self, base):
+        """The gateway that carries the Internet directly, when this device may fall back to the VPS and is not already
+        on it; else None."""
+        vps_key = self.data.get('vps')
+        if not base.get('failover') or not any(p['public_key'] == vps_key for p in base['peers']):
+            return None
+        return next((p for p in base['peers'] if p.get('internet') and '0.0.0.0/0' in p['allowed_ips'] and p['public_key'] != vps_key), None)
+
+    def watch(self):
+        """Beside the loop: move the Internet to the VPS when the direct way to the exit gateway is proven dead, and back
+        when it is proven alive again. The evidence is the real traffic from the gateway (its keepalive answers about
+        twice a second), the WireGuard handshake age, and a probe out to 1.1.1.1/8.8.8.8 through the tunnel."""
+        rx, grew = {}, {}
+        while not self.stopping.is_set():
+            self.stopping.wait(EXIT_EVERY)
+            try:
+                self.decide(rx, grew, time.monotonic())
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+                pass
+
+    def decide(self, rx, grew, moment):
+        base = self.base
+        gw = self._exit_gateway(base) if self.wanted() and self.label in wg_tunnel.interfaces() else None
+        if gw is None:  # Off, no permission, no VPS peer, or the Internet is on the VPS already: nothing to fail over.
+            if self.failover:
+                self.flip(False, None, '', moment)
+            rx.clear()
+            grew.clear()
+            return
+        key, seen = gw['public_key'], dump(self.label).get(gw['public_key'], {})
+        got, stamp = seen.get('transfer_rx', 0), seen.get('latest_handshake') or 0
+        if key not in rx or got > rx[key]:
+            grew[key] = moment  # The gateway answered: the direct way is alive right now.
+        rx[key] = got
+        quiet, old = moment - grew.get(key, moment), stamp == 0 or time.time() - stamp > HANDSHAKE_OLD
+        settled = moment - self.failover_at >= MIN_DWELL
+        if not self.failover:
+            if quiet >= RX_QUIET and settled and not (connects('1.1.1.1') or connects('8.8.8.8')):
+                self.failover_hs = stamp
+                self.flip(True, gw, 'bắt tay quá cũ và không có lưu lượng' if old else 'không có lưu lượng và chưa ra được Internet', moment)
+        elif stamp > self.failover_hs and not old:  # A fresh handshake since the failover proves the direct way is back both ways.
+            self.direct_ok = self.direct_ok or moment
+            if moment - self.direct_ok >= BACK_STABLE and settled:
+                self.flip(False, gw, '', moment)
+        else:
+            self.direct_ok = 0
+
+    def flip(self, on, gw, why, moment=None):
+        with self.lock:
+            if self.failover == on:
+                return
+            self.failover, self.failover_at, self.failover_why, self.direct_ok = on, time.monotonic() if moment is None else moment, why, 0
+            if gw is not None:
+                name = gw['label'] or gw['wg_ip']
+                self.log(('LỖI: mất đường trực tiếp tới %s (%s), đưa Internet tạm qua VPS' % (name, why)) if on
+                         else 'THÀNH CÔNG: đường trực tiếp tới %s đã hồi, đưa Internet về lại gateway' % name)
+            try:
+                self.use(self.base)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                self.log('Chưa đổi được đường ra Internet (%s)' % type(exc).__name__)
+        self.wake.set()
+
     def run(self):
         said = ''
         threading.Thread(target=self.listen, daemon=True).start()
+        threading.Thread(target=self.watch, daemon=True).start()
         while not self.stopping.is_set():
             try:
                 self.tick()
@@ -461,7 +551,7 @@ class Client(threading.Thread):
         except (OSError, ValueError, subprocess.SubprocessError):
             live = {}
         now = time.time()
-        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
+        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'],
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}

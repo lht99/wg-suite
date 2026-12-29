@@ -87,6 +87,14 @@ class IssueTests(unittest.TestCase):
             self.assertEqual([p['wg_ip'] for p in gateway_manager.export_gateway('10.8.0.3')['peers']], [answer['wg_ip']])
             self.assertEqual(gateway_manager.export_gateway('10.8.0.4')['peers'], [])
 
+    def test_failover_permission_rides_on_the_client_config(self):
+        self.nas()
+        on = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': [], 'failover': True})
+        off = issue.create(DATA, {'label': 'b', 'gateway': '10.8.0.3', 'gateways': []})
+        self.assertTrue(issue.for_machine(DATA, on['wg_ip'], on['public_key'])['failover'])
+        self.assertFalse(issue.for_machine(DATA, off['wg_ip'], off['public_key'])['failover'])
+        self.assertEqual({r['label']: r['failover'] for r in issue.listed()}, {'a': True, 'b': False})
+
     def test_a_shorter_code_with_some_of_the_gateways(self):
         self.nas()
         with closing(sqlite3.connect(self.path)) as con, con:

@@ -22,6 +22,7 @@ import settings
 
 
 _INTERNET = {}  # public key -> what that computer said about its way to the Internet
+_EXIT = {}  # public key -> 'vps' while that computer carries its Internet over the VPS instead of the direct gateway, else ''
 _KNOWN = {}  # public key -> (configuration that was told, problem that was told)
 
 
@@ -42,6 +43,11 @@ def tell(public, answer, req):
     if internet != _INTERNET.get(public, ''):
         note(config['address'], config['address'], 'LỖI: máy {peer} không có Internet: ' + internet.replace('{', '(').replace('}', ')') if internet else 'THÀNH CÔNG: máy {peer} đã có Internet qua VPN')
     _INTERNET[public] = internet
+    exit_via = req.get('exit') if req.get('exit') in ('vps', '') else ''
+    if exit_via != _EXIT.get(public, ''):
+        why = (req['exit_why'][:200] if isinstance(req.get('exit_why'), str) and req['exit_why'].isprintable() else '').replace('{', '(').replace('}', ')')
+        note(config['address'], config['address'], 'CẢNH BÁO: máy {peer} mất đường trực tiếp tới gateway (%s), đang đưa Internet tạm qua VPS' % why if exit_via == 'vps' else 'THÀNH CÔNG: máy {peer} đã đưa Internet trở lại gateway trực tiếp')
+    _EXIT[public] = exit_via
     _KNOWN[public] = shape if using or before[0] is None else before[0], problem
 
 

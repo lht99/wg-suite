@@ -405,7 +405,8 @@ def wanted_settings(data, form, active, before=None):
     listen = settings.port(form['listen'], 'Port UDP của thiết bị') if str(form.get('listen') or '').strip() else 0
     known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
     follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
-    return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known}
+    return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known,
+                   'vps_failover': bool(chosen) and form.get('failover') is True}  # May move the Internet to the VPS when the direct punch to this gateway dies.
 
 
 def create(data, form):
@@ -488,7 +489,8 @@ def for_machine(data, ip, key):
     kept, active = stored(ip, key)[1], gateways(data)
     kept, peers, missing = parts(data, kept, members(ip, key, active), active)
     label = next((r['label'] for r in listed() if r['public_key'] == key), '')
-    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing}
+    failover = bool(kept.get('vps_failover')) and any(p.get('internet') for p in peers)  # Only when a gateway carries the Internet.
+    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing, 'failover': failover}
 
 
 def render(data, ip, label, private, kept, own, active, only=None, home=''):
@@ -698,6 +700,7 @@ def listed():
         for row in result:
             kept = config.get(row['public_key'], {})
             row['gateway'], row['through'] = kept.get('gateway', ''), [n for n in kept.get('through', ()) if n != kept['gateway'] + '/32']
+            row['failover'] = bool(kept.get('vps_failover'))
             row['config'], row['managed'], row['paused'] = row['public_key'] in opened, opened.get(row['public_key']) is False, row['public_key'] in stopped
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
             labels = {(r[0], r[1]): r[2] for r in con.execute('SELECT wg_ip,public_key,label FROM admin_api_labels')}

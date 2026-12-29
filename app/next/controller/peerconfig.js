@@ -6,6 +6,7 @@ function peerConfigNodes(p, note, again) {
   const nodes = [el("p", note, "muted")];
   const name = g => g.label ? `${g.label} (${g.wg_ip})` : g.wg_ip, inside = p.gateways.filter(g => !g.internet), out = p.gateways.find(g => g.internet);
   nodes.push(el("p", `Có ${p.gateways.length + 1} peer: VPS${p.gateways.length ? " và " + p.gateways.map(name).join(", ") : ""}.` + (out ? ` Internet đi qua ${name(out)}.` : "") + (inside.length ? ` ${inside.map(name).join(", ")} chỉ để liên lạc nội bộ. Muốn ra Internet qua đó, sửa trong ứng dụng WireGuard: chuyển 0.0.0.0/0 từ Allowed IPs của peer đang có sang peer đó.` : "")));
+  if (out) nodes.push(el("p", `Đây là cấu hình tĩnh: nếu mất kết nối trực tiếp tới ${name(out)} (ví dụ NAT đổi), thiết bị KHÔNG tự chuyển Internet sang VPS mà sẽ mất mạng tới khi nối lại. Cần dự phòng thì mở ứng dụng WireGuard chuyển 0.0.0.0/0 sang peer VPS, hoặc dùng máy cài agent (Windows/NAS) để tự chuyển.`, "warn"));
   const dns = p.settings?.dns;
   if (dns && p.config.includes(dns + "/32")) nodes.push(el("p", `Dải ${dns}/32 được tự thêm vì đó là DNS của thiết bị, để tên miền luôn hỏi qua gateway. Không muốn thì đổi DNS trong Sửa thiết bị, ví dụ 1.1.1.1.`, "muted"));
   for (const h of p.names || []) if (nameTrouble(h)) nodes.push(el("p", `${name(h)}: ${nameTrouble(h)}`, "warn"));

@@ -156,6 +156,8 @@ Agent có trang riêng: trạng thái đồng bộ, từng thiết bị đang n�
 
 Chế độ **chỉ làm client** tự nhận thay đổi từ Controller, không cần quét lại QR.
 
+Khi chọn một gateway sau NAT làm đường ra Internet, bật **"Tự chuyển Internet qua VPS"** trong phần sửa thiết bị: nếu punch trực tiếp tới gateway chết, laptop tự đưa Internet tạm qua VPS rồi tự quay lại gateway khi kết nối hồi phục. Để biết đường còn sống, client tự mở thử kết nối ra `1.1.1.1`/`8.8.8.8`. Thiết bị QR tĩnh không tự chuyển được.
+
 ![Agent Windows chỉ làm client](docs/images/agent-windows.png)
 
 ### Remote Desktop (RDP) qua VPN
