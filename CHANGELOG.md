@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 127
+
+> **Tương thích với 126** — chỉ cần nâng bình thường, không phải nâng cả đợt hay kết nạp lại.
+
+- **Thỏa thuận khóa lúc kết nạp dùng thư viện chuẩn trên Controller.** `x25519` nay ưu tiên bản của `cryptography` (viết bằng C, chạy **thời gian cố định**) trên Controller và agent NAS (Docker), thay cho bản Python thuần vốn có thể rò chút thông tin qua **kênh phụ thời gian**; kết quả toán **y hệt** nên kết nạp tương thích nguyên vẹn. Agent Windows không đóng gói thư viện nên **tự dùng bản thuần như cũ** — không đổi hành vi, không thêm phụ thuộc.
+- **Sửa đồng bộ qua tunnel khi chờ dài (long-poll).** Trước đây lần chờ dài (~20 giây) qua địa chỉ trong tunnel bị cắt sau 2 giây nên **luôn** rơi về đường công khai; nay tách thời gian **kết nối** (vẫn 2 giây — tunnel chết thì fallback nhanh) khỏi thời gian **đọc** (trọn thời gian chờ), nên long-poll dùng được tunnel mà tunnel đứt vẫn fallback ngay.
+
 ## 126
 
 > **Cắt tương thích.** Từ 126, Controller **chỉ nhận agent 126**. Hãy nâng Controller và **mọi** agent trong cùng một đợt; máy còn bản cũ sẽ mất đồng bộ (kèm thông báo nâng cấp) cho tới khi nâng. Đã kết nạp thì chỉ cần nâng, **không** phải kết nạp lại (khóa đăng ký giữ nguyên).

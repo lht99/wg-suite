@@ -1,5 +1,7 @@
-"""Key agreement for approving an agent. Standard library only; the same file runs on
-the Controller and on the agent.
+"""Key agreement for approving an agent. The same file runs on the Controller and on the agent;
+it uses only the standard library, except that x25519 prefers the cryptography package's
+constant-time implementation where it is installed (Controller, NAS Docker) and falls back to a
+pure-Python one otherwise (the Windows agent bundles no crypto library), with identical results.
 
 The agent commits to its key before it sees the Controller key, so nobody in the
 middle can search for keys that give both sides the same confirmation code.
@@ -12,8 +14,8 @@ import secrets
 P = 2 ** 255 - 19
 
 
-def x25519(private, point=9):
-    """RFC 7748 scalar multiplication; `private` and the result are 32 bytes."""
+def _x25519_pure(private, point=9):
+    """RFC 7748 scalar multiplication; `private` and the result are 32 bytes. Pure-Python fallback."""
     k = int.from_bytes(private, 'little') & ~7 & ~(128 << 248) | (64 << 248)
     u = point if isinstance(point, int) else int.from_bytes(point, 'little') & ((1 << 255) - 1)
     x1, x2, z2, x3, z3, swap = u, 1, 0, u, 1, 0
@@ -30,6 +32,26 @@ def x25519(private, point=9):
     if swap:
         x2, z2 = x3, z3
     return (x2 * pow(z2, P - 2, P) % P).to_bytes(32, 'little')
+
+
+try:  # Prefer the vetted, constant-time C implementation where it is installed (Controller, NAS Docker).
+    from cryptography.hazmat.primitives import serialization as _serialization
+    from cryptography.hazmat.primitives.asymmetric.x25519 import (
+        X25519PrivateKey as _X25519PrivateKey, X25519PublicKey as _X25519PublicKey)
+
+    def x25519(private, point=9):
+        """RFC 7748 scalar multiplication, backed by cryptography; identical result to the pure version."""
+        key = _X25519PrivateKey.from_private_bytes(bytes(private))
+        if isinstance(point, int):
+            if point != 9:  # Non-standard base point: only the pure path handles it.
+                return _x25519_pure(private, point)
+            return key.public_key().public_bytes(_serialization.Encoding.Raw, _serialization.PublicFormat.Raw)
+        try:
+            return key.exchange(_X25519PublicKey.from_public_bytes(bytes(point)))
+        except ValueError:
+            return bytes(32)  # A low-order peer key: return all-zero so _keys() rejects it, as the pure path does.
+except ImportError:  # The Windows agent bundles no crypto library; the pure implementation runs there.
+    x25519 = _x25519_pure
 
 
 def new_key():

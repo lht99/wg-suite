@@ -28,9 +28,9 @@ def _safe_log(value):
     return value
 
 
-def _exchange(envelope, host, port, timeout, connect):
-    with connect((host, port), timeout) as connection:
-        connection.settimeout(timeout)
+def _exchange(envelope, host, port, timeout, connect, connect_timeout=None):
+    with connect((host, port), connect_timeout if connect_timeout is not None else timeout) as connection:
+        connection.settimeout(timeout)  # Read timeout for the whole request: a long-poll must not be cut short.
         connection.sendall((json.dumps(envelope) + "\n").encode("utf-8"))
         data = bytearray()
         while b"\n" not in data:
@@ -60,7 +60,10 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
     for where in hosts:
         try:
             envelope = pairing_crypto.sync_seal(secret, label, req) if secret else req
-            response = _exchange(envelope, where, port, TUNNEL_TIMEOUT if (secret and where != host) else timeout, connect)
+            # On the tunnel address, connect fast (fall back to the public host at once if the tunnel is down) but
+            # keep the full read timeout, so a long-poll (held ~20s by the Controller) is not cut off after 2s.
+            connect_timeout = TUNNEL_TIMEOUT if (secret and where != host) else timeout
+            response = _exchange(envelope, where, port, timeout, connect, connect_timeout)
             if secret:
                 if not response.get("enc"):
                     raise ValueError("controller refused encryption")  # Fail-closed: never trust a plaintext reply.
