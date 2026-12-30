@@ -21,7 +21,21 @@ details{margin:0 0 14px}summary{cursor:pointer;color:#91c5ff;font-size:14px;marg
 .row b{font-size:17px}.row small{display:block;color:#aab9ce;overflow-wrap:anywhere}.row .use{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .row .use label{display:flex;gap:6px;align-items:center;margin:0}.row .use input{width:92px;margin:0}.warn{color:#ffd18c}.quiet{border-color:transparent;background:none;color:#aab9ce}
 .head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.head h2{margin:0}@media(max-width:480px){.row{grid-template-columns:1fr}.row .use{justify-content:flex-start}}
-table.peers{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}table.peers td{padding:2px 10px 2px 0;color:#aab9ce;vertical-align:top;overflow-wrap:anywhere}table.peers td:first-child{width:1em;padding-right:6px;text-align:center}table.peers td.name{color:#e4eaf4;white-space:nowrap}table.peers td.flow{text-align:right;white-space:nowrap}
+table.peers{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}table.peers td{padding:4px 10px 4px 0;color:#aab9ce;vertical-align:middle;overflow-wrap:anywhere}table.peers td:first-child{width:1em;padding-right:4px;text-align:center}table.peers td.name{color:#e4eaf4;white-space:nowrap}table.peers td.flow{text-align:right;white-space:nowrap}
+.peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;flex:none;vertical-align:middle}
+.peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
+.peer-dot.flow{background:#38bdf8;box-shadow:0 0 7px #38bdf880;animation:traffic-pulse 1.2s ease-in-out infinite}
+@keyframes traffic-pulse{50%{opacity:.5}}@media(prefers-reduced-motion:reduce){.peer-dot.flow{animation:none}}
+.card{background:#131f32;border:1px solid #293950;border-radius:14px;padding:20px;display:grid;gap:16px}
+.card .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.card .top b{font-size:18px}.card .top .grow{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:3px 10px;border-radius:999px;background:#0e192a;border:1px solid #293950;color:#c4d3e7}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:#6ee7a0;flex:none}.pill.warn .dot{background:#ffd18c}.pill.bad .dot{background:#ff9c9c}
+.block{border:1px solid #293950;border-radius:10px;padding:12px 14px}.block>.h{font-size:13px;color:#8ea2bd;margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px;margin:0}.facts dt{color:#8ea2bd;white-space:nowrap}.facts dd{margin:0;color:#dbe6f5;overflow-wrap:anywhere}
+.verline{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;color:#dbe6f5}.verline .sp{flex:1}
+.block small{display:block;font-size:13px;margin-top:6px;overflow-wrap:anywhere;color:#aab9ce}.block small.ok{color:#6ee7a0}.block small.bad{color:#ff9c9c}.block small.warn{color:#ffd18c}.block .facts+small{margin-top:10px}
+.card .use{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.card .use label{display:flex;gap:6px;align-items:center;margin:0}.card .use input{width:auto;max-width:200px}.card details{margin:0}.card .facts dd.ok{color:#6ee7a0}.card .facts dd.warn{color:#ffd18c}
+@media(max-width:480px){.facts{grid-template-columns:1fr}.facts dt{margin-top:6px}}
 h3{font-size:15px;margin:14px 0 4px}.copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start;margin:0 0 10px}pre{background:#0e192a;border:1px solid #293950;border-radius:8px;padding:10px 12px;margin:0;font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .option small{display:block;color:#aab9ce;font-size:14px}.ways{grid-template-columns:1fr 1fr;margin-bottom:16px}@media(max-width:560px){.ways{grid-template-columns:1fr}}.warn ol{color:#e4eaf4;list-style:decimal;padding-left:22px;margin-top:6px}.warn li{display:list-item;border:0;padding:2px 0}.warnbox{grid-column:1/-1;border:1px solid #8a6a24;background:#2b2413;border-radius:9px;padding:12px}
 
@@ -130,50 +144,59 @@ async function load() {
   $("wayClientBox").hidden = !data.client_mode; replaceable = data.interfaces.filter(i => i.own && (i.port || i.client));
   const rows = data.interfaces.map(i => {
     if ("client" in i) return [clientRow(i), 1];
-    const row = el("div", "", "row"), info = el("div"), use = el("div", "", "use");
-    info.append(el("b", i.interface), el("small", i.addresses === null ? "Không thấy trên NAS" : i.addresses.join(", ") || "Chưa có địa chỉ IPv4"));
-    if (i.rules !== null) info.append(el("small", i.rules ? "Rule forward và NAT: đủ" : "Rule forward và NAT: đang thiếu, sẽ tự tạo lại", i.rules ? "ok" : "warn"));
+    const card = el("div", "", "card"), top = el("div", "", "top"), use = el("div", "", "use");
+    top.append(el("b", i.interface));
+    const conn = block("Kết nối"), facts = el("dl", "", "facts");
+    const fact = (k, v, vcls) => facts.append(el("dt", k), el("dd", v, vcls));
+    fact("Địa chỉ IP", i.addresses === null ? "Không thấy trên NAS" : i.addresses.join(", ") || "Chưa có địa chỉ IPv4");
+    if (i.rules !== null) fact("Rule forward/NAT", i.rules ? "Đủ" : "Đang thiếu, sẽ tự tạo lại", i.rules ? "ok" : "warn");
     if (i.port) {
-      const [text, cls] = states[i.state] || states.error; info.append(el("small", `${text} · trang quản lý port ${i.port}`, cls), ...(i.controller ? [el("small", "Controller: " + i.controller)] : []));
-      const open = el("button", i.state === "setup" ? "Cài tiếp" : "Mở", "main"), drop = el("button", "Ngừng quản lý", "quiet");
-      open.onclick = () => visit(i.port, "/");
+      const [text, cls] = states[i.state] || states.error;
+      const pill = el("span", "", "pill" + (cls === "ok" ? "" : " " + cls)); pill.append(el("span", "", "dot"), el("span", text)); top.append(pill);
+      if (i.controller) fact("Controller", i.controller);
+      fact("Trang quản lý", "port " + i.port);
+      top.append(el("span", "", "grow"));
+      const open = el("button", i.state === "setup" ? "Cài tiếp" : "Mở", "main"); open.onclick = () => visit(i.port, "/"); top.append(open);
+      const drop = el("button", "Ngừng quản lý", "quiet");
       drop.onclick = () => confirm(`Ngừng quản lý ${i.interface}? Thiết bị trên WireGuard và dữ liệu đã lưu vẫn được giữ.`) &&
         busy(drop, "Đang dừng…", async () => { await call("remove", {interface: i.interface}); await load(); });
-      use.append(open, drop);
+      use.append(drop);
       if (data.client_mode && i.own) { const turn = el("button", "Chuyển sang client", "quiet"); turn.onclick = () => turnInto("client", i.interface, i.vps, i.controller.split(":").pop()); use.append(turn); }
     } else if (i.addresses?.length) {
+      top.append(el("span", "", "grow"));
       const label = el("label", "Port trang quản lý"), port = el("input"), pick = el("button", "Cài đặt", "main");
-      port.inputMode = "numeric"; port.value = data.port; label.append(port);
+      port.inputMode = "numeric"; port.value = data.port; port.style.maxWidth = "120px"; label.append(port);
       pick.onclick = () => busy(pick, "Đang mở…", async () => visit((await call("add", {interface: i.interface, port: port.value})).port, "/"));
       use.append(label, pick);
     }
     if (i.own && !i.port) { const kill = el("button", "Xóa interface", "quiet"); kill.onclick = () => confirm(`Xóa ${i.interface}? NAS sẽ mất kết nối tới VPS qua interface này. Muốn dùng lại phải xin VPS cấp lại.`) && busy(kill, "Đang xóa…", async () => { await call("delete-interface", {interface: i.interface}); await load(); }); use.append(kill); }
-    row.append(info, use);
+    conn.append(facts); card.append(top, conn);
+    if (i.udp_closed) conn.append(el("small", `Tường lửa của NAS đang chặn UDP ${i.listen_port}. Mở trong DSM: Bảng điều khiển → Bảo mật → Tường lửa, thêm quy tắc Cho phép cho port UDP này. Nếu không dùng DSM: sudo iptables -I INPUT -p udp --dport ${i.listen_port} -j ACCEPT`, "warn"));
     if (i.firewall) {
       const box = el("div", "", "warn warnbox"), how = el("ol"), [net] = i.firewall.network.split("/"); box.setAttribute("role", "alert");
       for (const step of ["Trong DSM, mở Bảng điều khiển → Bảo mật → Tường lửa → Chỉnh sửa quy tắc.", `Tạo quy tắc: cổng Tất cả, IP nguồn là mạng con ${net}, mặt nạ ${i.firewall.mask}, hành động Cho phép.`, "Kéo quy tắc này lên trên quy tắc từ chối rồi lưu. Cảnh báo tự hết khi bấm Quét lại."]) how.append(el("li", step));
-      box.append(el("b", i.firewall.text), how); row.append(box);
+      box.append(el("b", i.firewall.text), how); card.append(box);
     }
     if (i.windows_firewall) {
-      const f = i.windows_firewall, box = el("details"); box.style.gridColumn = "1 / -1"; box.append(el("summary", f.open ? "Tường lửa Windows: đã mở port và dải VPN" : "Tường lửa Windows: CHƯA mở đủ, xem lệnh"));
+      const f = i.windows_firewall, box = el("details"); box.append(el("summary", f.open ? "Tường lửa Windows: đã mở port và dải VPN" : "Tường lửa Windows: CHƯA mở đủ, xem lệnh"));
       box.append(el("p", "Agent tự mở mỗi lần khởi động. Cần mở tay thì chạy trong CMD hoặc PowerShell quyền Administrator:"), ...f.commands.map(copyRow), el("p", "Máy nằm sau router thì có thể phải chuyển tiếp thêm port UDP này trên router."));
-      if (!f.open) { box.open = true; info.append(el("small", "Tường lửa Windows chưa mở đủ", "warn")); } row.append(box);
+      if (!f.open) { box.open = true; conn.append(el("small", "Tường lửa Windows chưa mở đủ", "warn")); } card.append(box);
     }
-    if (i.udp_closed) info.append(el("small", `Tường lửa của NAS đang chặn UDP ${i.listen_port}. Mở trong DSM: Bảng điều khiển → Bảo mật → Tường lửa, thêm quy tắc Cho phép cho port UDP này. Nếu không dùng DSM: sudo iptables -I INPUT -p udp --dport ${i.listen_port} -j ACCEPT`, "warn"));
     if (i.own) {
-      info.append(el("small", `UDP ${i.listen_port}` + (i.keepalive === null ? "" : ` · keepalive tới thiết bị ${i.keepalive} giây`)));
+      conn.append(el("small", `UDP ${i.listen_port}` + (i.keepalive === null ? "" : ` · keepalive tới thiết bị ${i.keepalive} giây`)));
       const box = el("details"), pair = el("div", "", "half"), port = el("input"), keep = el("input"), a = el("label", "Port WireGuard (UDP)"), b = el("label", "Keepalive tới thiết bị (giây)"), save = el("button", "Lưu", "main");
-      box.style.gridColumn = "1 / -1"; box.append(el("summary", "Port, keepalive và địa chỉ VPS")); port.value = i.listen_port; keep.value = i.keepalive ?? 2; b.hidden = i.keepalive === null; port.inputMode = keep.inputMode = "numeric"; a.append(port); b.append(keep); pair.append(a, b); const vps = el("input"), c = el("label", "Địa chỉ VPS (WireGuard)"); vps.value = i.vps; vps.spellcheck = false; c.append(vps, el("small", "Chỉ sửa khi VPS chuyển sang IP hoặc tên miền khác.")); c.hidden = !i.vps;
+      box.append(el("summary", "Port, keepalive và địa chỉ VPS")); port.value = i.listen_port; keep.value = i.keepalive ?? 2; b.hidden = i.keepalive === null; port.inputMode = keep.inputMode = "numeric"; a.append(port); b.append(keep); pair.append(a, b); const vps = el("input"), c = el("label", "Địa chỉ VPS (WireGuard)"); vps.value = i.vps; vps.spellcheck = false; c.append(vps, el("small", "Chỉ sửa khi VPS chuyển sang IP hoặc tên miền khác.")); c.hidden = !i.vps;
       save.onclick = () => (port.value === String(i.listen_port) || confirm("Đổi port?\n\nNhớ mở port UDP mới trên firewall và router của NAS. Thiết bị có địa chỉ cũ của NAS có thể phải sửa config.")) &&
         busy(save, "Đang lưu…", async () => { await call("tune", {interface: i.interface, listen_port: port.value, keepalive: keep.value, vps: vps.value.trim()}); await load(); });
       if (i.relay !== null) {
-        const via = el("button", i.relay ? "Ngừng cho các máy kết nối với nhau" : "Cho các máy trong VPN kết nối với nhau", i.relay ? "quiet" : ""); use.append(via); if (i.relay) info.append(el("small", "Các máy trong VPN kết nối được với nhau qua máy này", "ok"));
+        const via = el("button", i.relay ? "Ngừng cho các máy kết nối với nhau" : "Cho các máy trong VPN kết nối với nhau", i.relay ? "quiet" : ""); use.append(via); if (i.relay) conn.append(el("small", "Các máy trong VPN kết nối được với nhau qua máy này", "ok"));
         via.onclick = () => (i.relay || confirm("Cho các máy trong VPN kết nối với nhau qua máy này?\n\nMáy này chuyển tiếp tới mọi thiết bị nó thấy, ví dụ Remote Desktop từ laptop tới PC. Máy nhận thấy IP của máy này thay vì IP của máy gọi, nên quyền theo từng gateway không áp dụng cho đường này.")) &&
           busy(via, "Đang lưu…", async () => { await call("relay", {interface: i.interface, on: !i.relay}); await load(); });
       }
-      box.append(pair, c, el("p", "Số nhỏ như 2 giữ đường punch luôn mở và nối lại nhanh hơn, nhưng điện thoại tốn pin hơn. Kết nối tới VPS dùng 25 giây."), save); if (i.state !== "ok") row.append(box);  // Otherwise in the settings of the interface; here for one that cannot be opened.
+      box.append(pair, c, el("p", "Số nhỏ như 2 giữ đường punch luôn mở và nối lại nhanh hơn, nhưng điện thoại tốn pin hơn. Kết nối tới VPS dùng 25 giây."), save); if (i.state !== "ok") card.append(box);  // Otherwise in the settings of the interface; here for one that cannot be opened.
     }
-    return [row, i.port];
+    if (use.children.length) card.append(use);
+    return [card, i.port];
   });
   $("managed").replaceChildren(...rows.filter(r => r[1]).map(r => r[0])); $("managedBox").hidden = !rows.some(r => r[1]);
   $("list").replaceChildren(...rows.filter(r => !r[1]).map(r => r[0]));
@@ -201,9 +224,14 @@ const clientStates = {ok: ["Đang chạy, tự cập nhật", "ok"], starting: [
 const amount = n => { const units = ["B", "KB", "MB", "GB", "TB"]; let k = 0; while (n >= 1024 && k < 4) { n /= 1024; k++; } return `${k && n < 100 ? n.toFixed(1) : Math.round(n)} ${units[k]}`; };
 let flowing = {}, flowLine = null;  // "interface address" -> [received, sent, per second, per second]. What this computer received is what it downloaded.
 const pace = n => n === null ? "…" : amount(n) + "/s";
+const blink = rate => `${Math.max(0.3, Math.min(2, 2 - 0.3 * Math.log10(rate))).toFixed(2)}s`;  // Faster transfer, faster pulse.
 function showFlow() {
   const sums = {}, write = (key, [down, up, fast, slow], before, total) => { const line = document.querySelector(`[data-flow="${key}"]`); if (line) line.textContent = `${before}Tốc độ ↓ ${pace(fast)} ↑ ${pace(slow)} · ${total} ↓ ${amount(down)} ↑ ${amount(up)}`; };
-  for (const [key, row] of Object.entries(flowing)) { const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, "", "Tổng"); }
+  for (const [key, row] of Object.entries(flowing)) {
+    const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, "", "Tổng");
+    const dot = document.querySelector(`[data-dot="${key}"]`);
+    if (dot && dot.classList.contains("connected")) { const rate = (row[2] || 0) + (row[3] || 0); if (rate > 0) { dot.classList.add("flow"); dot.style.animationDuration = blink(rate); } else { dot.classList.remove("flow"); dot.style.animationDuration = ""; } }
+  }
   for (const line of document.querySelectorAll("small[data-flow]")) sums[line.dataset.flow] ? write(line.dataset.flow, sums[line.dataset.flow], "", "Tổng từ lúc bật VPN") : line.textContent = "";
 }
 function listen() {  // Only while someone looks. The agent sends new numbers every second.
@@ -212,46 +240,64 @@ function listen() {  // Only while someone looks. The agent sends new numbers ev
   else if (!flowLine || flowLine.readyState === 2) { flowLine?.close(); flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { const now = JSON.parse(e.data); for (const k in now) if (now[k][2] === null && flowing[k]) now[k].splice(2, 2, ...flowing[k].slice(2)); flowing = now; showFlow(); }; }
 }
 document.addEventListener("visibilitychange", listen); setInterval(listen, 3000);
+function block(title) { const b = el("div", "", "block"); b.append(el("div", title, "h")); return b; }
 function clientRow(i) {
-  const row = el("div", "", "row"), info = el("div"), use = el("div", "", "use"), c = i.client; row.append(info, use); info.append(el("b", c ? `${c.label || "Máy này"} · chỉ làm client` : i.interface));
-  if (!c) { info.append(el("small", "Không đọc được cài đặt. Xem file log.", "bad")); return row; }
+  const card = el("div", "", "card"), c = i.client;
+  if (!c) { card.append(el("b", i.interface), el("small", "Không đọc được cài đặt. Xem file log.", "bad")); return card; }
+  const act = (words, kind, action, ask) => { const b = el("button", words, kind); b.onclick = () => (!ask || confirm(ask)) && busy(b, "Đang làm…", async () => { await call("client", {interface: i.interface, action}); await load(); }); return b; };
   const [text, cls] = clientStates[c.state] || clientStates.error;
-  info.append(el("small", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : ""), cls), ...(c.message ? [el("small", c.message, "warn")] : []), ...(c.on && c.internet ? [el("small", c.internet, "bad")] : []), el("small", `${i.interface} · IP ${c.address} · Controller ${c.host}:${c.port}${c.dns ? " · DNS " + c.dns : ""}`));
-  const flow = el("small"); flow.dataset.flow = i.interface; info.append(flow);
-  const button = (words, kind, action, ask) => { const b = el("button", words, kind); b.onclick = () => (!ask || confirm(ask)) && busy(b, "Đang làm…", async () => { await call("client", {interface: i.interface, action}); await load(); }); use.append(b); };
-  if (c.state !== "gone" && c.state !== "paused") button(c.on ? "Tắt VPN" : "Bật VPN", c.on ? "" : "main", c.on ? "off" : "on");
-  button(c.open ? "Không cho máy khác vào" : "Cho máy khác vào", "quiet", c.open ? "shut" : "open", c.open ? "" : "Cho các máy trong VPN kết nối tới máy này?\n\nMở tường lửa Windows cho cả dải VPN, ví dụ Remote Desktop và chia sẻ file. Remote Desktop vẫn phải được bật trong Windows, và tài khoản phải có mật khẩu.");
-  if (c.open) info.append(el("small", "Máy trong VPN được kết nối tới máy này", "ok"));
-  const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);
-  button("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa.");
-  if (c.update && c.update.button) {
-    const u = c.update;
-    info.append(el("small", u.state ? ({loading: "Đang tải bản mới…", installing: "Đang cài bản mới…"}[u.state] || "Đang cập nhật…") : `Có bản mới ${u.version}`, "warn"));
-    if (u.text) info.append(el("small", u.text, "warn"));
-    if (!u.state) button("Cập nhật", "", "update");
-  } else if (c.update && c.update.version) {
-    info.append(el("small", `Có bản mới ${c.update.version} (VPS cập nhật trước).`));
+  const top = el("div", "", "top"), pill = el("span", "", "pill" + (cls === "ok" ? "" : " " + cls));
+  pill.append(el("span", "", "dot"), el("span", text + (c.state === "ok" && c.heard !== null ? ` · hỏi VPS ${c.heard} giây trước` : "")));
+  top.append(el("b", `${c.label || "Máy này"} · chỉ làm client`), pill, el("span", "", "grow"));
+  if (c.state !== "gone" && c.state !== "paused") top.append(act(c.on ? "Tắt VPN" : "Bật VPN", c.on ? "" : "main", c.on ? "off" : "on"));
+  card.append(top);
+  if (c.message) card.append(el("small", c.message, "warn"));
+  if (c.on && c.internet) card.append(el("small", c.internet, "bad"));
+
+  const conn = block("Kết nối"), facts = el("dl", "", "facts");
+  const fact = (k, v, vcls) => facts.append(el("dt", k), el("dd", v, vcls));
+  fact("Interface", i.interface); fact("IP trong VPN", c.address); fact("Controller", `${c.host}:${c.port}`);
+  if (c.dns) fact("DNS", c.dns);
+  conn.append(facts);
+  const flow = el("small"); flow.dataset.flow = i.interface; conn.append(flow);
+  if (c.open) conn.append(el("small", "Máy trong VPN được kết nối tới máy này", "ok"));
+  card.append(conn);
+
+  if (c.controller_version || (c.update && (c.update.button || c.update.version)) || c.auto_update_supported) {
+    const ver = block("Phiên bản"), vl = el("div", "", "verline");
+    if (c.controller_version) vl.append(el("span", `Controller đang ở bản ${c.controller_version}`));
+    if (c.update && c.update.button) {
+      const u = c.update; vl.append(el("span", "", "sp"), el("span", u.state ? ({loading: "Đang tải bản mới…", installing: "Đang cài bản mới…"}[u.state] || "Đang cập nhật…") : `Có bản mới ${u.version}`, "warn"));
+      if (!u.state) vl.append(act("Cập nhật", "", "update"));
+      ver.append(vl); if (u.text) ver.append(el("small", u.text, "warn"));
+    } else if (c.update && c.update.version) {
+      vl.append(el("span", "", "sp"), el("span", `Có bản mới ${c.update.version} (VPS cập nhật trước).`)); ver.append(vl);
+    } else ver.append(vl);
+    if (c.auto_update_supported) {
+      const lbl = el("label"); lbl.style.cssText = "display:flex;gap:6px;align-items:center;font-size:14px;color:#c4d3e7;margin:10px 0 0";
+      const box = el("input"); box.type = "checkbox"; box.checked = !!c.auto_update; box.style.cssText = "width:18px;height:18px;flex:none";
+      box.onchange = async () => { box.disabled = true; try { await call("client", {interface: i.interface, action: box.checked ? "auto_on" : "auto_off"}); } finally { await load(); } };
+      lbl.append(box, el("span", "Tự cập nhật khi VPS có bản mới")); ver.append(lbl);
+    }
+    card.append(ver);
   }
-  if (c.auto_update_supported) {
-    const lbl = el("label"), box = el("input"); box.type = "checkbox"; box.checked = !!c.auto_update;
-    box.onchange = async () => { box.disabled = true; try { await call("client", {interface: i.interface, action: box.checked ? "auto_on" : "auto_off"}); } finally { await load(); } };
-    lbl.append(box, el("span", "Tự cập nhật khi VPS có bản mới")); use.append(lbl);
-  }
-  if (c.controller_version) info.append(el("small", `Controller đang ở bản ${c.controller_version}`));
-  const list = el("div"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface;
-  list.append(el("small", `Danh sách kết nối · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`));
+
+  const list = block(`Danh sách kết nối · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`); list.dataset.keep = i.interface;
   const peerTable = el("table", "", "peers");
   for (const p of c.peers) {
     const note = (p.internet ? " · ra Internet qua đây" : "") + (p.near ? " · nối thẳng trong mạng nhà" : "");
     const used = el("td", "", "flow"); used.dataset.flow = `${i.interface} ${p.wg_ip}`;
-    const tr = el("tr"); tr.append(el("td", p.connected ? "●" : "○", p.connected ? "ok" : ""), el("td", p.name, "name"), el("td", p.wg_ip + note), el("td", p.allowed_ips.join(", ")), used); peerTable.append(tr);
+    const cell = el("td"), dot = el("span", "", "peer-dot" + (p.connected ? " connected" : "")); dot.dataset.dot = `${i.interface} ${p.wg_ip}`; cell.append(dot);
+    const tr = el("tr"); tr.append(cell, el("td", p.name, "name"), el("td", p.wg_ip + note), el("td", p.allowed_ips.join(", ")), used); peerTable.append(tr);
   }
   list.append(peerTable);
+  list.append(el("small", "Đèn xám = mất kết nối · xanh = đã kết nối · xanh nháy = đang truyền (nháy nhanh hơn khi tốc độ cao)"));
   if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
-  row.append(list);
+  card.append(list);
+
   if (c.routes) {
-    const rbox = el("div"); rbox.style.gridColumn = "1 / -1"; rbox.dataset.keep = i.interface + "-routes";
-    rbox.append(el("small", "Route thủ công · gửi vài dải IP qua một peer bạn chọn (lưu tại máy, Controller không xóa)"));
+    const rbox = block("Route thủ công"); rbox.dataset.keep = i.interface + "-routes";
+    rbox.append(el("small", "Gửi vài dải IP qua một peer bạn chọn (lưu tại máy, Controller không xóa)"));
     for (const r of c.routes.routes) {
       const dead = r.state === "gone";
       const line = el("small", `${r.network} → ${r.peer}${dead ? " · ⚠ route đang hỏng: peer không còn hoặc đã mất quyền, lưu lượng tới dải này không đi được" : ""}`, dead ? "bad" : "ok");
@@ -259,22 +305,29 @@ function clientRow(i) {
       line.append(" ", del); rbox.append(line);
     }
     if (c.routes.peers.length) {
-      const add = el("div"); add.style.display = "flex"; add.style.gap = "6px"; add.style.flexWrap = "wrap"; add.style.marginTop = "6px";
+      const add = el("div"); add.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px";
       const net = el("input"); net.placeholder = "VD 8.8.8.8 hoặc 1.2.3.0/24";
       const sel = el("select"); for (const p of c.routes.peers) { const o = el("option", `${p.label || p.wg_ip} · ${p.wg_ip}`); o.value = p.key; sel.append(o); }
       const go = el("button", "Thêm route", "quiet"); go.onclick = () => busy(go, "Đang thêm…", async () => { await call("client", {interface: i.interface, action: "route_add", network: net.value, key: sel.value}); net.value = ""; await load(); });
       add.append(net, sel, go); rbox.append(add);
     } else rbox.append(el("small", "Chưa có peer nào để chọn.", "warn"));
-    row.append(rbox);
+    card.append(rbox);
   }
-  {
-    const pbox = el("div"); pbox.style.gridColumn = "1 / -1"; pbox.style.display = "flex"; pbox.style.gap = "6px"; pbox.style.flexWrap = "wrap"; pbox.style.alignItems = "center"; pbox.dataset.keep = i.interface + "-port";
-    pbox.append(el("small", `Port WireGuard của máy này: ${c.listen_port || "tự động"} · đổi tại đây, Controller không ép`));
-    const pin = el("input"); pin.placeholder = "VD 51820, để trống = tự động"; pin.style.maxWidth = "240px";
-    const pgo = el("button", "Đặt port", "quiet"); pgo.onclick = () => busy(pgo, "Đang đặt…", async () => { await call("client", {interface: i.interface, action: "set_port", port: pin.value}); pin.value = ""; await load(); });
-    pbox.append(pin, pgo); row.append(pbox);
-  }
-  return row;
+
+  const use = el("div", "", "use");
+  use.append(act(c.open ? "Không cho máy khác vào" : "Cho máy khác vào", "quiet", c.open ? "shut" : "open", c.open ? "" : "Cho các máy trong VPN kết nối tới máy này?\n\nMở tường lửa Windows cho cả dải VPN, ví dụ Remote Desktop và chia sẻ file. Remote Desktop vẫn phải được bật trong Windows, và tài khoản phải có mật khẩu."));
+  const more = el("details"); more.append(el("summary", "Khác"));
+  const moreUse = el("div", "", "use"); moreUse.style.marginTop = "10px";
+  const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); moreUse.append(turn);
+  moreUse.append(act("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa."));
+  const pwrap = el("div"); pwrap.dataset.keep = i.interface + "-port"; pwrap.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px;width:100%";
+  pwrap.append(el("small", `Port WireGuard của máy này: ${c.listen_port || "tự động"} · đổi tại đây, Controller không ép`));
+  const pin = el("input"); pin.placeholder = "VD 51820, để trống = tự động"; pin.style.maxWidth = "240px";
+  const pgo = el("button", "Đặt port", "quiet"); pgo.onclick = () => busy(pgo, "Đang đặt…", async () => { await call("client", {interface: i.interface, action: "set_port", port: pin.value}); pin.value = ""; await load(); });
+  pwrap.append(pin, pgo); moreUse.append(pwrap);
+  more.append(moreUse); use.append(more);
+  card.append(use);
+  return card;
 }
 for (const r of document.querySelectorAll("[name=way]")) r.onchange = way;
 $("create").onclick = () => busy($("create"), "Đang tạo…", async () => {

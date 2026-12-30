@@ -1,5 +1,13 @@
 # Thay đổi
 
+## 133
+
+> **Tương thích với 132** — chỉ đổi giao diện trang agent, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.
+
+- **Thiết kế lại bố cục trang agent** cho dễ đọc: mỗi máy là một thẻ chia khối — trạng thái (đèn màu) và nút chính ở trên cùng, rồi KẾT NỐI, PHIÊN BẢN, DANH SÁCH KẾT NỐI, ROUTE THỦ CÔNG; các nút ít dùng gom vào "Khác".
+- **Bảng kết nối có đèn LED** như trang thống kê của gateway: xám = mất kết nối, xanh = đã kết nối, xanh nháy = đang truyền dữ liệu.
+- **Đèn nháy theo tốc độ** — truyền càng nhanh đèn nháy càng nhanh; áp cho cả trang agent lẫn trang thống kê gateway.
+
 ## 132
 
 > **Tương thích với 131** — thêm tính năng, không đổi giao thức đồng bộ. Trường và lệnh mới đều được bên cũ bỏ qua: client bản này chạy được với Controller cũ (khi đó chưa tự cập nhật, chưa hiện bản Controller), và client cũ chạy được với Controller bản này.

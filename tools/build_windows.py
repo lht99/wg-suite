@@ -115,7 +115,7 @@ assert count == 1
 text, count = re.subn(r'<p class="wrongSide">.*?</p>\n', '', text)
 assert count == 1
 page.write_bytes(text.encode())
-sub(page, ('i.rules ? "Rule forward và NAT: đủ" : "Rule forward và NAT: đang thiếu, sẽ tự tạo lại"', 'i.rules ? "Chia sẻ Internet: đã bật" : "Chia sẻ Internet: chưa bật được. " + (i.why || "Agent sẽ thử lại.")'),
+sub(page, ('fact("Rule forward/NAT", i.rules ? "Đủ" : "Đang thiếu, sẽ tự tạo lại", i.rules ? "ok" : "warn")', 'fact("Chia sẻ Internet", i.rules ? "Đã bật" : "Chưa bật được. " + (i.why || "Agent sẽ thử lại."), i.rules ? "ok" : "warn")'),
     ('<summary>Tùy chọn: port, keepalive, rule</summary>', '<summary>Tùy chọn: port, keepalive, chia sẻ Internet</summary>'),
     ('Tạo rule forward và NAT cho interface mới. Thiết bị đi được vào mạng LAN của NAS và ra Internet qua NAS.', 'Chia sẻ mạng của máy này. Thiết bị đi được vào mạng LAN và ra Internet qua máy này. Bỏ chọn thì thiết bị chỉ tới được chính máy này.'),
     ('Trong WGDashboard trên NAS, bật interface có sẵn rồi bấm Quét lại', 'Bật tunnel trong ứng dụng WireGuard rồi bấm Quét lại'), ('Đã tạo bằng WGDashboard hoặc wg-quick.', 'Tunnel đang bật trong ứng dụng WireGuard.'))

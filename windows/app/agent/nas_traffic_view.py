@@ -5,6 +5,7 @@ what this machine sent is what the device downloaded.
 """
 from html import escape
 import ipaddress
+import math
 import time
 
 import nas_chain
@@ -64,9 +65,16 @@ def situation(p):
     return '', 'Mất kết nối' if p.get('handshake') else 'Chưa kết nối lần nào'
 
 
+def blink(rate):
+    """Seconds per pulse: faster transfer, faster blink (same formula as nas_manager/nas_console)."""
+    return f'{max(0.3, min(2.0, 2.0 - 0.3 * math.log10(rate))):.2f}' if rate and rate > 0 else '1.20'
+
+
 def indicator(p):
     css, words = situation(p)
-    return f'<span class="peer-dot {css}" title="{words}"></span>'
+    classes = 'peer-dot' + (' connected' if css else '') + (' flow' if css == 'flow' else '')
+    style = f' style="animation-duration:{blink((p.get("rx_bps") or 0) + (p.get("tx_bps") or 0))}s"' if css == 'flow' else ''
+    return f'<span class="{classes}" title="{words}"{style}></span>'
 
 
 def comparison(p):

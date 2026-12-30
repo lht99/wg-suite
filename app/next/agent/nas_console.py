@@ -63,11 +63,13 @@ for(const id of ['live-peers','other-peers'])document.getElementById(id).addEven
 filterPeers();
 let flowing={},flowLine=null,flowOf='';
 const amount=n=>{if(n===null)return '—';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(1)+' '+u[i]};
+const blink=rate=>Math.max(0.3,Math.min(2,2-0.3*Math.log10(rate))).toFixed(2)+'s';  // Faster transfer, faster pulse.
 function showFlow(){  // This machine sent what the device downloaded.
   const box=document.getElementById(document.getElementById('live-peers').hidden?'other-peers':'live-peers');
   for(const tr of box.querySelectorAll('tr[data-on]')){
     const f=flowing[tr.dataset.key];if(!f)continue;const [speed,total]=tr.querySelectorAll('[data-flow]'),put=(td,down,up,after)=>{const s=td.querySelectorAll('span');s[0].textContent='↓ '+down+after;s[1].textContent='↑ '+up+after};
     put(speed,amount(f[3]),amount(f[2]),f[3]===null?'':'/s');speed.classList.toggle('idle',!(f[2]||f[3]));put(total,amount(f[1]),amount(f[0]),'');
+    const dot=tr.querySelector('.peer-dot');if(dot&&tr.dataset.on==='1'){const rate=(f[2]||0)+(f[3]||0);if(rate>0){dot.classList.add('flow');dot.style.animationDuration=blink(rate)}else{dot.classList.remove('flow');dot.style.animationDuration=''}}
   }
 }
 function listen(){  // Only while someone looks. The agent sends new numbers every second.
