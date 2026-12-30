@@ -1,7 +1,7 @@
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NAS Agent</title><link rel="icon" href="data:,"><style>
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#0b1220;color:#e4eaf4;font:16px/1.5 system-ui,sans-serif}
-main{max-width:640px;margin:auto;padding:32px 16px 48px}h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:19px;margin:0 0 6px}
+main{max-width:1120px;margin:auto;padding:32px 18px 48px}h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:19px;margin:0 0 6px}
 p{margin:0 0 14px;color:#aab9ce}#bar{height:5px;border-radius:5px;background:#22344d;margin:18px 0;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#24a07b;transition:width .2s}
 section{background:#131f32;border:1px solid #293950;border-radius:14px;padding:20px}
 label{display:block;font-size:14px;color:#c4d3e7;margin:0 0 14px}label small{display:block;color:#9baac0;margin-top:3px}
@@ -21,7 +21,10 @@ details{margin:0 0 14px}summary{cursor:pointer;color:#91c5ff;font-size:14px;marg
 .row b{font-size:17px}.row small{display:block;color:#aab9ce;overflow-wrap:anywhere}.row .use{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .row .use label{display:flex;gap:6px;align-items:center;margin:0}.row .use input{width:92px;margin:0}.warn{color:#ffd18c}.quiet{border-color:transparent;background:none;color:#aab9ce}
 .head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.head h2{margin:0}@media(max-width:480px){.row{grid-template-columns:1fr}.row .use{justify-content:flex-start}}
-table.peers{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}table.peers td{padding:4px 10px 4px 0;color:#aab9ce;vertical-align:middle;overflow-wrap:anywhere}table.peers td:first-child{width:1em;padding-right:4px;text-align:center}table.peers td.name{color:#e4eaf4;white-space:nowrap}table.peers td.flow{text-align:right;white-space:nowrap}
+table.peers{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px;table-layout:fixed}
+table.peers td{padding:4px 10px 4px 0;color:#aab9ce;vertical-align:middle;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+table.peers td:first-child{width:22px;padding-right:4px;text-align:center}table.peers td.name{color:#e4eaf4;width:22%}table.peers td:nth-child(3){width:auto}table.peers td:nth-child(4){width:18%}table.peers td.flow{width:30%;text-align:right}
+@media(max-width:560px){table.peers,table.peers tbody,table.peers tr,table.peers td{display:block;width:auto!important}table.peers tr{position:relative;padding:8px 0 8px 22px;border-bottom:1px solid #26354a}table.peers tr:last-child{border-bottom:0}table.peers td{padding:1px 0}table.peers td:first-child{position:absolute;left:0;top:9px}table.peers td.name{color:#e4eaf4;font-weight:500}table.peers td.flow{text-align:left;color:#8ea2bd}}
 .peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;flex:none;vertical-align:middle}
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
 .peer-dot.flow{background:#38bdf8;box-shadow:0 0 7px #38bdf880;animation:traffic-pulse 1.2s ease-in-out infinite}
@@ -35,6 +38,7 @@ table.peers{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}ta
 .verline{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;color:#dbe6f5}.verline .sp{flex:1}
 .block small{display:block;font-size:13px;margin-top:6px;overflow-wrap:anywhere;color:#aab9ce}.block small.ok{color:#6ee7a0}.block small.bad{color:#ff9c9c}.block small.warn{color:#ffd18c}.block .facts+small{margin-top:10px}
 .card .use{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.card .use label{display:flex;gap:6px;align-items:center;margin:0}.card .use input{width:auto;max-width:200px}.card details{margin:0}.card .facts dd.ok{color:#6ee7a0}.card .facts dd.warn{color:#ffd18c}
+@media(min-width:760px){.card{grid-template-columns:1fr 1fr;align-items:start}.card>.top,.card>.use,.card>small,.card>.warnbox,.card>details,.card>.wide{grid-column:1/-1}}
 @media(max-width:480px){.facts{grid-template-columns:1fr}.facts dt{margin-top:6px}}
 h3{font-size:15px;margin:14px 0 4px}.copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start;margin:0 0 10px}pre{background:#0e192a;border:1px solid #293950;border-radius:8px;padding:10px 12px;margin:0;font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .option small{display:block;color:#aab9ce;font-size:14px}.ways{grid-template-columns:1fr 1fr;margin-bottom:16px}@media(max-width:560px){.ways{grid-template-columns:1fr}}.warn ol{color:#e4eaf4;list-style:decimal;padding-left:22px;margin-top:6px}.warn li{display:list-item;border:0;padding:2px 0}.warnbox{grid-column:1/-1;border:1px solid #8a6a24;background:#2b2413;border-radius:9px;padding:12px}
@@ -282,7 +286,7 @@ function clientRow(i) {
     card.append(ver);
   }
 
-  const list = block(`Danh sách kết nối · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`); list.dataset.keep = i.interface;
+  const list = block(`Danh sách kết nối · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`); list.dataset.keep = i.interface; list.classList.add("wide");
   const peerTable = el("table", "", "peers");
   for (const p of c.peers) {
     const note = (p.internet ? " · ra Internet qua đây" : "") + (p.near ? " · nối thẳng trong mạng nhà" : "");
@@ -296,7 +300,7 @@ function clientRow(i) {
   card.append(list);
 
   if (c.routes) {
-    const rbox = block("Route thủ công"); rbox.dataset.keep = i.interface + "-routes";
+    const rbox = block("Route thủ công"); rbox.dataset.keep = i.interface + "-routes"; rbox.classList.add("wide");
     rbox.append(el("small", "Gửi vài dải IP qua một peer bạn chọn (lưu tại máy, Controller không xóa)"));
     for (const r of c.routes.routes) {
       const dead = r.state === "gone";

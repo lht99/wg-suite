@@ -1,5 +1,14 @@
 # Thay đổi
 
+## 134
+
+> **Tương thích với 133** — chỉ đổi giao diện, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.
+
+- **Trang agent rộng bằng chế độ gateway** (1120px) và xếp 2 cột trên màn rộng cho dễ nhìn; màn hẹp tự xếp về 1 cột.
+- **Bảng kết nối cố định bề rộng cột** nên số liệu cập nhật mỗi giây không làm nhảy ô; thêm responsive cho nhiều cỡ màn.
+- **Thanh menu gom theo thân trang**, không còn trải sát mép màn hình.
+- **Bỏ ô "Khóa riêng cho từng gateway"** trong Controller (các máy đều đã dùng khóa riêng) cùng endpoint không còn dùng tới.
+
 ## 133
 
 > **Tương thích với 132** — chỉ đổi giao diện trang agent, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.

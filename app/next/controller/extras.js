@@ -44,14 +44,6 @@
     }))); box.replaceChildren(el("p", "Đang tắt. Nên bật nếu trang này mở ra Internet: người biết mật khẩu cũng không vào được."), start);
   }
 
-  function keys(d) {
-    const box = $("ownKeysBox"), rows = d.machines.map(m => el("p", `${m.own ? "✓" : "…"} ${m.label} · ${m.wg_ip}: ${m.own ? "khóa riêng" : m.old ? "khóa chung, cần nâng agent lên bản 113" : "khóa chung"}`, m.own ? "ok" : "warn"));
-    const go = (label, state, question) => act(label, "main", "Đang lưu…", async () => { if (!confirm(question)) return; await call("own-keys", {state}); await draw(true); done("Đã lưu."); });
-    const text = {"": "Các gateway đang dùng chung một khóa đăng ký. Lộ khóa ở một máy thì phải đổi khóa cho mọi máy.", moving: "Agent bản 113 tự nhận khóa riêng ở lần kết nối tới. Máy mới được duyệt cũng nhận khóa riêng.", only: "✓ Khóa đăng ký chung không còn vào được. Xóa một gateway là khóa của nó hết tác dụng."}[d.state];
-    box.replaceChildren(el("p", text, d.state === "only" ? "ok" : ""), ...rows,
-      ...(d.state === "" ? [line(go("Chuyển sang khóa riêng", "moving", "Chuyển các gateway sang khóa riêng?\n\nĐồng bộ không bị ngắt. Sau bước này đừng lùi VPS về bản cũ hơn 113: các gateway đã đổi khóa sẽ phải xin vào lại."))] : []),
-      ...(d.state === "moving" ? [d.ready ? line(go("Ngừng nhận khóa chung", "only", "Ngừng nhận khóa đăng ký chung?\n\nMáy mới phải vào bằng cách gửi yêu cầu và được duyệt ở đây. Nhập tay khóa đăng ký sẽ không dùng được nữa.")) : el("p", "Khi mọi gateway đều có khóa riêng, ở đây có nút ngừng nhận khóa chung.", "hint")] : []));
-  }
 
   function agentCodes(d) {
     const rows = d.machines.map(m => {
@@ -95,10 +87,10 @@
   async function draw(force) {
     const d = await call("extras"), text = JSON.stringify(d); if (!force && text === shown) return;
     const before = shown ? JSON.parse(shown) : {}, changed = name => force || JSON.stringify(d[name]) !== JSON.stringify(before[name]); shown = text;
-    if (changed("backup")) backups(d.backup); if (changed("two_factor")) phone(d.two_factor); if (changed("keys")) keys(d.keys); if (changed("log_days")) logs(d.log_days);
+    if (changed("backup")) backups(d.backup); if (changed("two_factor")) phone(d.two_factor); if (changed("log_days")) logs(d.log_days);
     if (changed("wake")) computers(d.wake); if (changed("agent_otp")) agentCodes(d.agent_otp); if (changed("agent_backups")) agentCopies(d.agent_backups);
   }
-  const typing = () => document.activeElement?.closest("#agentBackupBox,#dailyBox,#phoneBox,#logBox,#wakeBox,#ownKeysBox");
+  const typing = () => document.activeElement?.closest("#agentBackupBox,#dailyBox,#phoneBox,#logBox,#wakeBox");
   setInterval(() => { if (step !== "done" || document.hidden || typing() && Date.now() > watching) return; draw(false).catch(() => {}); }, 5000);
   const first = setInterval(() => { if (step === "done") { clearInterval(first); draw(true).catch(e => fail(e.message)); } }, 100);
 })();

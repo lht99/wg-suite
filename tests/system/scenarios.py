@@ -331,7 +331,6 @@ def daily(folder, windows):
         wait(lambda: 'AA:BB:CC:DD:EE:01' not in front(), 30)
         assert v('/api/log-days', {'days': 30}) and v('/api/backup-now', {}) and v('/api/daily-backup', {'on': True, 'keep': 3})
         v('/api/default-gateway', {'wg_ip': g.ip})
-        assert v('/api/own-keys', {'state': 'only'})['state'] == 'only'
         g.wait_ok()
         port = free_port()
         v('/api/gateway-port', {'wg_ip': g.ip, 'port': str(port)})

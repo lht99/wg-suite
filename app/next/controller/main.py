@@ -35,7 +35,6 @@ import device_limit
 import diagnose
 import gateway_address
 import gateway_host
-import gateway_keys
 import gateway_port
 import host
 import identities
@@ -711,7 +710,7 @@ def extras():
     data = config()
     with peer_issue.one_look():
         return {'log_days': care.log_days(data), 'backup': daily_backup.view(data), 'two_factor': bool(settings.read('settings.json')['auth'].get('totp')),
-                'keys': gateway_keys.view(data), 'wake': wake.view(data), 'agent_otp': agent_password.pages(data), 'agent_backups': agent_backup.view(data)}
+                'wake': wake.view(data), 'agent_otp': agent_password.pages(data), 'agent_backups': agent_backup.view(data)}
 
 
 def set_log_days(form):
@@ -801,16 +800,6 @@ def reset_agent(form):
     result, name = agent_password.reset(config(), ip, key)
     audit('web_action', ip, {'text': 'Đã gửi yêu cầu đặt lại mật khẩu trang agent của %s' % name})
     return result
-
-
-def set_own_keys(form):
-    if form.get('state') == config().get('own_keys', ''):
-        return gateway_keys.view(config())
-    with LOCK:
-        settings.write('settings.json', gateway_keys.choose(config(), form.get('state')))
-        start_children(config())  # Every agent signs in again now, not within the next hour.
-    web_action({'moving': 'Các gateway đang được chuyển sang khóa riêng', 'only': 'Đã ngừng nhận khóa đăng ký chung', '': 'Đã quay lại dùng khóa đăng ký chung'}[form['state']])
-    return gateway_keys.view(config())
 
 
 def wake_machine(form):
@@ -1408,7 +1397,7 @@ WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Contr
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
              '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-host': 'tên DDNS của gateway', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface',
-             '/api/log-days': 'thời hạn nhật ký', '/api/daily-backup': 'tự sao lưu', '/api/backup-now': 'bản sao lưu', '/api/backup-file': 'bản sao lưu tải về', '/api/two-factor': 'đăng nhập hai lớp', '/api/agent-password': 'mật khẩu của agent', '/api/agent-otp': 'yêu cầu hai lớp cho agent', '/api/agent-restore': 'khôi phục agent', '/api/own-keys': 'khóa riêng của gateway', '/api/wake': 'bật máy từ xa', '/api/device-limit': 'hạn dùng của thiết bị'}
+             '/api/log-days': 'thời hạn nhật ký', '/api/daily-backup': 'tự sao lưu', '/api/backup-now': 'bản sao lưu', '/api/backup-file': 'bản sao lưu tải về', '/api/two-factor': 'đăng nhập hai lớp', '/api/agent-password': 'mật khẩu của agent', '/api/agent-otp': 'yêu cầu hai lớp cho agent', '/api/agent-restore': 'khôi phục agent', '/api/wake': 'bật máy từ xa', '/api/device-limit': 'hạn dùng của thiết bị'}
 
 
 def told_settings(before, after):
@@ -1434,7 +1423,7 @@ INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
-                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/own-keys': set_own_keys, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
+                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
 
 
 @functools.lru_cache(None)  # The files of an image do not change while it runs.

@@ -34,14 +34,15 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows Agent</title>
     <style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1220;color:#e4eaf4;font:15px system-ui}
     body{display:flex;flex-direction:column}
-    header{padding:10px 16px;background:#131f32;border-bottom:1px solid #304057;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+    header{background:#131f32;border-bottom:1px solid #304057}
+    header>.bar{max-width:1120px;margin:auto;padding:10px 18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
     strong{margin:0;font-weight:600;white-space:nowrap}
     nav{display:flex;align-items:center;gap:6px;overflow:auto}nav[aria-label="Menu chính"]{margin-left:auto}
     nav a{white-space:nowrap;color:#c4d3e7;text-decoration:none;padding:6px 10px;border:1px solid #304057;border-radius:9px}
     #ports a.active{background:#1d3b63;border-color:#4c79b0}nav a.active{background:#12664f;color:white;border-color:#24876c}
     @media(max-width:820px){nav,nav[aria-label="Menu chính"]{flex-wrap:wrap;overflow:visible;margin-left:0}}
     iframe{border:0;width:100%;flex:1;min-height:0;background:#0b1220}</style></head><body>
-    <header><strong>Windows Agent <small style="font-weight:400;color:#9baac0">bản ''' + escape(version.VERSION.replace('-win', '')) + '''</small></strong>''' + ports + '''<nav aria-label="Menu chính">''' + links + '''</nav></header>''' + notice + '''
+    <header><div class="bar"><strong>Windows Agent <small style="font-weight:400;color:#9baac0">bản ''' + escape(version.VERSION.replace('-win', '')) + '''</small></strong>''' + ports + '''<nav aria-label="Menu chính">''' + links + '''</nav></div></header>''' + notice + '''
     <iframe id="panel" title="Nội dung tab" src="''' + escape(src, quote=True) + '''"></iframe>
     <script>const paths=''' + paths + ''';
     document.querySelectorAll('[data-port]').forEach(a=>{const u=new URL(location.origin);u.port=a.dataset.port;u.pathname=a.dataset.path||'/';a.href=u.href});
