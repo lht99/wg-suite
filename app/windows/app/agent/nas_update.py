@@ -23,7 +23,9 @@ except ImportError:
 
 LIMIT = 32 * 1024 * 1024
 STATUS, LOCK = {'state': '', 'text': ''}, threading.Lock()
-_TRIED = set()  # Versions this process already attempted automatically, so a running agent tries each once.
+RETRY = 900  # Seconds before this process tries the same version automatically again, so a transient download or
+             # staging failure does not block auto-update until the agent restarts.
+_TRIED = {}  # version -> monotonic time when an automatic attempt may happen again (inf: never, a rolled-back one).
 
 
 def supported():
@@ -46,17 +48,29 @@ def set_auto(on):
         flag.touch(exist_ok=True)
 
 
+def _claim(target):
+    """True, and the attempt recorded, if auto-update may try `target` now: never while one is in progress, and no
+    sooner than RETRY seconds after the last automatic attempt at this version, so a transient failure is retried
+    rather than blocking until the agent restarts (a rolled-back version is parked at inf below and never comes back)."""
+    with LOCK:
+        if STATUS['state'] or time.monotonic() < _TRIED.get(target, 0):
+            return False
+        _TRIED[target] = time.monotonic() + RETRY
+        return True
+
+
 def auto(agent, request, log):
-    """Install a newer version from the Controller on its own: Windows only, when turned on, once per version, and
-    never a version that already failed to come up here (service.py rolls a bad version back, so this cannot loop)."""
+    """Install a newer version from the Controller on its own: Windows only, when turned on, no sooner than RETRY
+    seconds between tries of one version, and never a version that already failed to come up here (service.py rolls a
+    bad version back, so this cannot loop)."""
     if windows is None or not auto_enabled() or not newer(agent.CONTROLLER['version']):
         return
     target = str(agent.CONTROLLER['version'])
-    with LOCK:
-        if STATUS['state'] or target in _TRIED:
-            return
-        _TRIED.add(target)
+    if not _claim(target):
+        return
     if windows.failure(store.ROOT, target):
+        with LOCK:
+            _TRIED[target] = float('inf')  # Rolled back before; never retry on its own, a person must look.
         log('Bỏ qua tự cập nhật bản %s: lần trước không lên được, cần xem lại bằng tay.' % target)
         return
     try:
@@ -178,11 +192,11 @@ def client_auto(client, log):
     if windows is None or not auto_enabled() or not client.controller_version or not newer(client.controller_version):
         return
     target = str(client.controller_version)
-    with LOCK:
-        if STATUS['state'] or target in _TRIED:
-            return
-        _TRIED.add(target)
+    if not _claim(target):
+        return
     if windows.failure(store.ROOT, target):
+        with LOCK:
+            _TRIED[target] = float('inf')  # Rolled back before; never retry on its own, a person must look.
         log('Bỏ qua tự cập nhật bản %s: lần trước không lên được, cần xem lại bằng tay.' % target)
         return
     try:

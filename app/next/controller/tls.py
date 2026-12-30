@@ -5,6 +5,7 @@ import ipaddress
 import os
 import ssl
 
+import suite
 from wgenv import STATE
 
 FOLDER = STATE / 'tls'
@@ -32,7 +33,7 @@ def create(address):
     path, temporary = FOLDER / 'self-signed.pem', FOLDER / '.new.pem'
     with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as f:
         f.write(data)
-    os.replace(temporary, path)
+    suite.put_in_place(temporary, path)
     (FOLDER / 'address').write_text(address)
 
 

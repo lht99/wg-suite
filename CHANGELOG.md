@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 136
+
+> **Tương thích với 135** — chỉ gia cố, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.
+
+- **Tự cập nhật bền hơn:** nếu một lần tải/cài gặp trục trặc tạm thời, agent **tự thử lại sau 15 phút** thay vì kẹt tới khi khởi động lại (trước đây phải bấm cập nhật tay). Bản đã từng cài hỏng và tự quay lui thì vẫn bỏ qua để không lặp.
+- **Ghi file an toàn hơn trên Windows:** `tls.py` và `sync_diagnostics.py` dùng cơ chế thử lại khi thay file (chống `PermissionError` lúc antivirus hoặc tiến trình khác đang giữ file).
+
 ## 135
 
 > **Tương thích với 134** — chỉ đổi cách phục vụ trang agent, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.

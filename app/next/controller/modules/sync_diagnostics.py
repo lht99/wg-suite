@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from modules.agent_registration import session_key, session_secret, sign_request, WG_NETWORK
+import suite
 import version
 
 _COMMANDS = {"agent_register_v2", "agent_register_v3", "agent_export_v2", "agent_export_v3"}
@@ -136,7 +137,7 @@ class SyncDiagnostics:
                 temp = f.name
                 json.dump(payload, f, separators=(",", ":"))
             os.chmod(temp, 0o600)
-            os.replace(temp, path)
+            suite.put_in_place(temp, path)
         except OSError:
             self.emit("SYNC_STATUS_WRITE_ERROR")
         finally:
