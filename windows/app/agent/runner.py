@@ -2,6 +2,7 @@
 import base64
 import msvcrt
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
@@ -517,6 +518,33 @@ def wizard_login():
         return login.expected(headers.get("Authorization", ""))
     return accept
 
+def proxy_guide(handler):
+    """Serve /guide, /guide.js and /api/guide from the manager over loopback, so the link stays on this interface's port instead of jumping to the manager port. The manager keeps its CSP nonce in step with the page, so the body and that header are relayed together."""
+    host = os.environ.get("NAS_WEB_BIND", "127.0.0.1")
+    conn = http.client.HTTPConnection("127.0.0.1" if host == "0.0.0.0" else host,
+                                      int(os.environ.get("NAS_MANAGER_PORT") or 0), timeout=10)
+    passed = {name: handler.headers[name] for name in ("Cookie", "Authorization") if handler.headers.get(name)}
+    try:
+        conn.request("GET", handler.path, None, passed)
+        reply = conn.getresponse()
+        status, body = reply.status, reply.read()
+        headers = [(name, reply.headers[name]) for name in
+                   ("Content-Type", "Content-Security-Policy", "X-Frame-Options", "Referrer-Policy")
+                   if reply.headers.get(name)]
+    except (OSError, http.client.HTTPException):
+        status, body = 502, "Trang chính của agent chưa trả lời, thử lại sau vài giây.".encode()
+        headers = [("Content-Type", "text/plain; charset=utf-8")]
+    finally:
+        conn.close()
+    handler.send_response(status)
+    for name, value in headers:
+        handler.send_header(name, value)
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.end_headers()
+    handler.wfile.write(body)
+
 def serve():
     accept = wizard_login() if INSTALLED_BY_WIZARD else legacy_login()
     class Handler(BaseHTTPRequestHandler):
@@ -579,6 +607,8 @@ def serve():
                     self.send_header(name, value)
                 self.end_headers()
                 return self.wfile.write(body)
+            if path in ("/guide", "/guide.js", "/api/guide"):
+                return proxy_guide(self)
             if path == "/settings/routes" and INSTALLED_BY_WIZARD:
                 return nas_manual.respond(self, 200, nas_manual.listing(agent, device_names(), PAUSE_FILE.exists()))
             if path == "/database" and INSTALLED_BY_WIZARD:

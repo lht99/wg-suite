@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 135
+
+> **Tương thích với 134** — chỉ đổi cách phục vụ trang agent, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.
+
+- **Trang "Hướng dẫn" của agent mở ngay trên cùng port** đang xem, không còn nhảy sang port khác. Tiến trình từng interface tự chuyển tiếp `/guide`, `/guide.js`, `/api/guide` từ trang quản lý qua loopback.
+
 ## 134
 
 > **Tương thích với 133** — chỉ đổi giao diện, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.

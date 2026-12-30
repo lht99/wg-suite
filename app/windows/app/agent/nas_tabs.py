@@ -25,7 +25,8 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
         return ('<a data-tab="' + key + '" class="' + ('active' if key == selected else '') + '" href="/?tab=' + key +
                 '">' + escape(label) + '</a>')
     links = ''.join(map(link, tabs))
-    links += ''.join('<a data-port="%d" data-path="/guide" target="_blank" rel="noopener" href="#">Hướng dẫn</a>' % port for _, port, _ in siblings[:1])  # Opens in a new tab so the current page and its login stay.
+    if siblings:  # Only wizard installs have a manager to reach; the guide now lives on this same port, so it does not jump.
+        links += '<a target="_blank" rel="noopener" href="/guide">Hướng dẫn</a>'  # New tab so the current page and its login stay.
     ports = '' if len(siblings) < 2 else ('<nav id="ports" aria-label="Interface">' + ''.join(
         '<a data-port="%d" class="%s" href="#">%s</a>' % (port, 'active' if current else '', escape(name))
         for name, port, current in siblings) + '</nav>')
