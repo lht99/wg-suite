@@ -406,7 +406,8 @@ def wanted_settings(data, form, active, before=None):
     known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
     follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
     return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known,
-                   'vps_failover': bool(chosen) and form.get('failover') is True}  # May move the Internet to the VPS when the direct punch to this gateway dies.
+                   'vps_failover': bool(chosen) and form.get('failover') is True,  # May move the Internet to the VPS when the direct punch to this gateway dies.
+                   'internet_via_vps': bool(chosen) and form.get('via_vps') is True}  # Carry all Internet over the VPS instead of the gateway, by hand.
 
 
 def create(data, form):
@@ -469,6 +470,12 @@ def parts(data, kept, own, active):
         peers.append({'wg_ip': gateway['wg_ip'], 'label': gateway['label'] or gateway.get('machine', ''), 'internet': internet, 'live': bool(gateway['endpoint']), 'public_key': gateway['public_key'], 'endpoint': endpoint,
                       'allowed_ips': kept['through'] if internet else [gateway['wg_ip'] + '/32'] + extra.get(gateway['wg_ip'], []), 'keepalive': 2 if internet else 25,
                       'lan': gateway.get('lan', []), 'lan_port': gateway.get('lan_port', 0)})
+    if kept.get('internet_via_vps'):  # Carry all Internet over the VPS by hand, not through the gateway.
+        for p in peers[1:]:
+            if '0.0.0.0/0' in p['allowed_ips']:
+                p['allowed_ips'] = [n for n in p['allowed_ips'] if n != '0.0.0.0/0']
+                p['internet'] = False
+                peers[0]['allowed_ips'] = peers[0]['allowed_ips'] + ['0.0.0.0/0']
     return kept, once(peers, data['address']), missing
 
 
@@ -521,7 +528,7 @@ def render(data, ip, label, private, kept, own, active, only=None, home=''):
             'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, **({'public_key': public_key(private)} if private else {}),
             'choices': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'needed': g['wg_ip'] in needed, 'taken': g in taken} for g in own], 'settings': {
                 'gateways': [g['wg_ip'] for g in own],
-                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
+                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'failover': bool(given.get('vps_failover')), 'via_vps': bool(given.get('internet_via_vps')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
                 'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn, 'longest': qr.LONGEST}}
 
 
@@ -701,6 +708,7 @@ def listed():
             kept = config.get(row['public_key'], {})
             row['gateway'], row['through'] = kept.get('gateway', ''), [n for n in kept.get('through', ()) if n != kept['gateway'] + '/32']
             row['failover'] = bool(kept.get('vps_failover'))
+            row['via_vps'] = bool(kept.get('internet_via_vps'))
             row['config'], row['managed'], row['paused'] = row['public_key'] in opened, opened.get(row['public_key']) is False, row['public_key'] in stopped
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_api_labels'").fetchone():
             labels = {(r[0], r[1]): r[2] for r in con.execute('SELECT wg_ip,public_key,label FROM admin_api_labels')}

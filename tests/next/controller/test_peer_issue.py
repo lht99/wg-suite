@@ -95,6 +95,19 @@ class IssueTests(unittest.TestCase):
         self.assertFalse(issue.for_machine(DATA, off['wg_ip'], off['public_key'])['failover'])
         self.assertEqual({r['label']: r['failover'] for r in issue.listed()}, {'a': True, 'b': False})
 
+    def test_internet_via_vps_moves_the_default_route_off_the_gateway(self):
+        self.nas()
+        on = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': [], 'via_vps': True})
+        off = issue.create(DATA, {'label': 'b', 'gateway': '10.8.0.3', 'gateways': []})
+        peers = issue.for_machine(DATA, on['wg_ip'], on['public_key'])['peers']
+        vps = next(p for p in peers if p['wg_ip'] == DATA['address'])
+        gw = next(p for p in peers if p['wg_ip'] == '10.8.0.3')
+        self.assertIn('0.0.0.0/0', vps['allowed_ips'])  # the Internet goes through the VPS
+        self.assertNotIn('0.0.0.0/0', gw['allowed_ips'])  # and not through the gateway
+        off_gw = next(p for p in issue.for_machine(DATA, off['wg_ip'], off['public_key'])['peers'] if p['wg_ip'] == '10.8.0.3')
+        self.assertIn('0.0.0.0/0', off_gw['allowed_ips'])  # without the flag it stays on the gateway
+        self.assertEqual({r['label']: r['via_vps'] for r in issue.listed()}, {'a': True, 'b': False})
+
     def test_a_shorter_code_with_some_of_the_gateways(self):
         self.nas()
         with closing(sqlite3.connect(self.path)) as con, con:
@@ -200,14 +213,14 @@ class IssueTests(unittest.TestCase):
         self.nas()
         first = issue.create(DATA, {'label': 'a', 'gateways': []})
         key = issue.listed()[0]['public_key']
-        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': ''})
+        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'failover': False, 'via_vps': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': ''})
         form = {'label': 'b', 'new_ip': '10.8.0.6', 'dns': '192.168.7.7', 'gateway': '10.8.0.3', 'gateway_allowed': '192.168.5.0/24'}
         answer = issue.change(DATA, first['wg_ip'], key, form)
         private = lambda a: a['config'].split('PrivateKey = ')[1].split('\n')[0]
         self.assertEqual((answer['wg_ip'], answer['label'], private(answer)), ('10.8.0.6', 'b', private(first)))
         self.assertEqual(self.wg[key], '10.8.0.6/32')
         self.assertIn('AllowedIPs = 10.8.0.3/32, 192.168.5.0/24, 192.168.7.7/32\n', answer['config'])
-        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
+        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'failover': False, 'via_vps': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
         self.assertEqual(issue.show(DATA, '10.8.0.6', key), answer)
         from modules import gateway_manager
         with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)):

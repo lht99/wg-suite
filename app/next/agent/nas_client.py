@@ -46,6 +46,18 @@ BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunn
 RDP = lambda: {}  # Windows: what the Controller hears about Remote Desktop.
 LET_IN = lambda name, network, on: False  # Windows Firewall: other devices of the VPN may connect to this computer.
 HOST = r'[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?'
+MOST_ROUTES = 50  # Manual routes a client may keep.
+
+
+def route_network(text):
+    """A network a user typed for a manual route, or ValueError with a friendly line."""
+    try:
+        net = ipaddress.ip_network(str(text).strip(), strict=False)
+    except ValueError:
+        raise ValueError('“%s” không phải IP hoặc dải mạng. Ví dụ 11.11.11.11 hoặc 11.11.11.0/24.' % str(text).strip()[:60]) from None
+    if net.version != 4:
+        raise ValueError('Chỉ hỗ trợ IPv4.')
+    return net
 
 
 def checked(config):
@@ -83,7 +95,7 @@ def inside(peer):
 
 
 def text(private, config):
-    lines = ['[Interface]', 'PrivateKey = ' + private, 'Address = %s/32' % config['address'], *(['DNS = ' + config['dns']] if config['dns'] else []), 'MTU = 1420']
+    lines = ['[Interface]', 'PrivateKey = ' + private, 'Address = %s/32' % config['address'], *(['ListenPort = %d' % config['listen']] if config.get('listen') else []), *(['DNS = ' + config['dns']] if config['dns'] else []), 'MTU = 1420']
     for p in config['peers']:
         lines += ['', '[Peer]', 'PublicKey = ' + p['public_key'], 'Endpoint = ' + p['endpoint'], 'AllowedIPs = ' + ', '.join(p['allowed_ips']), 'PersistentKeepalive = %d' % p['keepalive']]
     return '\n'.join(lines) + '\n'
@@ -99,7 +111,7 @@ def covered(some, others):
 
 def needs_restart(old, new):
     """Windows makes routes and DNS when the tunnel starts; everything else can be changed while it runs."""
-    return (old['address'], old['dns']) != (new['address'], new['dns']) or not covered(routes(new), routes(old)) or not covered(routes(old), routes(new))
+    return (old['address'], old['dns'], old.get('listen')) != (new['address'], new['dns'], new.get('listen')) or not covered(routes(new), routes(old)) or not covered(routes(old), routes(new))
 
 
 def commands(name, old, new):
@@ -427,7 +439,35 @@ class Client(threading.Thread):
 
     # --- Failover of the Internet to the VPS when the direct way to the exit gateway dies
     def _effective(self, base):
-        """`base` is the Controller's configuration. While failing over, the Internet ranges move from the exit gateway
+        """`base` is the Controller's configuration; apply any local failover, manual routes and the local WireGuard port
+        on top of it, so a sync from the Controller never erases them."""
+        config = self._with_manual(self._with_failover(base))
+        port = self.data.get('listen_port')
+        return dict(config, listen=port) if port else config
+
+    def _with_manual(self, config):
+        """Add each saved manual route to its chosen peer and take that range off every other peer, so the last peer to
+        ask for a range wins. A route whose peer is not in the configuration (no permission) is left out here and shown
+        as such on the page."""
+        routes = self.data.get('manual') or []
+        present = {p['public_key'] for p in config['peers']}
+        add = {}
+        for r in routes:
+            if r['key'] in present:
+                add.setdefault(r['key'], []).append(r['network'])
+        if not add:
+            return config
+        moving = {n for nets in add.values() for n in nets}
+        peers = []
+        for p in config['peers']:
+            allowed = [n for n in p['allowed_ips'] if n not in moving]
+            if p['public_key'] in add:
+                allowed = list(dict.fromkeys(allowed + add[p['public_key']]))
+            peers.append(dict(p, allowed_ips=allowed) if allowed != p['allowed_ips'] else p)
+        return dict(config, peers=peers)
+
+    def _with_failover(self, base):
+        """While failing over, the Internet ranges move from the exit gateway
         to the VPS peer, and the gateway keeps only its own /32 so the direct punch goes on and can be seen to recover."""
         if not (self.failover and base.get('failover')):
             return base
@@ -448,6 +488,61 @@ class Client(threading.Thread):
         if not base.get('failover') or not any(p['public_key'] == vps_key for p in base['peers']):
             return None
         return next((p for p in base['peers'] if p.get('internet') and '0.0.0.0/0' in p['allowed_ips'] and p['public_key'] != vps_key), None)
+
+    def add_route(self, network, key):
+        """A manual route to one of the peers the Controller gave this computer. A key not among them has no permission;
+        refuse with a line. Saves and re-applies at once."""
+        net = route_network(network)
+        with self.lock:
+            peers = {p['public_key']: p for p in self.base['peers']}
+            if key not in peers:
+                raise ValueError('Máy này không liên lạc với peer đó, hoặc chưa được Controller cho quyền. Chỉ chọn trong các peer đang có.')
+            routes = self.data.get('manual') or []
+            if any(r['network'] == str(net) for r in routes):
+                raise ValueError('Dải %s đã có trong danh sách. Xóa dòng cũ trước nếu muốn đổi peer.' % net)
+            if len(routes) >= MOST_ROUTES:
+                raise ValueError('Tối đa %d route thủ công.' % MOST_ROUTES)
+            if net.overlaps(ipaddress.ip_network(self.base['network'])):
+                raise ValueError('Dải %s trùng với mạng VPN. Các máy trong VPN đã có đường đi sẵn.' % net)
+            self.save(manual=routes + [{'network': str(net), 'key': key, 'wg_ip': peers[key]['wg_ip']}])
+            self.use(self.base)
+            return 'Đã làm: thêm route thủ công %s qua %s' % (net, peers[key]['wg_ip'])
+
+    def remove_route(self, network):
+        with self.lock:
+            routes = self.data.get('manual') or []
+            route = next((r for r in routes if r['network'] == str(network)), None)
+            if route is None:
+                raise ValueError('Route này không còn trong danh sách. Hãy tải lại trang.')
+            self.save(manual=[r for r in routes if r != route])
+            self.use(self.base)
+            return 'Đã làm: xóa route thủ công %s qua %s' % (route['network'], route['wg_ip'])
+
+    def routes_view(self):
+        """For the page: each manual route with where it goes and whether it is in force, plus the peers to choose from."""
+        present = {p['public_key']: p for p in self.base['peers']}
+        rows = [{'network': r['network'], 'wg_ip': r['wg_ip'], 'peer': (present[r['key']]['label'] if present.get(r['key']) and present[r['key']]['label'] else r['wg_ip']),
+                 'state': 'on' if r['key'] in present else 'gone'} for r in (self.data.get('manual') or [])]
+        peers = [{'key': k, 'wg_ip': p['wg_ip'], 'label': p['label']} for k, p in sorted(present.items(), key=lambda i: ipaddress.ip_address(i[1]['wg_ip']))]
+        return {'routes': rows, 'peers': peers}
+
+    def set_listen_port(self, port):
+        """Fix the WireGuard port of this client, or clear it with empty/0 to let WireGuard pick. Only here, never from
+        the Controller. Re-applies at once; the tunnel restarts because the [Interface] changed."""
+        with self.lock:
+            text_value = str(port).strip()
+            if text_value in ('', '0'):
+                value = 0
+            else:
+                try:
+                    value = int(text_value)
+                except ValueError:
+                    raise ValueError('Port phải là số từ 1024 đến 65535.') from None
+                if not 1024 <= value <= 65535:
+                    raise ValueError('Port phải là số từ 1024 đến 65535.')
+            self.save(listen_port=value or None)
+            self.use(self.base)
+            return 'Đã làm: đặt port WireGuard %s' % (value or 'tự động')
 
     def watch(self):
         """Beside the loop: move the Internet to the VPS when the direct way to the exit gateway is proven dead, and back
@@ -552,7 +647,7 @@ class Client(threading.Thread):
             live = {}
         now = time.time()
         return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
-                'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'],
+                'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
                           for p in data['config']['peers']]}

@@ -66,6 +66,19 @@ Log hiện địa chỉ trang web và mã cài đặt. Trang web chỉ mở tron
 
 Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng bộ) và port UDP của WireGuard mà trang hiện ra.
 
+### Bảo vệ web quản trị khi mở ra ngoài (Cloudflare Access)
+
+Trang quản trị mặc định chỉ nghe trong VPS. Có hai cách mở từ xa mà **không** phơi nó ra Internet:
+
+- **Nhanh, tạm thời — SSH tunnel.** Log của Controller đã in sẵn lệnh; chạy trên máy bạn rồi mở `http://localhost:<port>`.
+- **Lâu dài, có đăng nhập — Cloudflare Tunnel + Access.** Đặt một lớp đăng nhập của Cloudflare trước trang, không mở thêm port nào:
+  1. Trên VPS, cài `cloudflared` và đăng nhập: `cloudflared tunnel login`.
+  2. Tạo tunnel: `cloudflared tunnel create wg`, rồi cấu hình `ingress` trỏ tới web cục bộ `http://localhost:18080` (đổi `18080` thành port web trong log nếu khác) và gắn một hostname của bạn, ví dụ `wg.vi-du.com`.
+  3. Chạy tunnel: `cloudflared tunnel run wg` (nên đặt thành dịch vụ để tự chạy lại).
+  4. Trên Cloudflare Zero Trust → **Access → Applications**, thêm ứng dụng self-hosted cho đúng hostname đó, rồi tạo policy chỉ cho email hoặc nhóm của bạn. Ai vào trang cũng phải đăng nhập Cloudflare trước.
+
+Vẫn **không mở** port web ra Internet trên tường lửa; chỉ cần TCP 9555 và port UDP WireGuard như trên. Lớp này cộng thêm với đăng nhập hai lớp sẵn có của trang.
+
 ## Cài trên NAS
 
 Dùng cùng file, đổi `WG_MODE` thành `"agent"` và `volumes` thành thư mục trên NAS, ví dụ `/volume1/docker/wg-suite/state:/state`.

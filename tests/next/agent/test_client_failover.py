@@ -101,5 +101,87 @@ class FailoverTests(unittest.TestCase):
             self.assertTrue(c.failover)
 
 
+class ManualRouteTests(unittest.TestCase):
+    """A manual route a user adds on the client sends a range to a chosen peer; the Controller's sync never erases it."""
+    def a(self):
+        c = a_client()
+        c.save = lambda **ch: c.data.update(ch)
+        return c
+
+    def test_a_route_goes_to_the_chosen_peer_and_off_the_others(self):
+        c = self.a()
+        c.base['peers'][0]['allowed_ips'] = ['10.9.9.0/24', '1.2.3.0/24']  # the Controller gave this range to the VPS
+        c.add_route('1.2.3.0/24', GW)
+        eff = c._effective(c.base)
+        self.assertIn('1.2.3.0/24', ips(eff, GW))
+        self.assertNotIn('1.2.3.0/24', ips(eff, VPS))
+
+    def test_the_route_survives_a_fresh_sync(self):
+        c = self.a()
+        c.add_route('1.2.3.0/24', GW)
+        self.assertIn('1.2.3.0/24', ips(c._effective(base()), GW))  # a new config from the Controller still gets it
+
+    def test_a_peer_without_permission_is_refused(self):
+        c = self.a()
+        with self.assertRaises(ValueError):
+            c.add_route('1.2.3.0/24', 'Z' * 43 + '=')
+
+    def test_the_vpn_range_is_refused(self):
+        c = self.a()
+        with self.assertRaises(ValueError):
+            c.add_route('10.9.9.0/24', GW)
+
+    def test_remove_takes_it_off(self):
+        c = self.a()
+        c.add_route('1.2.3.0/24', GW)
+        c.remove_route('1.2.3.0/24')
+        self.assertNotIn('1.2.3.0/24', ips(c._effective(base()), GW))
+
+    def test_a_route_to_a_vanished_peer_is_held_and_flagged(self):
+        c = self.a()
+        c.data['manual'] = [{'network': '1.2.3.0/24', 'key': GW, 'wg_ip': '10.9.9.2'}]
+        only_vps = base()
+        only_vps['peers'] = only_vps['peers'][:1]
+        c.base = only_vps
+        self.assertNotIn('1.2.3.0/24', ips(c._effective(only_vps), VPS))  # not forced onto another peer
+        self.assertEqual(c.routes_view()['routes'][0]['state'], 'gone')
+
+    def test_the_peer_choices_are_the_current_peers(self):
+        c = self.a()
+        self.assertEqual({p['key'] for p in c.routes_view()['peers']}, {VPS, GW})
+
+
+class PortTests(unittest.TestCase):
+    """The WireGuard port of a client is set here on the machine, never from the Controller."""
+    def a(self):
+        c = a_client()
+        c.save = lambda **ch: c.data.update(ch)
+        return c
+
+    def test_setting_a_port_puts_listenport_in_the_file(self):
+        c = self.a()
+        c.set_listen_port('51820')
+        self.assertIn('ListenPort = 51820', nas_client.text('k', c._effective(c.base)))
+
+    def test_clearing_the_port_removes_it(self):
+        c = self.a()
+        c.set_listen_port('51820')
+        c.set_listen_port('')
+        self.assertNotIn('ListenPort', nas_client.text('k', c._effective(c.base)))
+
+    def test_a_bad_port_is_refused(self):
+        c = self.a()
+        with self.assertRaises(ValueError):
+            c.set_listen_port('80')
+        with self.assertRaises(ValueError):
+            c.set_listen_port('abc')
+
+    def test_a_port_change_needs_a_restart(self):
+        c = self.a()
+        old = c._effective(c.base)
+        c.data['listen_port'] = 51820
+        self.assertTrue(nas_client.needs_restart(old, c._effective(c.base)))
+
+
 if __name__ == '__main__':
     unittest.main()

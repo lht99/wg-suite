@@ -226,7 +226,32 @@ function clientRow(i) {
   const list = el("div"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("small", `Kết nối từng peer · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`));
   for (const p of c.peers) { const line = el("small", `${p.connected ? "●" : "○"} ${p.name} · ${p.wg_ip}${p.internet ? " · ra Internet qua đây" : ""}${p.near ? " · nối thẳng trong mạng nhà" : ""} · dải ${p.allowed_ips.join(", ")}`, p.connected ? "ok" : ""), used = el("span"); used.dataset.flow = `${i.interface} ${p.wg_ip}`; line.append(used); list.append(line); }
   if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
-  row.append(list); return row;
+  row.append(list);
+  if (c.routes) {
+    const rbox = el("div"); rbox.style.gridColumn = "1 / -1"; rbox.dataset.keep = i.interface + "-routes";
+    rbox.append(el("small", "Route thủ công · gửi vài dải IP qua một peer bạn chọn (lưu tại máy, Controller không xóa)"));
+    for (const r of c.routes.routes) {
+      const line = el("small", `${r.network} → ${r.peer}${r.state === "gone" ? " · peer không còn hoặc không có quyền" : ""}`, r.state === "gone" ? "warn" : "ok");
+      const del = el("button", "Xóa", "quiet"); del.onclick = () => busy(del, "Đang xóa…", async () => { await call("client", {interface: i.interface, action: "route_remove", network: r.network}); await load(); });
+      line.append(" ", del); rbox.append(line);
+    }
+    if (c.routes.peers.length) {
+      const add = el("div"); add.style.display = "flex"; add.style.gap = "6px"; add.style.flexWrap = "wrap"; add.style.marginTop = "6px";
+      const net = el("input"); net.placeholder = "VD 8.8.8.8 hoặc 1.2.3.0/24";
+      const sel = el("select"); for (const p of c.routes.peers) { const o = el("option", `${p.label || p.wg_ip} · ${p.wg_ip}`); o.value = p.key; sel.append(o); }
+      const go = el("button", "Thêm route", "quiet"); go.onclick = () => busy(go, "Đang thêm…", async () => { await call("client", {interface: i.interface, action: "route_add", network: net.value, key: sel.value}); net.value = ""; await load(); });
+      add.append(net, sel, go); rbox.append(add);
+    } else rbox.append(el("small", "Chưa có peer nào để chọn.", "warn"));
+    row.append(rbox);
+  }
+  {
+    const pbox = el("div"); pbox.style.gridColumn = "1 / -1"; pbox.style.display = "flex"; pbox.style.gap = "6px"; pbox.style.flexWrap = "wrap"; pbox.style.alignItems = "center"; pbox.dataset.keep = i.interface + "-port";
+    pbox.append(el("small", `Port WireGuard của máy này: ${c.listen_port || "tự động"} · đổi tại đây, Controller không ép`));
+    const pin = el("input"); pin.placeholder = "VD 51820, để trống = tự động"; pin.style.maxWidth = "240px";
+    const pgo = el("button", "Đặt port", "quiet"); pgo.onclick = () => busy(pgo, "Đang đặt…", async () => { await call("client", {interface: i.interface, action: "set_port", port: pin.value}); pin.value = ""; await load(); });
+    pbox.append(pin, pgo); row.append(pbox);
+  }
+  return row;
 }
 for (const r of document.querySelectorAll("[name=way]")) r.onchange = way;
 $("create").onclick = () => busy($("create"), "Đang tạo…", async () => {

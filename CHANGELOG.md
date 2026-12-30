@@ -1,5 +1,15 @@
 # Thay đổi
 
+## 131
+
+> **Tương thích với 130** — thêm tính năng, không đổi giao thức đồng bộ. Agent client bản này chạy được với Controller cũ; riêng tùy chọn "Internet qua VPS" cần Controller bản này.
+
+- **Route thủ công theo IP cho máy chỉ-làm-client.** Trên trang agent, máy client có thể tự thêm route tới một IP/dải qua một gateway đang có, ví dụ để một dịch vụ đi qua đúng nhà. Route **lưu tại máy** nên đồng bộ từ Controller không xóa mất; chỉ chọn được trong các peer Controller đã cấp quyền, chọn peer không có quyền thì báo rõ. Không cho trùng mạng VPN (nên cũng không tự mở full-tunnel qua đường này).
+- **Đổi cổng WireGuard của client, ngay tại agent.** Đặt cổng lắng nghe cố định (1024–65535), hoặc để trống cho WireGuard tự chọn. Chỉ đặt tại máy, Controller không ép cổng này.
+- **Controller: tùy chọn "Luôn đưa Internet qua VPS thay vì gateway".** Bật/tắt tay cho từng thiết bị: toàn bộ Internet (`0.0.0.0/0`) đi qua VPS thay vì qua gateway, kể cả khi gateway vẫn có Internet; mạng nhà sau gateway vẫn đi qua gateway. Khác với tự chuyển khi mất kết nối (failover) — đây là lựa chọn thủ công. Tiện thể sửa luôn: cờ failover nay được giữ đúng khi mở thiết bị ra sửa.
+- **Giới thiệu có mục "Dự án & mã nguồn"** với liên kết tới GitHub và Docker Hub của dự án.
+- **Hướng dẫn bảo vệ web quản trị bằng Cloudflare Access** (ngắn trong app, chi tiết trong README): đặt một lớp đăng nhập trước trang mà không phải mở thêm cổng ra Internet.
+
 ## 130
 
 > **Tương thích với 129** — chỉ sửa hiển thị và luồng cài đặt trên máy Windows/NAS, không đổi giao thức, không phải nâng cả đợt.

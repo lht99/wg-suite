@@ -329,9 +329,15 @@ def client(form):
     """Switch the VPN of this computer on or off, or take it away."""
     name, action = str(form.get('interface') or ''), form.get('action')
     running = nas_client.RUNNING.get(name)
-    if running is None or action not in ('on', 'off', 'remove', 'open', 'shut'):
+    if running is None or action not in ('on', 'off', 'remove', 'open', 'shut', 'route_add', 'route_remove', 'set_port'):
         raise Invalid('Không thấy kết nối này. Hãy tải lại trang.')
     try:
+        if action in ('route_add', 'route_remove'):
+            running.log(running.add_route(form.get('network', ''), form.get('key', '')) if action == 'route_add' else running.remove_route(form.get('network', '')))
+            return {'ok': True}
+        if action == 'set_port':
+            running.log(running.set_listen_port(form.get('port', '')))
+            return {'ok': True}
         if action in ('open', 'shut'):
             running.let_in(action == 'open')
             return {'ok': True}
@@ -347,6 +353,8 @@ def client(form):
             write(dict(data, clients=[c for c in data.get('clients', []) if c != name]))
             nas_client.path_of(name).unlink(missing_ok=True)
             READER.discovered_at = None
+    except ValueError as exc:
+        raise Invalid(str(exc)) from None
     except wg_tunnel.Failed as exc:
         if name not in nas_client.RUNNING:
             nas_client.start(name)
