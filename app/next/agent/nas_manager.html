@@ -21,6 +21,7 @@ details{margin:0 0 14px}summary{cursor:pointer;color:#91c5ff;font-size:14px;marg
 .row b{font-size:17px}.row small{display:block;color:#aab9ce;overflow-wrap:anywhere}.row .use{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .row .use label{display:flex;gap:6px;align-items:center;margin:0}.row .use input{width:92px;margin:0}.warn{color:#ffd18c}.quiet{border-color:transparent;background:none;color:#aab9ce}
 .head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.head h2{margin:0}@media(max-width:480px){.row{grid-template-columns:1fr}.row .use{justify-content:flex-start}}
+table.peers{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}table.peers td{padding:2px 10px 2px 0;color:#aab9ce;vertical-align:top;overflow-wrap:anywhere}table.peers td:first-child{width:1em;padding-right:6px;text-align:center}table.peers td.name{color:#e4eaf4;white-space:nowrap}table.peers td.flow{text-align:right;white-space:nowrap}
 h3{font-size:15px;margin:14px 0 4px}.copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start;margin:0 0 10px}pre{background:#0e192a;border:1px solid #293950;border-radius:8px;padding:10px 12px;margin:0;font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .option small{display:block;color:#aab9ce;font-size:14px}.ways{grid-template-columns:1fr 1fr;margin-bottom:16px}@media(max-width:560px){.ways{grid-template-columns:1fr}}.warn ol{color:#e4eaf4;list-style:decimal;padding-left:22px;margin-top:6px}.warn li{display:list-item;border:0;padding:2px 0}.warnbox{grid-column:1/-1;border:1px solid #8a6a24;background:#2b2413;border-radius:9px;padding:12px}
 
@@ -202,7 +203,7 @@ let flowing = {}, flowLine = null;  // "interface address" -> [received, sent, p
 const pace = n => n === null ? "…" : amount(n) + "/s";
 function showFlow() {
   const sums = {}, write = (key, [down, up, fast, slow], before, total) => { const line = document.querySelector(`[data-flow="${key}"]`); if (line) line.textContent = `${before}Tốc độ ↓ ${pace(fast)} ↑ ${pace(slow)} · ${total} ↓ ${amount(down)} ↑ ${amount(up)}`; };
-  for (const [key, row] of Object.entries(flowing)) { const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, " · ", "Tổng"); }
+  for (const [key, row] of Object.entries(flowing)) { const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, "", "Tổng"); }
   for (const line of document.querySelectorAll("small[data-flow]")) sums[line.dataset.flow] ? write(line.dataset.flow, sums[line.dataset.flow], "", "Tổng từ lúc bật VPN") : line.textContent = "";
 }
 function listen() {  // Only while someone looks. The agent sends new numbers every second.
@@ -223,15 +224,37 @@ function clientRow(i) {
   if (c.open) info.append(el("small", "Máy trong VPN được kết nối tới máy này", "ok"));
   const turn = el("button", "Chuyển sang gateway", "quiet"); turn.onclick = () => turnInto("gateway", i.interface, c.host, c.port); use.append(turn);
   button("Xóa kết nối", "quiet", "remove", "Xóa kết nối VPN này khỏi máy? Muốn dùng lại phải xin VPS duyệt lần nữa.");
-  const list = el("div"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface; list.append(el("small", `Kết nối từng peer · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`));
-  for (const p of c.peers) { const line = el("small", `${p.connected ? "●" : "○"} ${p.name} · ${p.wg_ip}${p.internet ? " · ra Internet qua đây" : ""}${p.near ? " · nối thẳng trong mạng nhà" : ""} · dải ${p.allowed_ips.join(", ")}`, p.connected ? "ok" : ""), used = el("span"); used.dataset.flow = `${i.interface} ${p.wg_ip}`; line.append(used); list.append(line); }
+  if (c.update && c.update.button) {
+    const u = c.update;
+    info.append(el("small", u.state ? ({loading: "Đang tải bản mới…", installing: "Đang cài bản mới…"}[u.state] || "Đang cập nhật…") : `Có bản mới ${u.version}`, "warn"));
+    if (u.text) info.append(el("small", u.text, "warn"));
+    if (!u.state) button("Cập nhật", "", "update");
+  } else if (c.update && c.update.version) {
+    info.append(el("small", `Có bản mới ${c.update.version} (VPS cập nhật trước).`));
+  }
+  if (c.auto_update_supported) {
+    const lbl = el("label"), box = el("input"); box.type = "checkbox"; box.checked = !!c.auto_update;
+    box.onchange = async () => { box.disabled = true; try { await call("client", {interface: i.interface, action: box.checked ? "auto_on" : "auto_off"}); } finally { await load(); } };
+    lbl.append(box, el("span", "Tự cập nhật khi VPS có bản mới")); use.append(lbl);
+  }
+  if (c.controller_version) info.append(el("small", `Controller đang ở bản ${c.controller_version}`));
+  const list = el("div"); list.style.gridColumn = "1 / -1"; list.dataset.keep = i.interface;
+  list.append(el("small", `Danh sách kết nối · ${c.peers.filter(p => p.connected).length}/${c.peers.length} đang bắt tay`));
+  const peerTable = el("table", "", "peers");
+  for (const p of c.peers) {
+    const note = (p.internet ? " · ra Internet qua đây" : "") + (p.near ? " · nối thẳng trong mạng nhà" : "");
+    const used = el("td", "", "flow"); used.dataset.flow = `${i.interface} ${p.wg_ip}`;
+    const tr = el("tr"); tr.append(el("td", p.connected ? "●" : "○", p.connected ? "ok" : ""), el("td", p.name, "name"), el("td", p.wg_ip + note), el("td", p.allowed_ips.join(", ")), used); peerTable.append(tr);
+  }
+  list.append(peerTable);
   if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
   row.append(list);
   if (c.routes) {
     const rbox = el("div"); rbox.style.gridColumn = "1 / -1"; rbox.dataset.keep = i.interface + "-routes";
     rbox.append(el("small", "Route thủ công · gửi vài dải IP qua một peer bạn chọn (lưu tại máy, Controller không xóa)"));
     for (const r of c.routes.routes) {
-      const line = el("small", `${r.network} → ${r.peer}${r.state === "gone" ? " · peer không còn hoặc không có quyền" : ""}`, r.state === "gone" ? "warn" : "ok");
+      const dead = r.state === "gone";
+      const line = el("small", `${r.network} → ${r.peer}${dead ? " · ⚠ route đang hỏng: peer không còn hoặc đã mất quyền, lưu lượng tới dải này không đi được" : ""}`, dead ? "bad" : "ok");
       const del = el("button", "Xóa", "quiet"); del.onclick = () => busy(del, "Đang xóa…", async () => { await call("client", {interface: i.interface, action: "route_remove", network: r.network}); await load(); });
       line.append(" ", del); rbox.append(line);
     }

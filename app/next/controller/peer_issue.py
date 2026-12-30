@@ -20,6 +20,7 @@ from peer_removal import tables
 import qr
 import settings
 from settings import Invalid
+from version import clean as version_clean
 from wg_tunnel import new_key, public_key
 from wgenv import DATA
 
@@ -38,6 +39,30 @@ NAMES = ('Sao Mai', 'Sao Hôm', 'Hải Âu', 'Hải Đăng', 'Bình Minh', 'Hoà
          'Thuyền Buồm', 'La Bàn', 'Cánh Diều', 'Đèn Lồng', 'Đom Đóm', 'San Hô', 'Ngọc Trai', 'Hổ Phách', 'Pha Lê', 'Bầu Trời')
 PAUSED = 'CREATE TABLE IF NOT EXISTS paused_peers (public_key TEXT PRIMARY KEY, since INTEGER NOT NULL)'
 LABELS = 'CREATE TABLE IF NOT EXISTS admin_api_labels (wg_ip TEXT PRIMARY KEY, public_key TEXT NOT NULL, label TEXT NOT NULL)'
+
+
+CLIENT_VERSIONS = 'CREATE TABLE IF NOT EXISTS client_versions (public_key TEXT PRIMARY KEY, version TEXT NOT NULL, seen INTEGER NOT NULL)'
+_CLIENT_VERSION = {}  # public key -> the version last written, so a write happens only on a change.
+
+
+def remember_version(public, raw):
+    """A client-only machine reports its own agent version with each request; keep the latest so the Controller can
+    show it. Written only when it changes, since the report comes again and again."""
+    fresh = version_clean(raw) or ''
+    if not isinstance(public, str) or _CLIENT_VERSION.get(public) == fresh:
+        return
+    with closing(db()) as con, con:
+        con.execute(CLIENT_VERSIONS)
+        if fresh:
+            con.execute('INSERT INTO client_versions VALUES(?,?,?) ON CONFLICT(public_key) DO UPDATE SET version=excluded.version, seen=excluded.seen', (public, fresh, int(time.time())))
+        else:
+            con.execute('DELETE FROM client_versions WHERE public_key=?', (public,))
+    _CLIENT_VERSION[public] = fresh
+
+
+def client_versions(con):
+    """public key -> the agent version a client-only machine last reported."""
+    return {r[0]: r[1] for r in con.execute('SELECT public_key,version FROM client_versions')} if 'client_versions' in tables(con) else {}
 
 
 def rows(con):
@@ -704,7 +729,9 @@ def listed():
         opened = {r[0]: bool(r[1]) for r in con.execute("SELECT public_key,private_key<>'' FROM issued_secrets")} if SECRETS in tables(con) else {}
         stopped = paused(con)
         config = {r[0]: json.loads(r[1]) for r in con.execute('SELECT public_key,settings FROM issued_secrets')} if opened else {}
+        vers = client_versions(con)
         for row in result:
+            row['agent_version'] = vers.get(row['public_key'], '')
             kept = config.get(row['public_key'], {})
             row['gateway'], row['through'] = kept.get('gateway', ''), [n for n in kept.get('through', ()) if n != kept['gateway'] + '/32']
             row['failover'] = bool(kept.get('vps_failover'))

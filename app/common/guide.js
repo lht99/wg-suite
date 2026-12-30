@@ -286,6 +286,12 @@
       card("Agent · NAS", "Xin tham gia và tự tạo interface", "Tự thêm, sửa, gỡ thiết bị theo Controller", "Cho thiết bị vào LAN và ra Internet qua NAS", "Cảnh báo khi tường lửa DSM chặn dải VPN", "Xem đường từ Controller tới Internet", "Quản lý nhiều interface, mỗi interface một Controller", "Dùng được interface có sẵn của WGDashboard"),
       card("Agent · Windows", "Cùng chức năng với NAS, chạy ngầm khi mở máy", "Tự mở port UDP trong Windows Firewall", "Chia sẻ mạng bằng NAT của Windows", "Chế độ chỉ làm client, tự nhận thay đổi", "Đọc cài đặt của agent Windows cũ để thay thế"));
     return [
+      make("Dự án & mã nguồn",
+        p("WG Suite là phần mềm **mã nguồn mở**, giấy phép **MIT**."),
+        list("ul", [
+          lilink("Mã nguồn: ", "github.com/lht99/wg-suite", "https://github.com/lht99/wg-suite"),
+          lilink("Image Docker: ", "hub.docker.com/r/lht99/wg-suite", "https://hub.docker.com/r/lht99/wg-suite"),
+          lilink("Nhà phát triển: lht99 · ", "github.com/lht99", "https://github.com/lht99")])),
       make("WG Suite là gì?", p("Phần mềm quản lý mạng riêng WireGuard gồm một **Controller** trên VPS và các **Agent** trên NAS hoặc máy Windows. Bạn quản lý thiết bị ở một nơi, các agent tự làm theo."), p("Thiết bị nối thẳng tới NAS khi mạng cho phép, nên dữ liệu không phải vòng qua VPS. Chỉ có VPS cũng dùng được, không bắt buộc có NAS.")),
       make("Chức năng", cards),
       make("Hoạt động thế nào?", steps("Bạn tạo thiết bị trên Controller. Controller thêm nó vào WireGuard của VPS và ghi quyền cho từng gateway.", "Agent luôn là bên gọi tới Controller. Agent giữ sẵn một kết nối chờ; khi danh sách đổi, Controller gửi luôn danh sách mới qua đó. Ngoài ra agent tự hỏi lại mỗi 2 giây.", "Agent so danh sách với WireGuard trên máy rồi chỉ sửa phần khác. Peer mà nó không quản lý được giữ nguyên.", "Khi thiết bị đổi mạng, VPS thấy địa chỉ mới và báo cho agent. Hai bên cùng gửi gói tin để mở đường qua router (UDP hole punching).")),
@@ -293,13 +299,7 @@
         warn("Phần mã hóa lúc xin tham gia do dự án tự ghép từ các thuật toán chuẩn và chưa được bên độc lập kiểm định.")),
       make("Dữ liệu nằm ở đâu?", table(["Nơi", "Thư mục", "Có gì"], [["VPS, NAS", "Thư mục gắn vào `/state` trong stack", "Tài khoản, khóa, thiết bị, interface do chương trình tạo"], ["Windows", "`C:\\ProgramData\\WG-Agent`", "Như trên, cùng file log"]]), p("Mất thư mục này là mất khóa và danh sách thiết bị. Trên VPS hãy dùng nút Sao lưu.")),
       make("Giới hạn", points("Chỉ hỗ trợ IPv4.", "Một số nhà mạng hoặc router đổi port theo từng đích, khi đó không nối thẳng được nếu không chuyển tiếp port.", "Chương trình không tự sửa tường lửa DSM và tường lửa của nhà cung cấp VPS.")),
-      make("Phiên bản", p(data.signed ? `Máy này là **${NAMES[data.role]}**, đang chạy bản **${data.version}**.` : `Máy này là **${NAMES[data.role]}**. Đăng nhập để xem phiên bản.`), ...(data.machines?.length ? [table(["Agent", "IP", "Loại", "Phiên bản"], data.machines.map(m => [m.label || "Chưa đặt tên", m.wg_ip, m.machine || "Chưa rõ", m.version.replace("-win", "") || "Chưa rõ"]))] : []), p("Dùng Python, thư viện cryptography, WireGuard và SQLite. Agent liên lạc với Controller của bạn. Cả hai hỏi GitHub và Docker Hub số bản mới nhất, vài giờ một lần, không gửi kèm thông tin nào về hệ thống và không tự tải hay cài gì.")),
-      make("Dự án & mã nguồn",
-        p("WG Suite là phần mềm **mã nguồn mở**, giấy phép **MIT**."),
-        list("ul", [
-          lilink("Mã nguồn: ", "github.com/lht99/wg-suite", "https://github.com/lht99/wg-suite"),
-          lilink("Image Docker: ", "hub.docker.com/r/lht99/wg-suite", "https://hub.docker.com/r/lht99/wg-suite"),
-          lilink("Nhà phát triển: lht99 · ", "github.com/lht99", "https://github.com/lht99")]))
+      make("Phiên bản", p(data.signed ? `Máy này là **${NAMES[data.role]}**, đang chạy bản **${data.version}**.` : `Máy này là **${NAMES[data.role]}**. Đăng nhập để xem phiên bản.`), ...(data.machines?.length ? [table(["Agent", "IP", "Loại", "Phiên bản"], data.machines.map(m => [m.label || "Chưa đặt tên", m.wg_ip, m.machine || "Chưa rõ", m.version.replace("-win", "") || "Chưa rõ"]))] : []), p("Dùng Python, thư viện cryptography, WireGuard và SQLite. Agent liên lạc với Controller của bạn. Cả hai hỏi GitHub và Docker Hub số bản mới nhất, vài giờ một lần, không gửi kèm thông tin nào về hệ thống và không tự tải hay cài gì."))
     ];
   }
 

@@ -1,5 +1,16 @@
 # Thay đổi
 
+## 132
+
+> **Tương thích với 131** — thêm tính năng, không đổi giao thức đồng bộ. Trường và lệnh mới đều được bên cũ bỏ qua: client bản này chạy được với Controller cũ (khi đó chưa tự cập nhật, chưa hiện bản Controller), và client cũ chạy được với Controller bản này.
+
+- **Máy chỉ-làm-client tự cập nhật như gateway.** Client tải gói Windows đã ký từ Controller bằng **khóa riêng của chính nó** (lệnh mới `client_update_v1`, chữ ký buộc từng phần vào câu hỏi). Trang agent có nút **Cập nhật** khi có bản mới và công tắc **Tự cập nhật khi VPS có bản mới**.
+- **Controller hiện phiên bản của máy chỉ-làm-client**, kèm loại máy (Windows/NAS). Máy chỉ dùng config WireGuard sẵn (không cài agent) hiện **"đang dùng wg gốc"**.
+- **Trang client hiện phiên bản Controller** đang chạy.
+- **Trang agent gọn hơn:** gộp tiêu đề và menu trên cùng về một thanh; danh sách kết nối thành bảng nhỏ có đèn báo bắt tay; cảnh báo route thủ công bị hỏng (peer mất quyền) rõ hơn; khi bật "luôn đưa Internet qua VPS" thì mục tự-chuyển-khi-mất-kết-nối được làm mờ vì đã luôn đi qua VPS.
+- **Giới thiệu:** đưa phần "Dự án & mã nguồn" lên đầu trang.
+- **Gia cố bảo mật:** web agent từ chối thẳng request bị trình duyệt đánh dấu cross-site, thêm một lớp trên `X-Setup` và cookie `SameSite=Strict`.
+
 ## 131
 
 > **Tương thích với 130** — thêm tính năng, không đổi giao thức đồng bộ. Agent client bản này chạy được với Controller cũ; riêng tùy chọn "Internet qua VPS" cần Controller bản này.

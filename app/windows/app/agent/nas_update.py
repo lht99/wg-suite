@@ -100,11 +100,12 @@ def part(agent, offset, request):
     return answer
 
 
-def fetch(agent, request):
-    """(version, content), verified as a whole."""
+def _collect(get_part):
+    """(version, content), verified as a whole, from a part-getter get_part(offset) -> answer dict. The same
+    verification for a gateway (session-signed parts) and a client-only machine (client-key-signed parts)."""
     content, first = b'', None
     while first is None or len(content) < first['size']:
-        got = part(agent, len(content), request)
+        got = get_part(len(content))
         first = first or got
         data = base64.b64decode(got['data'])
         if not data or any(got[k] != first[k] for k in ('version', 'size', 'sha256')):
@@ -115,9 +116,15 @@ def fetch(agent, request):
     return first['version'], content
 
 
-def work(agent, request, log):
+def fetch(agent, request):
+    """(version, content) for a gateway agent, verified as a whole."""
+    return _collect(lambda offset: part(agent, offset, request))
+
+
+def _install(fetch_it, log):
+    """Download with fetch_it() -> (version, content), stage it, and leave the swap to service.py on restart."""
     try:
-        version, content = fetch(agent, request)
+        version, content = fetch_it()
         windows.stage(store.ROOT, version, content)
         result = 'installing', 'Đang cài bản %s. Trang sẽ mở lại sau khoảng một phút.' % version
         log('Đã tải bản %s từ Controller, đang cài' % version)
@@ -126,6 +133,15 @@ def work(agent, request, log):
         log('Cập nhật chưa thành công: ' + result[1])
     with LOCK:
         STATUS.update(state=result[0], text=result[1])
+
+
+def work(agent, request, log):
+    _install(lambda: fetch(agent, request), log)
+
+
+def client_work(client, log):
+    """Download the package from a client-only machine's own channel and stage it."""
+    _install(lambda: _collect(client.update_part), log)
 
 
 def start(agent, request, log):
@@ -138,3 +154,39 @@ def start(agent, request, log):
             raise ValueError('Đang cập nhật.')
         STATUS.update(state='loading', text='Đang tải từ Controller…')
     threading.Thread(target=work, args=(agent, request, log), daemon=True).start()
+
+
+def client_start(client, log):
+    """Install a newer version on a client-only machine from its Controller. Like start() but the client fetches
+    with its own key (client.update_part) instead of a gateway session, and compares against client.version (the
+    Controller version it last saw)."""
+    if windows is None:
+        raise ValueError('Máy này cập nhật bằng cách đổi image.')
+    if not newer(client.controller_version):
+        raise ValueError('Controller không có bản mới hơn.')
+    with LOCK:
+        if STATUS['state']:
+            raise ValueError('Đang cập nhật.')
+        STATUS.update(state='loading', text='Đang tải từ Controller…')
+    threading.Thread(target=client_work, args=(client, log), daemon=True).start()
+
+
+def client_auto(client, log):
+    """Auto-update a client-only machine, mirroring auto() for a gateway: Windows only, when turned on, once per
+    version, and never a version that already failed to come up here (service.py rolls a bad version back, so this
+    cannot loop)."""
+    if windows is None or not auto_enabled() or not client.controller_version or not newer(client.controller_version):
+        return
+    target = str(client.controller_version)
+    with LOCK:
+        if STATUS['state'] or target in _TRIED:
+            return
+        _TRIED.add(target)
+    if windows.failure(store.ROOT, target):
+        log('Bỏ qua tự cập nhật bản %s: lần trước không lên được, cần xem lại bằng tay.' % target)
+        return
+    try:
+        client_start(client, log)
+        log('Tự cập nhật lên bản %s từ Controller.' % target)
+    except ValueError:
+        pass

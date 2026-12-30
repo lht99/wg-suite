@@ -5,7 +5,8 @@ const formatTime = value => value ? new Date(value * 1000).toLocaleString("vi-VN
 let peers = [];
 let presence = {};
 // The kind of machine an agent runs on, from the version it reports.
-function agentOf(ip) { const version = lastHealth?.gateways.find(g => g.wg_ip === ip)?.agent_version || ""; return {version: version.replace("-win", ""), machine: version.endsWith("-win") ? "Windows" : version ? "NAS" : ""}; }
+function spell(v) { v = v || ""; return {version: v.replace("-win", ""), machine: v.endsWith("-win") ? "Windows" : v ? "NAS" : ""}; }
+function agentOf(ip) { return spell(lastHealth?.gateways.find(g => g.wg_ip === ip)?.agent_version); }
 // Where the VPS sees an agent: the public address of its router.
 function addressOf(ip) {
   const g = lastHealth?.gateways.find(g => g.wg_ip === ip), at = g?.seen_from, seen = g?.handshake_age_seconds;
@@ -682,7 +683,7 @@ let limits = new Map();  // Public key -> the end of its last day.
 let through = new Map();  // Public key -> {gateway, through} in the configuration of the device.
 let remotes = {};  // Public key -> port of Remote Desktop, where the user of that computer allows it.
 let twins = [];  // Addresses whose configuration seems to be used by two computers.
-let opened = new Set(), managed = new Set(), gone = [];  // Managed: a computer that keeps its own configuration.
+let opened = new Set(), managed = new Set(), gone = [], versions = new Map();  // Managed: a computer that keeps its own configuration. Versions: client-only machines' reported agent version.
 async function vps(path, body) {
   const r = await fetch("/api/" + path, body ? {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
   const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
@@ -715,7 +716,7 @@ async function refresh() {
   peers = list.value.data.peers;
   try {
     if (issued.status === "rejected") throw issued.reason;
-    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; remotes = own.rdp || {}; twins = own.twins || []; limits = new Map(own.peers.filter(p => p.until).map(p => [p.public_key, p.until])); shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
+    const own = issued.value; opened = new Set(own.peers.filter(p => p.config).map(p => p.public_key)); managed = new Set(own.peers.filter(p => p.managed).map(p => p.public_key)); versions = new Map(own.peers.filter(p => p.agent_version).map(p => [p.public_key, p.agent_version])); through = new Map(own.peers.filter(p => p.through?.length).map(p => [p.public_key, p])); gone = own.gone; remotes = own.rdp || {}; twins = own.twins || []; limits = new Map(own.peers.filter(p => p.until).map(p => [p.public_key, p.until])); shares = new Map(own.peers.filter(p => p.share).map(p => [p.public_key, p.share])); locked = new Map(own.peers.filter(p => p.kind === "client").map(p => [p.public_key, p.paused]));
   } catch { opened = new Set(); gone = []; locked = new Map(); }
   $("cleanPeers").hidden = !gone.length; $("cleanPeers").textContent = `Dọn ${gone.length} thiết bị đã xóa`;
   await refreshHealth();
@@ -732,7 +733,7 @@ async function refresh() {
     row.dataset.peer = p.wg_ip; row.dataset.key = p.public_key; row.classList.toggle("paused", Boolean(locked.get(p.public_key)));
     row.dataset.search = `${p.label || ""} ${p.wg_ip}`.toLowerCase();
     const kinds = {client: "Thiết bị", gateway: "Gateway", dual: "Gateway và thiết bị", pending: "Bản ghi chờ"};
-    const who = cell(row, ""); who.append(make("b", "", p.label || (["gateway", "dual"].includes(p.role) ? (agentOf(p.wg_ip).machine || "Gateway") + " chưa đặt tên" : "Chưa đặt tên")), make("small", "", `${p.wg_ip} · ${["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).machine ? `${agentOf(p.wg_ip).machine} · bản ${agentOf(p.wg_ip).version}` : managed.has(p.public_key) ? "Windows, chỉ làm client · tự cập nhật" : kinds[p.role] || p.role}${locked.get(p.public_key) ? " · đang tạm khóa" : p.active || p.role === "pending" ? "" : " · không còn trên WireGuard"}`));
+    const who = cell(row, ""); who.append(make("b", "", p.label || (["gateway", "dual"].includes(p.role) ? (agentOf(p.wg_ip).machine || "Gateway") + " chưa đặt tên" : "Chưa đặt tên")), make("small", "", `${p.wg_ip} · ${["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).machine ? `${agentOf(p.wg_ip).machine} · bản ${agentOf(p.wg_ip).version}` : managed.has(p.public_key) ? `${spell(versions.get(p.public_key)).machine || "Windows"}, chỉ làm client${versions.get(p.public_key) ? " · bản " + spell(versions.get(p.public_key)).version : ""} · tự cập nhật` : p.role === "client" ? "đang dùng wg gốc" : kinds[p.role] || p.role}${locked.get(p.public_key) ? " · đang tạm khóa" : p.active || p.role === "pending" ? "" : " · không còn trên WireGuard"}`));
     if (remotes[p.public_key]) { const at = p.wg_ip + (remotes[p.public_key] === 3389 ? "" : `:${remotes[p.public_key]}`), line = make("small", "state-ok", `Cho phép RDP: ${at}`); line.title = "Người dùng máy này đã bật Remote Desktop cho dải VPN. Mở mstsc và nhập địa chỉ này."; who.append(line); }
     if (twins.includes(p.wg_ip)) who.append(make("small", "shareWarn", "Có thể hai máy đang dùng chung config này"));
     if (limits.has(p.public_key)) { const end = limits.get(p.public_key); who.append(make("small", end * 1000 <= Date.now() ? "shareWarn" : "", end * 1000 <= Date.now() ? "Đã hết hạn dùng" : `Dùng tới hết ${lastDayText(end)}`)); }

@@ -271,6 +271,37 @@ class ClientTests(unittest.TestCase):
         body = {'cmd': 'agent_register_v2', 'wg_ip': ip, 'public_key': key, 'role': 'gateway', 'timestamp': other['timestamp'], 'nonce': 'b' * 32}
         self.assertEqual(self.call(dict(body, signature=nas_client.signed(body, client.data['key'])), 'h', 1)['status'], 'error')
 
+    def test_updates_itself_from_the_controller(self):
+        import base64
+        import hashlib
+        from modules import agent_update
+        client, ip, key = self.join()
+        client.tick()
+        self.assertEqual(client.controller_version, client_config.VERSION)  # It learns the Controller's own software version.
+        blob = b'the-windows-package' * 4096  # Under one part.
+        digest = hashlib.sha256(blob).hexdigest()
+        with patch.object(agent_update, 'package', lambda: (blob, digest)), patch.object(client_config, 'VERSION', '999'):
+            answer = client.update_part(0)
+            self.assertEqual((answer['version'], answer['size'], answer['sha256']), ('999', len(blob), digest))
+            self.assertEqual(base64.b64decode(answer['data']), blob)
+            version, content = nas_client.nas_update._collect(client.update_part)  # The whole download assembles and verifies.
+            self.assertEqual((version, content), ('999', blob))
+            good = self.call  # A package with the wrong signature is refused.
+            client.request = lambda *a, **k: dict(good(*a, **k), mac='0' * 64)
+            with self.assertRaises(nas_client.nas_update.Failed):
+                client.update_part(0)
+
+    def test_the_controller_learns_the_client_version(self):
+        client, ip, key = self.join()
+        client.tick()  # Each report carries the client's own agent version.
+        row = next(r for r in issue.listed() if r['public_key'] == key)
+        self.assertEqual(row['agent_version'], nas_client.VERSION)
+
+    def test_an_update_request_without_the_right_key_is_refused(self):
+        client, ip, key = self.join()
+        body = {'cmd': 'client_update_v1', 'public_key': NAS, 'timestamp': int(nas_client.time.time()), 'nonce': 'd' * 32, 'package': 'windows', 'offset': 0}
+        self.assertEqual(self.call(dict(body, signature='0' * 64), 'h', 1)['status'], 'error')
+
     def test_is_told_at_once(self):
         client, ip, key = self.join(gateway='10.8.0.2')
         self.assertEqual(client.news(), 1)  # Nothing is known yet.

@@ -27,12 +27,14 @@ import nas_install
 import nas_password
 import nas_wake
 import nas_pair
+import nas_update
 from flow import transfer
 from nas_interfaces import READER
 import store
 import suite
 import wg_tunnel
 from modules.wg_dump import dump
+from version import VERSION, newer
 
 AVAILABLE = os.name == 'nt'
 FILE = 'client.json'
@@ -197,6 +199,7 @@ class Client(threading.Thread):
         self.state, self.message, self.heard, self.failures = self.data.get('held') or 'starting', '', 0, 0
         self.using = ''  # The configuration that runs now, as the Controller calls it.
         self.version = ''  # Of the last answer.
+        self.controller_version = ''  # The Controller's own software version, for the update check.
         self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
         self.base = self.data['config']  # The configuration as the Controller gave it, before any local failover.
@@ -274,7 +277,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': 'vps' if self.failover else '', 'exit_why': self.failover_why, 'page': {**nas_password.report(), **RDP()}}
+        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': 'vps' if self.failover else '', 'exit_why': self.failover_why, 'agent_version': VERSION, 'page': {**nas_password.report(), **RDP()}}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, secret=self.data['key'], label=body['public_key'], **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
@@ -347,6 +350,7 @@ class Client(threading.Thread):
                 if line:
                     self.log(line)
             self.version = str(answer.get('version') or '')[:64] if tunnel else ''
+            self.controller_version = str(answer.get('controller_version') or '')[:16] if tunnel else ''
             self.take(answer)
 
     def news(self):
@@ -363,6 +367,23 @@ class Client(threading.Thread):
             self.wake.set()
             return 1  # Until the answer was taken; then the next question names it.
         return 0.05
+
+    def update_part(self, offset):
+        """One signed part of the Windows package from the Controller, verified. Authenticated with this computer's
+        own key, exactly like asking for its configuration. Raises nas_update.Failed on any trouble."""
+        key, host = self.data['key'], self.data.get('vps_ip') or self.data['host']
+        body = {'cmd': 'client_update_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()),
+                'nonce': secrets.token_hex(16), 'package': 'windows', 'offset': offset, 'version': self.controller_version}
+        reply = self.request(dict(body, signature=signed(body, key)), host, self.data['port'], 60, secret=key, label=body['public_key'])
+        if not isinstance(reply, dict) or reply.get('status') != 'ok':
+            raise nas_update.Failed('Controller không gửi được gói cập nhật.')
+        answer = {k: reply.get(k) for k in ('version', 'size', 'sha256', 'offset', 'data')}
+        good = signed({'protocol': 'client-update-v1', 'nonce': body['nonce'], 'answer': answer}, key)
+        if not hmac.compare_digest(str(reply.get('mac')).encode(), good.encode()):
+            raise nas_update.Failed('Gói cập nhật không đúng chữ ký của Controller.')
+        if type(answer['size']) is not int or not 0 < answer['size'] <= nas_update.LIMIT or answer['offset'] != offset or not newer(str(answer['version'] or '')):
+            raise nas_update.Failed('Controller không có bản mới hơn.')
+        return answer
 
     def nearby(self, now=time.monotonic):
         """At home the gateway is in the same LAN. Many routers do not lead back to their own public address, so the
@@ -607,6 +628,10 @@ class Client(threading.Thread):
                 self.tick()
                 said = ''
                 self.look()
+                try:
+                    nas_update.client_auto(self, self.log)
+                except Exception as exc:  # Auto-update must never stop the loop.
+                    print('CLIENT AUTOUPDATE ERROR', type(exc).__name__, flush=True)
                 with self.lock:
                     self.nearby()
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
@@ -648,6 +673,7 @@ class Client(threading.Thread):
         now = time.time()
         return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
+                'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'controller_version': self.controller_version,
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
                            'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
                           for p in data['config']['peers']]}

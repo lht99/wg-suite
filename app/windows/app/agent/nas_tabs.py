@@ -33,10 +33,13 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
     return ('''<!doctype html><html lang="vi"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows Agent</title>
     <style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1220;color:#e4eaf4;font:15px system-ui}
-    body{display:flex;flex-direction:column}header{padding:12px 16px;background:#131f32;border-bottom:1px solid #304057}
-    strong{display:block;margin-bottom:8px}nav{display:flex;align-items:center;gap:6px;overflow:auto}@media(max-width:820px){nav{flex-wrap:wrap;overflow:visible}}
+    body{display:flex;flex-direction:column}
+    header{padding:10px 16px;background:#131f32;border-bottom:1px solid #304057;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+    strong{margin:0;font-weight:600;white-space:nowrap}
+    nav{display:flex;align-items:center;gap:6px;overflow:auto}nav[aria-label="Menu chính"]{margin-left:auto}
     nav a{white-space:nowrap;color:#c4d3e7;text-decoration:none;padding:6px 10px;border:1px solid #304057;border-radius:9px}
-    #ports{margin-bottom:8px}#ports a.active{background:#1d3b63;border-color:#4c79b0}nav a.active{background:#12664f;color:white;border-color:#24876c}
+    #ports a.active{background:#1d3b63;border-color:#4c79b0}nav a.active{background:#12664f;color:white;border-color:#24876c}
+    @media(max-width:820px){nav,nav[aria-label="Menu chính"]{flex-wrap:wrap;overflow:visible;margin-left:0}}
     iframe{border:0;width:100%;flex:1;min-height:0;background:#0b1220}</style></head><body>
     <header><strong>Windows Agent <small style="font-weight:400;color:#9baac0">bản ''' + escape(version.VERSION.replace('-win', '')) + '''</small></strong>''' + ports + '''<nav aria-label="Menu chính">''' + links + '''</nav></header>''' + notice + '''
     <iframe id="panel" title="Nội dung tab" src="''' + escape(src, quote=True) + '''"></iframe>

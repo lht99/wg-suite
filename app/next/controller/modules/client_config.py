@@ -4,6 +4,7 @@ Such a computer never gets the registration key of the agents. Its own key is ma
 public key, so it can ask for its own configuration and nothing else. The answer says so as well when the
 device was locked or deleted, or when the Controller moved to another VPS.
 """
+import base64
 from contextlib import closing
 import hashlib
 import hmac
@@ -14,11 +15,12 @@ import time
 import agent_password
 from gateway_keys import client_key
 import mover
-from modules import agent_wait
+from modules import agent_wait, agent_update
 from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
 import settings
+from version import VERSION
 
 
 _INTERNET = {}  # public key -> what that computer said about its way to the Internet
@@ -74,6 +76,7 @@ def described(public):
         c = answer['config']
         answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
     answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
+    answer['controller_version'] = VERSION  # The Controller's own software version, so a client knows when to update. Added after the hash so the hash does not churn on a version bump.
     return answer
 
 
@@ -124,6 +127,10 @@ def client_config(req):
         return REFUSED
     public, key = who
     try:
+        peer_issue.remember_version(public, req.get('agent_version'))
+    except Exception as exc:  # The next report says it again.
+        print('CLIENT VERSION ERROR', type(exc).__name__, flush=True)
+    try:
         agent_password.heard(public, req.get('page'))
     except Exception as exc:  # The next question says it again.
         print('CLIENT PASSWORD ERROR', type(exc).__name__, flush=True)
@@ -133,3 +140,24 @@ def client_config(req):
     except Exception as exc:  # A line in the log must never stop the answer.
         print('CLIENT LOG ERROR', type(exc).__name__, flush=True)
     return {'status': 'ok', 'answer': answer, 'mac': sign_request({'protocol': 'client-config-v1', 'nonce': nonce, 'answer': answer}, key)}
+
+
+def client_update(req):
+    """A Windows client fetches the current Windows package from the Controller, in signed parts, using its own
+    client key — the same proof as client_config. The MAC over {protocol, nonce, answer} ties each part to the
+    question, so nobody in between can put another program in its place. A NAS or an agent-less device updates
+    another way, and is never served here."""
+    who = authentic(req, 'client-update')
+    if who is None:
+        return REFUSED
+    public, key = who
+    offset = req.get('offset')
+    if req.get('package') != 'windows' or type(offset) is not int or offset < 0:
+        return REFUSED
+    try:
+        content, digest = agent_update.package()
+    except (OSError, ValueError):
+        return {'status': 'error', 'message': 'package unavailable'}
+    answer = {'version': VERSION, 'size': len(content), 'sha256': digest, 'offset': offset,
+              'data': base64.b64encode(content[offset:offset + agent_update.PART]).decode()}
+    return {'status': 'ok', **answer, 'mac': sign_request({'protocol': 'client-update-v1', 'nonce': req['nonce'], 'answer': answer}, key)}

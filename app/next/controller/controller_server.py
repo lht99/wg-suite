@@ -21,7 +21,7 @@ from modules.agent_registration import agent_export, agent_export_v3, agent_regi
 from modules.agent_sync_ack import forget, handle_ack
 from modules.agent_update import agent_update
 from modules.agent_wait import agent_wait
-from modules.client_config import client_config, client_wait
+from modules.client_config import client_config, client_update, client_wait
 from modules.gateway_db import init_db
 from modules.sync_diagnostics import SyncDiagnostics
 
@@ -43,7 +43,7 @@ MAX_PER_SOURCE = _limit('WG_SYNC_MAX_PER_SOURCE', 64, 8)
 BUSY = b'{"status":"error","message":"too many connections from your network"}\n'
 COMMANDS = {
     'agent_register_v2': agent_register, 'agent_register_v3': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
-    'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
+    'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'client_update_v1': client_update, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
 }
 STATS, STATS_LOCK = SyncDiagnostics(log), threading.Lock()
 # Commands that must be encrypted from 126. move_v1 is the Controller-to-Controller migration channel (its own

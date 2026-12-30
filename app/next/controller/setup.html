@@ -413,9 +413,17 @@ function gatewayChanged() {
   $("failoverBox").hidden = !viaGw;
   $("viaVpsBox").hidden = !viaGw;
   if (viaGw && !editing && !failoverTouched) $("peer_failover").checked = true;  // Suggest it for a new NAT-gateway exit.
+  reflectViaVps();
+}
+function reflectViaVps() {  // Always-via-VPS already sends all Internet through the VPS, so auto-failover is moot then.
+  const always = $("peer_via_vps").checked && !$("viaVpsBox").hidden;
+  $("peer_failover").disabled = always;
+  $("failoverBox").style.opacity = always ? ".55" : "";
+  $("failoverBox").title = always ? "Đang luôn đưa Internet qua VPS nên không cần tự chuyển khi mất kết nối." : "";
 }
 $("peer_relay").onchange = $("peer_gateway").onchange = $("peer_mode").onchange = $("peer_through").oninput = gatewayChanged;
 $("peer_failover").onchange = () => { failoverTouched = true; };
+$("peer_via_vps").onchange = reflectViaVps;
 async function issued() {
   const d = await call("issued"); $("peer_ip").value = d.free; $("peer_ip").dataset.free = d.free; if (!$("peer_allowed").value) $("peer_allowed").value = d.network;
   const before = $("peer_gateway").value, first = !$("peer_gateway").options.length; nas = d.gateways; defaultGateway = d.default; internet = d.internet; network = d.network; if (!modeSet) { modeSet = true; $("peer_mode").value = internet ? "all" : "vpn"; }

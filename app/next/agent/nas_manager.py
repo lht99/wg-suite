@@ -24,6 +24,7 @@ import nas_join
 import nas_pair
 import nas_password
 import nas_rdp
+import nas_update
 from nas_interfaces import READER
 import flow
 import qr
@@ -329,7 +330,7 @@ def client(form):
     """Switch the VPN of this computer on or off, or take it away."""
     name, action = str(form.get('interface') or ''), form.get('action')
     running = nas_client.RUNNING.get(name)
-    if running is None or action not in ('on', 'off', 'remove', 'open', 'shut', 'route_add', 'route_remove', 'set_port'):
+    if running is None or action not in ('on', 'off', 'remove', 'open', 'shut', 'route_add', 'route_remove', 'set_port', 'update', 'auto_on', 'auto_off'):
         raise Invalid('Không thấy kết nối này. Hãy tải lại trang.')
     try:
         if action in ('route_add', 'route_remove'):
@@ -337,6 +338,13 @@ def client(form):
             return {'ok': True}
         if action == 'set_port':
             running.log(running.set_listen_port(form.get('port', '')))
+            return {'ok': True}
+        if action == 'update':
+            nas_update.client_start(running, running.log)
+            return {'ok': True}
+        if action in ('auto_on', 'auto_off'):
+            nas_update.set_auto(action == 'auto_on')
+            running.log('Đã %s tự cập nhật' % ('bật' if action == 'auto_on' else 'tắt'))
             return {'ok': True}
         if action in ('open', 'shut'):
             running.let_in(action == 'open')
@@ -743,8 +751,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'error': 'Không tìm thấy'})
 
     def do_POST(self):
-        # A custom header cannot be sent by a form or another site without a CORS preflight.
-        if self.headers.get('X-Setup') != '1':
+        # A custom header cannot be sent by a form or another site without a CORS preflight; a browser that marks the
+        # request cross-site is refused outright as well. Both on top of the SameSite=Strict cookie.
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site' or self.headers.get('X-Setup') != '1':
             return self.reply(403, {'error': 'Yêu cầu không hợp lệ'})
         size = self.headers.get('Content-Length', '0')
         if not size.isdigit() or int(size) > 4096:
