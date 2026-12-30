@@ -14,9 +14,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import tarfile
 import tempfile
+import time
 
 from modules import gateway_db
 import peer_issue
@@ -165,7 +167,8 @@ def database(files, base, target):
     """A checked copy, also when the archive was made while the Controller was running."""
     if base + DATABASE not in files:
         raise Invalid('Trong bản sao lưu không có data/gateway.db.')
-    with tempfile.TemporaryDirectory() as folder:
+    folder = tempfile.mkdtemp()
+    try:
         for part in ('', '-wal', '-journal'):
             if base + DATABASE + part in files:
                 (Path(folder) / ('gateway.db' + part)).write_bytes(files[base + DATABASE + part])
@@ -180,6 +183,13 @@ def database(files, base, target):
                 count = len(known)
         except sqlite3.Error:
             raise Invalid('Database trong bản sao lưu không đọc được. Hãy dừng container trên VPS cũ rồi nén lại.') from None
+    finally:
+        for _ in range(100 if os.name == 'nt' else 1):  # Windows can hold the just-closed sqlite file a moment.
+            try:
+                shutil.rmtree(folder)
+                break
+            except OSError:
+                time.sleep(0.01)
     reason = gateway_db.problem(target)
     if reason:
         raise Invalid('Database trong bản sao lưu không dùng được: ' + reason)

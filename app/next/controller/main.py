@@ -404,7 +404,7 @@ def copy_database():
         if reason:
             raise Invalid('Bản sao database không dùng được: ' + reason)
         os.chmod(temporary, 0o600)
-        os.replace(temporary, DB)
+        suite.put_in_place(temporary, DB)
     finally:
         temporary.unlink(missing_ok=True)
     for name in ('gateway_cli_keys.json', 'controller-agent-acks.json'):
@@ -424,7 +424,7 @@ def install(form):
             raise Invalid('Hãy xác nhận việc mở web ra Internet.')
         DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
         if DB.exists():  # Left by an earlier installation in this folder.
-            os.replace(DB, DATA / ('gateway.db.before-install-%d' % time.time()))
+            suite.put_in_place(DB, DATA / ('gateway.db.before-install-%d' % time.time()))
         if form.get('import') is True:
             copy_database()
         gateway_db.init_db()

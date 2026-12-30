@@ -52,7 +52,7 @@ def write_file(path, content):
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(name, path)
+        suite.put_in_place(name, path)
     except BaseException:
         os.unlink(name)
         raise
