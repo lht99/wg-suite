@@ -617,9 +617,12 @@ class Join:
             raise ValueError('VPS trả về cấu hình không hợp lệ: %s. Sửa thiết bị này trên Controller, hoặc xóa nó rồi gửi lại yêu cầu.' % reason) from None
         undo, path, made = self.free(), None, False
         try:
-            for other, net in wg_tunnel.networks_in_use():
-                if net.overlaps(ipaddress.ip_network(config['network'])):
-                    raise ValueError('Tunnel %s đang dùng dải %s của VPN này. Tắt nó rồi gửi lại yêu cầu.' % (other, net))
+            network = ipaddress.ip_network(config['network'])
+            clash = next(((o, n) for o, n in wg_tunnel.networks_in_use() if n.overlaps(network)), None)
+            if clash and wg_tunnel.free_overlap(network):  # Clear a WireGuard leftover from a removed tunnel, then look again.
+                clash = next(((o, n) for o, n in wg_tunnel.networks_in_use() if n.overlaps(network)), None)
+            if clash:
+                raise ValueError('Tunnel %s đang dùng dải %s của VPN này. Tắt (Deactivate) nó rồi gửi lại yêu cầu. Nếu đã tắt rồi, khởi động lại máy để xóa dấu vết cũ.' % (clash[0], clash[1]))
             taken = set(wg_tunnel.interfaces()) | set(wg_tunnel.saved(store.ROOT))
             name = next(n for n in wg_tunnel.NAMES if n not in taken)
             path, folder = store.ROOT / wg_tunnel.FOLDER / (name + '.conf'), store.ROOT / name

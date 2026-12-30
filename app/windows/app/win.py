@@ -54,6 +54,18 @@ def stopped(name):
     return shown.returncode != 0 or bool(re.search(r':\s+1\s', shown.stdout))
 
 
+def clear(name):
+    """Remove a WireGuard leftover that is not a live tunnel: a stopped tunnel service and its adapter, so its VPN
+    range is freed without a reboot. Never touches a running tunnel. Returns True when the name no longer holds an
+    address afterwards; a pure ghost adapter with no service needs a reboot, and then this returns False."""
+    if name in running():
+        return False  # A live tunnel: never touch it.
+    if service_exists(name):
+        text_of([WIREGUARD / 'wireguard.exe', '/uninstalltunnelservice', name])
+        wait_for(lambda: not service_exists(name))
+    return not win_adapters.addresses().get(name)
+
+
 def repoint(name, old, new):
     """Give the service of a tunnel another file. It is read at its next start; the running tunnel is not touched."""
     import winreg

@@ -1,5 +1,14 @@
 # Thay đổi
 
+## 130
+
+> **Tương thích với 129** — chỉ sửa hiển thị và luồng cài đặt trên máy Windows/NAS, không đổi giao thức, không phải nâng cả đợt.
+
+- **Trang máy chỉ-làm-client không còn báo nhầm "chưa kết nối Controller".** Kiểm tra nhanh trước đây chỉ tính interface có cổng lắng nghe (kiểu gateway) nên bỏ sót interface kiểu client (nối ra VPS, không mở cổng), báo đỏ dù máy vẫn đang đồng bộ. Nay nhận đúng interface client và hiện trạng thái thật (đang đồng bộ / đang kết nối / đã tắt VPN…).
+- **Trang client hiện đèn kết nối từng peer.** Danh sách peer (VPS, gateway, và peer đang liên lạc) hiện thẳng ra kèm đèn bắt tay và tốc độ trực tiếp, thay vì giấu trong mục thu gọn — giống trang Tổng quan của gateway.
+- **Tự dọn dấu vết tunnel cũ khi cài, khỏi phải khởi động lại.** Khi dải VPN trùng với một card WireGuard **mồ côi** (tunnel đã gỡ nhưng còn sót địa chỉ), agent tự gỡ dịch vụ sót và giải phóng dải rồi cài tiếp. Tunnel **đang chạy** thì không đụng tới (vẫn báo bạn tự Deactivate). Trường hợp card ma không còn dịch vụ, thông báo nói rõ cần khởi động lại.
+- **Cài đặt Windows: hết treo im lặng + có log cạnh Install.cmd.** Lúc chờ agent khởi động, cửa sổ cài **in dần log của agent** nên thấy ngay đang làm gì (hoặc vướng ở đâu) thay vì đứng im ~30 giây. File log cài đặt nay nằm **ngay thư mục chứa Install.cmd** (`install-log.txt`), không phải đi tìm trong %TEMP%.
+
 ## 129
 
 > **Tương thích với 128** — chỉ cần nâng bình thường, không phải nâng cả đợt hay kết nạp lại. Chỉ thêm trường tùy chọn và không đổi nghĩa lệnh cũ; agent 129 chạy với Controller 128 (coi như chưa có quyền failover) và ngược lại.

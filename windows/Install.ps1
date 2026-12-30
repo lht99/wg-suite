@@ -38,8 +38,8 @@ $WireGuard = Join-Path $env:ProgramFiles 'WireGuard'
 
 $Step = 'kiểm tra máy'
 function Say([string]$text) { $script:Step = $text; Write-Host $text -ForegroundColor Cyan }
-$InstallLog = Join-Path $env:TEMP 'wg-agent-install.log'
-try { Start-Transcript -LiteralPath $InstallLog -Force | Out-Null } catch { }
+$InstallLog = Join-Path $PSScriptRoot 'install-log.txt'
+try { Start-Transcript -LiteralPath $InstallLog -Force | Out-Null } catch { $InstallLog = Join-Path $env:TEMP 'wg-agent-install.log'; try { Start-Transcript -LiteralPath $InstallLog -Force | Out-Null } catch { } }
 trap {
     Write-Host ''
     Write-Host "CHƯA CÀI XONG, dừng ở bước: $Step" -ForegroundColor Red
@@ -118,8 +118,10 @@ $log = Join-Path $Data 'logs\agent.log'
 
 Say 'Đang khởi động…'
 $url = "http://127.0.0.1:$Port/"
+$shown = 0
 for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Milliseconds 500
+    if (Test-Path -LiteralPath $log) { $lines = @(Get-Content -LiteralPath $log -Encoding UTF8 -ErrorAction SilentlyContinue); if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] | ForEach-Object { Write-Host ('    ' + $_) -ForegroundColor DarkGray }; $shown = $lines.Count } }
     try { if ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($url + 'ready')).StatusCode -eq 200) { $ready = $true; break } } catch { }
 }
 if (-not $ready) {
@@ -152,5 +154,6 @@ if ($new) {
 } else { Write-Host 'Đăng nhập bằng tài khoản đã tạo trên máy này.' }
 if ($shortcut) { Write-Host 'Những lần sau, bấm biểu tượng WG Agent trên desktop.' }
 Write-Host ''
+Write-Host "Log cài đặt: $InstallLog"
 try { Stop-Transcript | Out-Null } catch { }
 foreach ($open in { Start-Process explorer.exe "`"$url`"" }, { Start-Process $url }) { try { & $open; break } catch { } }

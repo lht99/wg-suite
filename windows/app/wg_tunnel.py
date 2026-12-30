@@ -197,12 +197,29 @@ def suggest(folder):
     return {'name': next((n for n in NAMES if n not in taken), ''), 'address': '%s/24' % network[1] if network else ''}
 
 
+def free_overlap(network):
+    """Platform hook: clear a WireGuard leftover (an interface that still holds part of 'network' but is not a live
+    tunnel) so no reboot is needed after an old tunnel was removed. Returns True if something was cleared. Windows
+    provides a real one; elsewhere a leftover interface is a real interface, so there is nothing safe to clear."""
+    import win
+    cleared = False
+    for other, net in networks_in_use():
+        if net.overlaps(network):
+            try:
+                cleared = win.clear(other) or cleared
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return cleared
+
+
 def create(folder, address, private='', listen_port=0, peers=(), name='', forward=False):
     """Write the file, then start it with wg-quick. `address` is like 10.8.0.1/24. Returns the name."""
     wanted = ipaddress.ip_interface(address)
-    for other, net in networks_in_use():
-        if net.overlaps(wanted.network):
-            raise Failed('Dải %s trùng với %s đang có trên máy (%s).' % (wanted.network, other, net))
+    clash = next(((o, n) for o, n in networks_in_use() if n.overlaps(wanted.network)), None)
+    if clash and free_overlap(wanted.network):  # A removed tunnel can leave its address behind; clear it, then look again.
+        clash = next(((o, n) for o, n in networks_in_use() if n.overlaps(wanted.network)), None)
+    if clash:
+        raise Failed('Dải %s trùng với %s đang có trên máy (%s).' % (wanted.network, clash[0], clash[1]))
     taken = set(interfaces()) | set(saved(folder))
     if name and not valid_name(name):
         raise Failed('Tên interface chỉ gồm chữ không dấu, số, - và _, tối đa 15 ký tự.')

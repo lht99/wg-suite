@@ -233,8 +233,13 @@
     }
     if (data.problem) add(false, "WireGuard", "Không đọc được WireGuard trên máy này", "trouble");
     if (data.role === "nas") add(data.forwarding, "Chuyển tiếp gói tin", data.forwarding ? "Đang bật" : data.forwarding === false ? "Đang tắt" : "Không đọc được", "forward");
-    const used = (data.interfaces || []).filter(i => i.port), texts = {ok: "Đang đồng bộ", setup: "Chưa cài xong", paused: "Đang tạm dừng", empty_export: "Đã kết nối, chưa có thiết bị được cấp quyền"};
-    if (!used.length) add(false, "Kết nối Controller", "Chưa có interface nào kết nối với Controller", "join");
+    const used = (data.interfaces || []).filter(i => i.port), clients = (data.interfaces || []).filter(i => i.client), texts = {ok: "Đang đồng bộ", setup: "Chưa cài xong", paused: "Đang tạm dừng", empty_export: "Đã kết nối, chưa có thiết bị được cấp quyền"};
+    const clientTexts = {ok: "Đang đồng bộ với Controller", starting: "Đang kết nối…", off: "Đã tắt VPN", paused: "Controller đang tạm khóa máy này", gone: "Đã bị xóa trên Controller", lost: "Chưa hỏi được VPS, đang dùng cấu hình gần nhất", error: "Cần kiểm tra, xem nhật ký ở Tổng quan"};
+    if (!used.length && !clients.length) add(false, "Kết nối Controller", "Chưa có interface nào kết nối với Controller", "join");
+    for (const i of clients) {
+      const c = i.client, level = c.state === "ok" ? true : ["starting", "off", "lost"].includes(c.state) ? null : false;
+      add(level, "Kết nối Controller", c.message || clientTexts[c.state] || clientTexts.error, "join");
+    }
     for (const i of used) {
       add(i.state === "ok" ? true : i.state === "error" ? false : null, i.interface, (texts[i.state] || "Cần kiểm tra, xem nhật ký ở Tổng quan") + (i.controller ? ` · Controller ${i.controller}` : ""), "join");
       if (i.rules !== null) add(i.rules, `${i.interface}: chia sẻ mạng`, i.rules ? "Đủ" : i.why || "Đang thiếu, chương trình sẽ tự tạo lại", "forward");

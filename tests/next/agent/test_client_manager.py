@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from pathlib import Path
 import tempfile
@@ -66,6 +67,19 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(manager.keep.read_tunnel(self.path), self.before)
         self.assertEqual(store.manager()['instances'], [{'interface': 'wgs0', 'port': 44351}])
         self.assertEqual((self.up, self.started, store.manager()['clients']), ({'wgs0'}, [('wgs0', 44351)], []))
+
+    def test_a_leftover_range_is_cleared_then_the_client_joins(self):
+        VPN, state = ipaddress.ip_network('10.9.9.0/24'), {'cleared': False}
+        with patch.object(wg_tunnel, 'networks_in_use', lambda: [] if state['cleared'] else [('wgs-old', VPN)]), \
+                patch.object(wg_tunnel, 'free_overlap', lambda network: state.__setitem__('cleared', True) or True):
+            self.assertEqual(self.approve().result['interface'], 'wgs0')
+        self.assertTrue(state['cleared'])
+
+    def test_a_leftover_that_cannot_be_cleared_tells_the_user_to_reboot(self):
+        VPN = ipaddress.ip_network('10.9.9.0/24')
+        with patch.object(wg_tunnel, 'networks_in_use', lambda: [('wgs-old', VPN)]), patch.object(wg_tunnel, 'free_overlap', lambda network: False):
+            with self.assertRaisesRegex(ValueError, 'khởi động lại'):
+                self.approve()
 
     def test_only_on_windows_and_only_own_tunnels(self):
         with patch.object(nas_client, 'AVAILABLE', False), self.assertRaisesRegex(manager.Invalid, 'Windows'):

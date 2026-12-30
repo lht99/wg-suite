@@ -50,6 +50,8 @@ sub(OUT / 'wg_tunnel.py', ('    """Windows opens its firewall here."""\n', '    
     ("    before = now()\n    if str(wanted) not in before:\n        run('ip', '-4', 'address', 'add', str(wanted), 'dev', name)\n    for old in before - {str(wanted)}:\n        run('ip', '-4', 'address', 'del', old, 'dev', name)\n    if str(wanted) not in now():  # Linux removes the others of a network together with its first address.\n        run('ip', '-4', 'address', 'add', str(wanted), 'dev', name)\n",
      '    if now() != {str(wanted)}:  # A tunnel of Windows gets its address when it starts. The agent puts the devices back.\n        restart(folder, name)\n'),
     ("def quick(action, path):\n", "def quick(action, path):\n    wg_forward.forget(path.stem)\n"),
+    ('    provides a real one; elsewhere a leftover interface is a real interface, so there is nothing safe to clear."""\n    return False\n',
+     '    provides a real one; elsewhere a leftover interface is a real interface, so there is nothing safe to clear."""\n    import win\n    cleared = False\n    for other, net in networks_in_use():\n        if net.overlaps(network):\n            try:\n                cleared = win.clear(other) or cleared\n            except (OSError, subprocess.SubprocessError):\n                pass\n    return cleared\n'),
     ('Hãy tạo interface bằng công cụ đang dùng (ví dụ WGDashboard) rồi quét lại.', 'Hãy cài WireGuard cho Windows từ wireguard.com rồi thử lại.'),
     ('Nhân hệ điều hành của máy này có thể chưa hỗ trợ WireGuard. ', ''),
     ("'Không tạo được rule forward và NAT cho %s. Kiểm tra iptables của máy.'", "'Không bật được chia sẻ mạng cho %s.'"))

@@ -198,6 +198,18 @@ class TunnelTests(unittest.TestCase):
         with self.assertRaisesRegex(tunnel.Failed, 'wg0'):
             tunnel.create(self.folder, '100.100.100.9/24')
 
+    def test_clears_a_leftover_then_creates(self):
+        import ipaddress
+        machine = self.machine()
+        machine.links['wgs9'] = {'address': '10.66.0.1/24', 'public': 'leftover'}  # A removed tunnel left its address behind.
+        self.assertFalse(tunnel.free_overlap(ipaddress.ip_network('10.66.0.0/24')))  # Default hook clears nothing (not Windows).
+        def free(network):
+            machine.links.pop('wgs9', None)  # Windows would remove the orphan WireGuard adapter here.
+            return True
+        with patch.object(tunnel, 'free_overlap', free):
+            self.assertEqual(tunnel.create(self.folder, '10.66.0.2/24'), 'wgs0')
+        self.assertNotIn('wgs9', machine.links)
+
     def test_rules_follow_the_interface(self):
         machine, calls = self.machine(), []
         with patch.object(tunnel.wg_forward, 'ensure', lambda n, net, relay=False: calls.append(('ensure', n, str(net)))), \
