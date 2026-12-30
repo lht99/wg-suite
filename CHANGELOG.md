@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 137
+
+> **Tương thích với 136** — chỉ đổi hiển thị trên Controller, không đổi giao thức đồng bộ. Chạy được với agent bản cũ.
+
+- **Controller · Thiết bị:** khi gateway (NAS) offline (quá 30 giây không báo cáo), cột "đi qua NAS" **không còn hiện "agent đang mất kết nối"** cho từng thiết bị đi qua gateway đó, tránh tràn thông báo khi nhiều gateway cùng mất kết nối. Trạng thái offline của gateway vẫn hiện như cũ; việc tự chuyển Internet qua VPS (failover) không đổi.
+
 ## 136
 
 > **Tương thích với 135** — chỉ gia cố, không đổi giao thức đồng bộ. Chạy được với Controller và agent bản cũ.

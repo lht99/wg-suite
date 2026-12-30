@@ -30,7 +30,7 @@ function applyPeerFilters() {
     }
     const using = row.querySelector("[data-using]");
     if (using) {
-      const lines = Object.entries(p.routes || {}).filter(([, a]) => a.state !== "match" || a.configured !== row.dataset.peer + "/32" || a.manual?.length), sends = through.get(row.dataset.key), key = JSON.stringify([sends?.gateway, sends?.through]) + JSON.stringify(lines.map(([ip, a]) => [nameOf(ip), a.state, a.using, a.problem, a.manual]));
+      const lines = Object.entries(p.routes || {}).filter(([, a]) => a.state !== "old" && (a.state !== "match" || a.configured !== row.dataset.peer + "/32" || a.manual?.length)), sends = through.get(row.dataset.key), key = JSON.stringify([sends?.gateway, sends?.through]) + JSON.stringify(lines.map(([ip, a]) => [nameOf(ip), a.state, a.using, a.problem, a.manual]));
       if (using.dataset.key !== key) { using.dataset.key = key; using.replaceChildren(...lines.map(([ip, a]) => { const [words, cls] = APPLIED[a.state], line = make("small", cls ? "state-" + cls : "", `Trên ${nameOf(ip)}: ${a.present ? networks(a.using, row.dataset.peer) : "—"} ${words}${a.manual?.length ? " · " + byHand({...a, peer: row.dataset.peer}).join(" · ") : ""}`); line.title = `${nameOf(ip)} · đã lưu: ${networks(a.configured, row.dataset.peer)}${a.problem ? " · " + a.problem : ""}`; return line; }), ...(sends ? [make("small", "", `Đi qua ${nameOf(sends.gateway)}: ${networks(sends.through)}`)] : [])); }
     }
     row.hidden = Boolean((text && !row.dataset.search.includes(text)) || (gateway && row.dataset.peer !== gateway && !p.gateways.includes(gateway)) || (state && p.state !== state));
