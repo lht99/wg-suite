@@ -15,12 +15,12 @@ import time
 import agent_password
 from gateway_keys import client_key
 import mover
-from modules import agent_wait, agent_update
+from modules import agent_wait, agent_update, route_diagnostics, peer_checks_api
 from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
 import settings
-from version import VERSION
+from version import VERSION, sync_version
 
 
 _INTERNET = {}  # public key -> what that computer said about its way to the Internet
@@ -69,14 +69,14 @@ def state(public):
     return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config, **agent_password.policy(data, public), **password}
 
 
-def described(public):
+def described(public, agent_version=None):
     """The answer for this computer, with `version` that changes with it."""
     answer = state(public)
     if answer['state'] == 'ok':
         c = answer['config']
         answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
     answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
-    answer['controller_version'] = VERSION  # The Controller's own software version, so a client knows when to update. Added after the hash so the hash does not churn on a version bump.
+    answer['controller_version'] = sync_version(agent_version)
     return answer
 
 
@@ -110,13 +110,34 @@ def client_wait(req, **timing):
         return REFUSED
     if not HELD.acquire(blocking=False):
         return {'status': 'ok', 'version': '', 'busy': True}
+    source = route_diagnostics.client_source(who[0], db_readonly) if req.get('diag_v') == 1 else None
+    if source:
+        peer_checks_api.note(req, source, who[0])
+        route_diagnostics.note_capable(source, who[0], db_readonly, ping=req.get('ping_v') == 1)
+    elif req.get('diag_v') != 1:
+        route_diagnostics.note_unsupported(who[0], db_readonly)
     def current():
+        if source and route_diagnostics.pending(source, connect=db_readonly, owner=who[0],
+                ping=req.get('ping_v') == 1, live=route_diagnostics.live_request(req)):
+            return 'route-pending'
+        if source and peer_checks_api.next_job(source, who[0], req):
+            return 'route-pending'
         try:
             return described(who[0])['version']
         except ValueError:  # The device is being changed or removed right now: look unchanged and re-check next tick.
             return req.get('version') or ''
     try:
-        return {'status': 'ok', 'version': agent_wait.hold(req.get('version'), current, look=5, **timing)}
+        found = agent_wait.hold(req.get('version'), current, look=5, **timing)
+        answer = {'status': 'ok', 'version': described(who[0])['version'] if found == 'route-pending' else found}
+        if found == 'route-pending':
+            answer.update(route_diagnostics.response(req, source, who[1], who[0]))
+            answer.update(peer_checks_api.next_job(source, who[0], req, who[1]))
+        if req.get('relay_v') == 1 and source is None:
+            source = route_diagnostics.client_source(who[0], db_readonly)
+        if req.get('relay_v') == 1 and source:
+            from modules import sync_relay
+            answer.update(sync_relay.answer(req, source, who[0]))
+        return answer
     finally:
         HELD.release()
 
@@ -134,7 +155,11 @@ def client_config(req):
         agent_password.heard(public, req.get('page'))
     except Exception as exc:  # The next question says it again.
         print('CLIENT PASSWORD ERROR', type(exc).__name__, flush=True)
-    answer, nonce = described(public), req['nonce']
+    try:
+        answer, nonce = described(public, req.get('agent_version')), req['nonce']
+    except settings.Invalid:
+        # A gateway can change while the client asks. Never send a partial configuration.
+        return {'status': 'error', 'message': 'Cấu hình đang thay đổi, hãy thử lại.'}
     try:
         tell(public, answer, req)
     except Exception as exc:  # A line in the log must never stop the answer.

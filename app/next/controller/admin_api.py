@@ -552,10 +552,10 @@ class Store:
                 observed = record.get("peers", [])
                 if not isinstance(observed, list) or len(observed) > 256:
                     continue
-                observations.append((gateway_ip, updated, observed))
+                observations.append((gateway_ip, updated, observed, record.get("endpoints") or {}))
         if observations:
             with self.reading() as con:
-                for gateway_ip, updated, observed in observations:
+                for gateway_ip, updated, observed, endpoints in observations:
                     allowed = {r[0]: r[1] for r in con.execute("""SELECT gp.client_ip,g.role
                         FROM gateway_peers gp JOIN gateways g ON g.wg_ip=gp.client_ip
                         JOIN wg_peer_registry r ON r.wg_ip=g.wg_ip AND r.public_key=g.public_key
@@ -585,6 +585,7 @@ class Store:
                             online.append(peer_ip)
                         details.append({"wg_ip": peer_ip, "role": allowed[peer_ip],
                             "handshake": handshake, "last_activity_at": activity,
+                            "endpoint": endpoints.get(peer_ip, "") if fresh and isinstance(endpoints, dict) else "",
                             "rx_bytes": number(item.get("rx_bytes")), "tx_bytes": number(item.get("tx_bytes")),
                             "online": connected if fresh else None, "traffic_active": traffic,
                             "reason": "unknown" if not fresh else
@@ -632,7 +633,10 @@ class Store:
             online_count = report.get("online_count")
             gateways.append({"wg_ip": ip,
                 "handshake_age_seconds": age(peers.get(ip, {}).get("handshake")),
-                "seen_from": seen_from(peers.get(ip, {}).get("endpoint")),
+                "seen_from": (seen_from(peers.get(ip, {}).get("endpoint"))
+                              if (age(runtime["runtime_updated_at"]) or 0) <= 10 and runtime["runtime_updated_at"]
+                              and age(peers.get(ip, {}).get("handshake")) is not None
+                              and age(peers[ip]["handshake"]) <= 180 else None),
                 "agent_version": exports.get(ip, {}).get("agent_version"),
                 "export_age_seconds": age(exports.get(ip, {}).get("last_export_ok")),
                 "ack_age_seconds": age(runtime["reports"].get(ip)),
@@ -648,6 +652,17 @@ class Store:
         for item in presence.values():
             item["controller_state"] = None
             item["gateway_states"] = {}
+        def public_endpoint(ip, peer):
+            stamp = peer.get("handshake")
+            if not stamp or not 0 <= now - stamp <= 180:
+                return
+            entry = presence[ip]
+            if stamp < entry.get("public_handshake", 0):
+                return
+            at = seen_from(peer.get("endpoint"))
+            entry["public_handshake"] = stamp
+            entry["public_ip"] = at["ip"] if at and at["public"] else None
+
         def link_state(value):
             return "unknown" if value is None else "online" if value else "offline"
         def observe(ip, online):
@@ -662,8 +677,10 @@ class Store:
                 active = p.get("connected")
                 observe(ip, active)
                 if ip in presence:
+                    public_endpoint(ip, p)
                     presence[ip]["controller_state"] = link_state(active)
                     presence[ip]["controller_traffic"] = p.get("traffic_active")
+                    presence[ip]["controller_rate"] = self.presence.rate("vps", runtime["runtime_updated_at"], ip, 10, now)
         active_gateways = {g["wg_ip"] for g in gateways}
         for report in runtime["gateway_peer_status"]:
             reported_age = age(report["reported_at"])
@@ -674,8 +691,11 @@ class Store:
                     states = presence[p["wg_ip"]]["gateway_states"]
                     if report["gateway_ip"] in presence[p["wg_ip"]]["gateways"]:
                         state = link_state(p.get("online"))
+                        public_endpoint(p["wg_ip"], p)
                         states[report["gateway_ip"]] = state
                         presence[p["wg_ip"]].setdefault("gateway_traffic", {})[report["gateway_ip"]] = p.get("traffic_active")
+                        presence[p["wg_ip"]].setdefault("gateway_rates", {})[report["gateway_ip"]] = self.presence.rate(
+                            "gateway:" + report["gateway_ip"], report["reported_at"], p["wg_ip"], 10, now)
                         observe(p["wg_ip"], p.get("online"))
         for item in presence.values():
             sources = ([item.get("controller_state")] + list(item.get("gateway_states", {}).values()))

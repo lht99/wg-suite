@@ -47,9 +47,17 @@ class AddressTests(unittest.TestCase):
         self.device = issue.create(self.data, {'label': 'a', 'gateway': OLD, 'dns': OLD})
         self.key = next(r['public_key'] for r in self.rows() if r['kind'] == 'client')
 
-    def register(self, ip):
+    def register(self, ip, agent_version=None):
         request = {'cmd': 'agent_register_v2', 'wg_ip': ip, 'public_key': KEY, 'role': 'gateway', 'peers': [], 'timestamp': int(time.time()), 'nonce': os.urandom(16).hex()}
+        if agent_version:
+            request['agent_version'] = agent_version
         return reg.agent_register(dict(request, signature=reg.sign_request(request, SECRET)))
+
+    def test_update_channel_in_signed_registration(self):
+        with patch('version.VERSION', 'beta138.3'):
+            self.assertEqual(self.register(OLD, 'beta138.2-win')['controller_version'], 'beta138.3')
+            self.assertEqual(self.register(OLD, '137-win')['controller_version'], '137')
+            self.assertEqual(self.register(OLD)['controller_version'], '137')
 
     def everything(self):
         with closing(sqlite3.connect(self.path)) as con:

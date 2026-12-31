@@ -53,12 +53,23 @@ class LatestTests(unittest.TestCase):
 
     def test_what_an_agent_is_offered(self):
         found = lambda n: {'github': '', 'docker': str(n), 'problem': ''}
-        self.assertIsNone(latest.offer(str(NOW), found(NOW)))
+        if version.prerelease(version.VERSION):
+            self.assertEqual(latest.offer(str(NOW), found(NOW))['version'], str(NOW))
+        else:
+            self.assertIsNone(latest.offer(str(NOW), found(NOW)))
         self.assertIsNone(latest.offer('', found('')))
         self.assertEqual(latest.offer(str(NOW), found(NOW + 1)), {'version': str(NOW + 1), 'image': 'lht99/wg-suite:%d' % (NOW + 1), 'windows': False, 'vps_first': True})
         self.assertFalse(latest.offer(str(NOW + 1), found(''))['vps_first'])  # Without Internet the Controller still tells.
         with patch.object(latest, 'VERSION', '%d-win' % NOW):
             self.assertTrue(latest.offer(str(NOW + 1), found(NOW))['windows'])
+
+    def test_beta_is_not_offered_to_stable_agents(self):
+        self.assertFalse(version.newer('beta138.1', '137'))
+        self.assertTrue(version.newer('beta138.2-win', 'beta138.1-win'))
+        self.assertTrue(version.newer('138', 'beta138.1'))
+        self.assertFalse(version.newer('137', 'beta138.1'))
+        self.assertIsNone(latest.offer('beta138.1', {'docker': '137'}))
+        self.assertEqual(version.sync_version(), '137')
 
 
 if __name__ == '__main__':

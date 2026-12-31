@@ -24,12 +24,14 @@ class Presence:
             if old and stamp == old[0]:
                 return
             consecutive = old and 0 < stamp - old[0] <= max_gap
-            states = {}
+            states, rates = {}, {}
             for ip, (rx, tx) in counters.items():
                 prior = old[1].get(ip) if consecutive else None
                 states[ip] = (None if prior is None else
                               rx - prior[0] >= MIN_BYTES and tx - prior[1] >= MIN_BYTES)
-            self.sources[source] = (stamp, counters, states)
+                rates[ip] = (None if prior is None or rx < prior[0] or tx < prior[1] else
+                             round((rx - prior[0] + tx - prior[1]) / (stamp - old[0]), 2))
+            self.sources[source] = (stamp, counters, states, rates)
 
     def get(self, source, stamp, ip, max_age, now):
         if type(stamp) is not int or not 0 <= now - stamp <= max_age:
@@ -37,6 +39,13 @@ class Presence:
         with self.lock:
             row = self.sources.get(source)
             return row[2].get(ip) if row and row[0] == stamp else None
+
+    def rate(self, source, stamp, ip, max_age, now):
+        if type(stamp) is not int or not 0 <= now - stamp <= max_age:
+            return None
+        with self.lock:
+            row = self.sources.get(source)
+            return row[3].get(ip) if row and row[0] == stamp else None
 
 
 def poll(presence, runtime_path, ack_path, stop):

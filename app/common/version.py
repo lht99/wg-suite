@@ -2,7 +2,8 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-VERSION = '137'
+VERSION = 'beta138.9'
+BETA_BASE = '137'
 
 
 def clean(value):
@@ -11,12 +12,32 @@ def clean(value):
 
 
 def number(value):
-    found = re.match(r'[0-9]+', value or '')
-    return int(found[0]) if found else 0
+    found = re.match(r'(?:beta)?([0-9]+)', value or '')
+    return int(found[1]) if found else 0
+
+
+def prerelease(value):
+    """Beta versions are deliberately invisible to older stable updaters."""
+    return bool(re.fullmatch(r'beta[0-9]+\.[0-9]+(?:-win)?', value or ''))
+
+
+def sync_version(agent_version=None):
+    """Expose beta updates to Windows beta agents, which can install them."""
+    agent = clean(agent_version)
+    if prerelease(VERSION) and not (prerelease(agent) and agent.endswith('-win')):
+        return BETA_BASE
+    return VERSION
+
+
+def order(value):
+    match = re.fullmatch(r'beta([0-9]+)\.([0-9]+)(?:-win)?', value or '')
+    return (int(match[1]), 0, int(match[2])) if match else (number(value), 1, 0)
 
 
 def newer(offered, than=VERSION):
-    return number(offered) > number(than)
+    if prerelease(offered) and not prerelease(than):
+        return False  # Stable agents must never automatically install a beta.
+    return order(offered) > order(than)
 
 
 def now():

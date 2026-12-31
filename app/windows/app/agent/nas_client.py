@@ -33,7 +33,13 @@ from nas_interfaces import READER
 import store
 import suite
 import wg_tunnel
+import route_probe
+import peer_checks
 from modules.wg_dump import dump
+from modules import sync_state
+
+if sync_state.SINK is None:
+    sync_state.SINK = lambda *args: store.record_event(sync_state.describe(*args))
 from version import VERSION, newer
 
 AVAILABLE = os.name == 'nt'
@@ -44,6 +50,7 @@ PROOF, NEAR_AGAIN = 15, 600  # Seconds to see that the way inside the LAN works,
 # but the switch is made only on sustained evidence and never oftener than MIN_DWELL, so one lost packet cannot flap it.
 EXIT_EVERY, RX_QUIET, RX_FRESH, HANDSHAKE_OLD, BACK_STABLE, MIN_DWELL = 4, 9, 6, 150, 20, 15
 RUNNING = {}
+route_worker = route_probe.Worker()
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
 RDP = lambda: {}  # Windows: what the Controller hears about Remote Desktop.
 LET_IN = lambda name, network, on: False  # Windows Firewall: other devices of the VPN may connect to this computer.
@@ -359,10 +366,18 @@ class Client(threading.Thread):
         known, host = self.version, self.data['vps_ip']
         if not known or self.state != 'ok' or not self.wanted() or not host:
             return 1
-        body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known}
+        body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known, 'diag_v': 1}
+        body.update(ping_v=1, ping_live_v=1, checks_v=1, relay_v=1, sync_report=sync_state.report(body['public_key']))
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35, secret=self.data['key'], label=body['public_key'])
         if not isinstance(reply, dict) or reply.get('status') != 'ok' or not isinstance(reply.get('version'), str) or reply.get('busy'):
             return 10  # The usual question goes on.
+        def send(job, result):
+            report = {'cmd': 'client_route_result_v1', 'public_key': body['public_key'],
+                      'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'job': job, 'result': result}
+            self.request(dict(report, signature=signed(report, self.data['key'])), host, self.data['port'], 35,
+                         secret=self.data['key'], label=body['public_key'])
+        peer_checks.accept(reply.get('peer_check'), self.data['key'], self.data['config']['address'], body['nonce'], send)
+        route_worker.accept(reply.get('diagnostics'), self.data['key'], self.data['config']['address'], body['nonce'], send)
         if reply['version'] != known:
             self.wake.set()
             return 1  # Until the answer was taken; then the next question names it.
@@ -671,7 +686,7 @@ class Client(threading.Thread):
         except (OSError, ValueError, subprocess.SubprocessError):
             live = {}
         now = time.time()
-        return {'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
+        return {'sync': sync_state.snapshot(wg_tunnel.public_key(data['private'])), 'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
                 'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'controller_version': self.controller_version,
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',

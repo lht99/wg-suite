@@ -8,6 +8,7 @@ import base64
 import binascii
 import ipaddress
 import json
+import os
 import time
 import hashlib
 import hmac
@@ -16,6 +17,7 @@ import subprocess
 import threading
 
 from modules.controller import request_controller
+from modules import sync_relay, sync_state
 from modules.endpoint_history import load_endpoint_history, save_endpoint_history
 from modules.logger import log, set_debug
 from modules.peer_health import RxActivity
@@ -25,13 +27,16 @@ from modules.wg_apply import ERRORS, apply
 from modules.wg_dump import dump, recent
 import store
 import pairing_crypto
-from version import VERSION, clean
+import route_probe
+import peer_checks
+from version import VERSION, clean, number
 import wg_tunnel
 
 
 cfg = store.load_config()
 set_debug(cfg.get("debug", False))
 rx_activity = RxActivity()
+route_worker = route_probe.Worker()
 SESSION = {"id": None, "key": None, "expires": 0}
 CONTROLLER = {"version": ""}  # What it said when this agent registered.
 MANAGED_NETWORK = store.managed_network(cfg)
@@ -83,7 +88,10 @@ signed_in = None
 
 def register():
     options = registration_options()
+    sync_relay.configure()
     ae_private, ae_public = pairing_crypto.new_key()
+    relay_port = sync_relay.advertised_port(os.environ.get('NAS_WEB_BIND', '127.0.0.1'),
+                                            os.environ.get('NAS_WEB_PORT', '44344'), cfg['wg_ip'])
 
     def signed(cmd, **extra):
         return signed_request({
@@ -91,6 +99,7 @@ def register():
             "public_key": local_public_key(), "role": options["role"],
             "peers": registration_peers(), "timestamp": int(time.time()),
             "nonce": secrets.token_hex(16), "agent_version": VERSION,
+            **({"relay_v": 1, "relay_port": relay_port} if relay_port else {}),
             **extra, **({"want_own_key": True} if signed_in else {}),
         }, options["key"])
 
@@ -143,6 +152,8 @@ def register():
     tunnel_ip = result.get("controller_wg_ip")
     if isinstance(tunnel_ip, str) and tunnel_ip:
         controller_tcp.TUNNEL.update(ip=tunnel_ip)  # Prefer the tunnel for later sync; falls back to the public host.
+    sync_relay.configure(options['key'] if result.get('relay_node') == 1 else None,
+                         cfg['wg_ip'], cfg['controller'], cfg['port'], tunnel_ip)
     if signed_in:
         signed_in(result, payload["nonce"])
         if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.
@@ -666,6 +677,8 @@ def observed_peers():
         routes = ",".join(sorted(set(map(str, networks))))
         if len(routes) <= 1024 and len(networks) <= 64:
             peer["allowed_ips"] = routes
+        if stamp and item.get("endpoint"):
+            peer["endpoint"] = item["endpoint"]
         peers.append(peer)
     return peers[:256]
 
@@ -707,12 +720,13 @@ def password_report():
 def report_peer_status():
     """What WireGuard of this machine uses now, and what became of the orders of the Controller."""
     version, peers = CONTROLLER["version"], observed_peers()
+    endpoints = {p["wg_ip"]: p.pop("endpoint") for p in peers if "endpoint" in p}
     request = signed_request({
         "cmd": "agent_peer_status_v1", "state": "peer_status",
         "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
-        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "measured": int(MEASURED * 1000),
+        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "endpoints": endpoints, "measured": int(MEASURED * 1000),
         "problems": problems(), "relay": relays(), "udp": udp_report(), "address": address_report(), "wake": wake_report(),
-        **({"manual": manual_report(), **password_report()} if version.isdigit() and int(version) >= 114 else {}),  # 113 leaves it out.
+        **({"manual": manual_report(), **password_report()} if number(version) >= 114 else {}),  # 113 leaves it out.
     }, SESSION["key"])
     answer = request_controller(request, cfg["controller"], cfg["port"])
     WATCHED.set() if answer.get("watched") is True else WATCHED.clear()
@@ -751,11 +765,19 @@ def wait_for_news(known, request=request_controller):
     question = signed_request({
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-        "full": True,
+        "full": True, "diag_v": 1, "ping_v": 1, "ping_live_v": 1, "checks_v": 1,
+        "relay_v": 1, "sync_report": sync_state.report(cfg["wg_ip"]),
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)
     if answer.get("status") != "ok" or not isinstance(answer.get("version"), str):
         return None, 5  # The normal interval goes on working.
+    def send(job, result):
+        question = signed_request({"cmd": "agent_route_result_v1", "gateway_ip": cfg["wg_ip"],
+            "session_id": session["id"], "timestamp": int(time.time()), "nonce": secrets.token_hex(16),
+            "job": job, "result": result}, session["key"])
+        request(question, cfg["controller"], cfg["port"], 35)
+    peer_checks.accept(answer.get("peer_check"), session["key"], cfg["wg_ip"], question["nonce"], send)
+    route_worker.accept(answer.get("diagnostics"), session["key"], cfg["wg_ip"], question["nonce"], send)
     if answer["version"] != known:
         take_pushed(question, answer.get("export"), session)
         WAKE.set()

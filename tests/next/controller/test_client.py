@@ -12,6 +12,7 @@ import agent_enroll
 import controller_server
 import modules
 from modules import applied, client_config, gateway_db
+from modules import route_diagnostics
 import mover
 import peer_issue as issue
 import peer_removal
@@ -31,6 +32,16 @@ VPS = 'V' * 43 + '='
 
 
 class ClientTests(unittest.TestCase):
+    def test_changing_configuration_is_not_sent_partially(self):
+        import settings
+        with patch.object(client_config, 'authentic', return_value=('public', 'key')), \
+             patch.object(client_config.peer_issue, 'remember_version'), \
+             patch.object(client_config.agent_password, 'heard'), \
+             patch.object(client_config, 'described', side_effect=settings.Invalid('changing')):
+            result = client_config.client_config({'nonce': 'nonce'})
+        self.assertEqual(result['status'], 'error')
+        self.assertNotIn('answer', result)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
@@ -47,6 +58,9 @@ class ClientTests(unittest.TestCase):
         self.asked = threading.Lock()  # The computer that joins asks from a thread of its own.
         self.connect, self.nas_at = connect, '203.0.113.9:40001'
         self.direction = {'state': 'here'}
+        item = patch.object(route_diagnostics, 'db', connect)
+        item.start()
+        self.addCleanup(item.stop)
         for item in (*(patch.object(m, n, connect) for m in (issue, peer_removal) for n in ('db',)), *(patch.object(m, 'db_readonly', connect) for m in (issue, client_config)),
                      patch.object(issue.host, 'output', self.vps_wg), patch.object(issue.host, 'interfaces', return_value=[{'interface': 'wg0', 'udp_port': 51820, 'public_key': VPS}]),
                      patch.object(client_config.settings, 'read', lambda name: DATA), patch.object(mover, 'direction', lambda: self.direction), patch.object(mover, 'finished', lambda: False),
@@ -271,13 +285,21 @@ class ClientTests(unittest.TestCase):
         body = {'cmd': 'agent_register_v2', 'wg_ip': ip, 'public_key': key, 'role': 'gateway', 'timestamp': other['timestamp'], 'nonce': 'b' * 32}
         self.assertEqual(self.call(dict(body, signature=nas_client.signed(body, client.data['key'])), 'h', 1)['status'], 'error')
 
+    def test_signed_config_returns_the_matching_update_channel(self):
+        client, _, _ = self.join()
+        with patch('version.VERSION', 'beta138.3'):
+            with patch.object(nas_client, 'VERSION', 'beta138.2-win'):
+                self.assertEqual(client.ask('h', 1)['controller_version'], 'beta138.3')
+            with patch.object(nas_client, 'VERSION', '137-win'):
+                self.assertEqual(client.ask('h', 1)['controller_version'], '137')
+
     def test_updates_itself_from_the_controller(self):
         import base64
         import hashlib
         from modules import agent_update
         client, ip, key = self.join()
         client.tick()
-        self.assertEqual(client.controller_version, client_config.VERSION)  # It learns the Controller's own software version.
+        self.assertEqual(client.controller_version, client_config.sync_version(nas_client.VERSION))
         blob = b'the-windows-package' * 4096  # Under one part.
         digest = hashlib.sha256(blob).hexdigest()
         with patch.object(agent_update, 'package', lambda: (blob, digest)), patch.object(client_config, 'VERSION', '999'):

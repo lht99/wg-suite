@@ -10,7 +10,7 @@ function agentOf(ip) { return spell(lastHealth?.gateways.find(g => g.wg_ip === i
 // Where the VPS sees an agent: the public address of its router.
 function addressOf(ip) {
   const g = lastHealth?.gateways.find(g => g.wg_ip === ip), at = g?.seen_from, seen = g?.handshake_age_seconds;
-  if (!at) return {title: "IP công khai", text: "chưa thấy", note: ""};
+  if (!at || seen == null || seen > 180) return {title: "IP công khai", text: "Chưa có IP public", note: ""};
   return {title: at.public ? "IP công khai" : "IP kết nối", text: at.ip, note: [`UDP ${at.port}`, !at.public && "mạng nội bộ", seen == null ? "chưa bắt tay" : seen > 180 && `lần cuối ${formatAge(seen)}`].filter(Boolean).join(" · ")};
 }
 function nameOf(ip) { return peers.find(p => p.wg_ip === ip)?.label || (agentOf(ip).machine ? `${agentOf(ip).machine} ${ip}` : ip); }
@@ -21,6 +21,9 @@ function applyPeerFilters() {
     const p = presence[row.dataset.peer] || {state: "unknown", gateways: []};
     const status = row.querySelector("[data-source-status]");
     if (status) renderSources(status, p);
+    const endpoint = row.querySelector(".peerEndpoint");
+    if (endpoint) endpoint.textContent = p.public_ip && p.state === "online" ?
+      p.public_ip : "Chưa có IP public";
     const button = row.querySelector("[data-gateways]");
     if (button) {
       const managed = Object.values(presence).filter(other => other.gateways.includes(row.dataset.peer)).length;
@@ -36,6 +39,7 @@ function applyPeerFilters() {
     row.hidden = Boolean((text && !row.dataset.search.includes(text)) || (gateway && row.dataset.peer !== gateway && !p.gateways.includes(gateway)) || (state && p.state !== state));
     total++; if (!row.hidden) visible++;
   }
+  window.dispatchEvent(new Event("peer-presence"));
   $("peerFilterCount").textContent = `${visible}/${total}`;
 }
 $("filterGateway").onchange = applyPeerFilters;
@@ -74,19 +78,49 @@ function option(select, value, text) {
 }
 function renderSources(node, p) {
   node.classList.add("statusSources");
-  node.replaceChildren();
-  function source(label, kind, state, traffic) {
-    const item = document.createElement("span"); item.className = "sourceStatus " + kind;
-    const dot = document.createElement("span"); dot.className = "presenceDot " + (state || "unknown");
-    const flow = document.createElement("span"); flow.className = "presenceTraffic " + (traffic === true ? "active" : "");
-    flow.title = traffic === true ? "RX và TX cùng tăng gần đây" : "Chưa thấy RX và TX cùng tăng";
+  const existing = new Map([...node.children].map(item => [item.dataset.sourceKey, item]));
+  if (!node.children.length) node.replaceChildren();
+  let index = 0;
+  function source(label, kind, state, rate, gateway) {
+    let item = existing.get(gateway);
+    if (!item) {
+      item = document.createElement("span");
+      item.dataset.sourceKey = gateway;
+      const dot = document.createElement("span"), flow = document.createElement("span");
+      const caption = document.createElement("span");
+      item.append(dot, flow, caption);
+    }
+    existing.delete(gateway);
+    item.className = "sourceStatus " + kind;
+    const [dot, flow, caption] = item.children;
+    dot.className = "presenceDot " + (state || "unknown");
+    const active = Number.isFinite(rate) && rate > 0;
+    flow.className = "presenceTraffic" + (active ? " active" : "");
+    flow.title = active ? "RX/TX · " + rate + " byte/giây" : "Chưa thấy RX/TX tăng";
+    if (active) {
+      const level = Math.min(1, Math.log10(1 + rate) / 6);
+      flow.style.setProperty("--traffic-period", (3 - 2.7 * level).toFixed(2) + "s");
+      flow.style.setProperty("--traffic-light", (0.5 + 1.2 * level).toFixed(2));
+    }
     const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
-    item.title = label + " · " + description + (traffic === true ? " · Có traffic hai chiều" : " · Chưa thấy traffic hai chiều");
-    item.append(dot, flow, document.createTextNode(label + (state === "unknown" || !state ? " ?" : "")));
-    node.appendChild(item);
+    item.title = label + " · " + description;
+    const text = label + (state === "unknown" || !state ? " ?" : "");
+    if (caption.textContent !== text) caption.textContent = text;
+    let ms = item.querySelector("[data-ping-gateway]");
+    if (gateway && state === "online") {
+      if (!ms) {
+        ms = document.createElement("small");
+        ms.dataset.pingGateway = gateway;
+        item.append(ms);
+      }
+    } else if (ms) ms.remove();
+    if (node.children[index] !== item) node.insertBefore(item, node.children[index] || null);
+    index++;
   }
-  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_traffic);
-  for (const [gateway, state] of Object.entries(p.gateway_states || {})) source(nameOf(gateway), "gateway", state, p.gateway_traffic?.[gateway]);
+  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_rate, "controller");
+  for (const gateway of new Set([...(p.gateways || []), ...Object.keys(p.gateway_states || {})]))
+    source(nameOf(gateway), "gateway", p.gateway_states?.[gateway] || "unknown", p.gateway_rates?.[gateway], gateway);
+  for (const item of existing.values()) item.remove();
   if (!node.childNodes.length) node.textContent = "Chưa xác nhận";
 }
 function peerName(ip) {
@@ -94,8 +128,8 @@ function peerName(ip) {
   return label ? `${label} (${ip})` : ip;
 }
 
-// --- Three views, addressable by hash so the browser Back button works.
-const VIEWS = ["overview", "peers", "log"];
+// Views are addressable by hash so the browser Back button works.
+const VIEWS = ["overview", "peers", "routes", "log"];
 function showView() {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const section of document.querySelectorAll("[data-view]")) section.hidden = section.dataset.view !== view;
@@ -734,6 +768,7 @@ async function refresh() {
     row.dataset.search = `${p.label || ""} ${p.wg_ip}`.toLowerCase();
     const kinds = {client: "Thiết bị", gateway: "Gateway", dual: "Gateway và thiết bị", pending: "Bản ghi chờ"};
     const who = cell(row, ""); who.append(make("b", "", p.label || (["gateway", "dual"].includes(p.role) ? (agentOf(p.wg_ip).machine || "Gateway") + " chưa đặt tên" : "Chưa đặt tên")), make("small", "", `${p.wg_ip} · ${["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).machine ? `${agentOf(p.wg_ip).machine} · bản ${agentOf(p.wg_ip).version}` : managed.has(p.public_key) ? `${spell(versions.get(p.public_key)).machine || "Windows"}, chỉ làm client${versions.get(p.public_key) ? " · bản " + spell(versions.get(p.public_key)).version : ""} · tự cập nhật` : p.role === "client" ? "đang dùng wg gốc" : kinds[p.role] || p.role}${locked.get(p.public_key) ? " · đang tạm khóa" : p.active || p.role === "pending" ? "" : " · không còn trên WireGuard"}`));
+    who.append(make("small", "peerEndpoint", "Chưa có IP public"));
     if (remotes[p.public_key]) { const at = p.wg_ip + (remotes[p.public_key] === 3389 ? "" : `:${remotes[p.public_key]}`), line = make("small", "state-ok", `Cho phép RDP: ${at}`); line.title = "Người dùng máy này đã bật Remote Desktop cho dải VPN. Mở mstsc và nhập địa chỉ này."; who.append(line); }
     if (twins.includes(p.wg_ip)) who.append(make("small", "shareWarn", "Có thể hai máy đang dùng chung config này"));
     if (limits.has(p.public_key)) { const end = limits.get(p.public_key); who.append(make("small", end * 1000 <= Date.now() ? "shareWarn" : "", end * 1000 <= Date.now() ? "Đã hết hạn dùng" : `Dùng tới hết ${lastDayText(end)}`)); }

@@ -1,10 +1,16 @@
 """Newline-delimited JSON client for the gateway controller."""
 
 import json
+import http.client
+import random
 import socket
+import threading
+import time
 
 import pairing_crypto
 from modules.logger import log
+from modules import sync_relay, sync_state
+import sync_relay_frame as relay_wire
 
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # Encrypted responses are hex-encoded (~2x); leave room for a large export.
@@ -15,13 +21,16 @@ ENC = {}
 # public host; on any failure the public host (today's path) is used, so sync keeps working cold or when the tunnel is down.
 TUNNEL = {}
 TUNNEL_TIMEOUT = 2
+ROUTES = {}
+BACKOFF = {}
+ROUTE_LOCK = threading.Lock()
 
 
 def _safe_log(value):
     """Avoid logging authentication material even when debug is enabled."""
     if isinstance(value, dict):
         return {key: ("[REDACTED]" if key.lower() in
-                {"signature", "nonce", "session_id", "key", "token", "secret"}
+                {"signature", "nonce", "session_id", "key", "token", "secret", "ticket", "sync_routes"}
                 else _safe_log(item)) for key, item in value.items()}
     if isinstance(value, list):
         return [_safe_log(item) for item in value]
@@ -81,9 +90,43 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
     # once the Controller has announced it understands frames (ENC['frame']); registration and a 127 Controller keep
     # the hex JSON envelope, so framing is negotiated, never forced.
     use_frame = from_session and ENC.get("frame") is True
-    hosts = ([TUNNEL["ip"]] if secret and TUNNEL.get("ip") else []) + [host]
-    error = "no controller"
-    for where in hosts:
+    identity = req.get('gateway_ip') or req.get('public_key') if isinstance(req, dict) else None
+    tracked = bool(secret and identity and isinstance(req, dict) and req.get('cmd') not in
+                   ('agent_register_v2', 'agent_register_v3'))
+    hosts = ([('vpn-controller', TUNNEL["ip"])] if secret and TUNNEL.get("ip") else []) + [('vps', host)]
+    with ROUTE_LOCK:
+        blocked = BACKOFF.get(identity, (0, 0))[1] if tracked else 0
+    error = "controller unavailable"
+    if blocked > time.monotonic():
+        return {"status": "error", "message": error}
+
+    def accept(response, path, node, ms):
+        if not isinstance(response, dict):
+            raise ValueError('invalid response')
+        if tracked:
+            sync_state.attempt(identity, path, node, 'ok', ms)
+            sync_state.finish(identity, path, node)
+            sync_state.acknowledge(identity, response.get('sync_ack'))
+            with ROUTE_LOCK:
+                BACKOFF.pop(identity, None)
+                if isinstance(response.get('sync_routes'), list):
+                    valid = []
+                    for r in response['sync_routes'][:3]:
+                        if (isinstance(r, dict) and relay_wire.vpn_address(r.get('ip'))
+                                and type(r.get('port')) is int and 0 < r['port'] < 65536
+                                and isinstance(r.get('ticket'), str) and len(r['ticket']) <= relay_wire.MAX_TICKET):
+                            valid.append(r)
+                    ROUTES[identity] = (label, valid)
+        log("TCP RESPONSE", _safe_log(response), level="debug")
+        return response
+
+    for path, where in hosts:
+        connected = [None]
+        def measured_connect(address, timeout):
+            begin = time.monotonic()
+            connection = connect(address, timeout)
+            connected[0] = round((time.monotonic() - begin) * 1000, 1)
+            return connection
         try:
             if use_frame:
                 envelope = pairing_crypto.seal_frame(secret, label, req)
@@ -94,7 +137,7 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
             # On the tunnel address, connect fast (fall back to the public host at once if the tunnel is down) but
             # keep the full read timeout, so a long-poll (held ~20s by the Controller) is not cut off after 2s.
             connect_timeout = TUNNEL_TIMEOUT if (secret and where != host) else timeout
-            response = _exchange(envelope, where, port, timeout, connect, connect_timeout, frame=use_frame)
+            response = _exchange(envelope, where, port, timeout, measured_connect, connect_timeout, frame=use_frame)
             if use_frame:
                 response = pairing_crypto.open_frame(secret, response, MAX_RESPONSE_BYTES)  # Fail-closed: a plaintext reply has no frame magic and raises.
                 if not isinstance(response, dict):
@@ -105,10 +148,32 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
                 response = pairing_crypto.sync_open(secret, label, response)
                 if not isinstance(response, dict):
                     raise ValueError("controller response must be an object")
-            log("TCP RESPONSE", _safe_log(response), level="debug")
-            return response
+            return accept(response, path, None, connected[0])
         except (OSError, ValueError, UnicodeError) as exc:
-            error = str(exc)
-            log("TCP TRY", "%s:%s %s" % (where, port, error), level="debug")
+            reason = 'timeout' if isinstance(exc, TimeoutError) else 'invalid' if isinstance(exc, ValueError) else 'connect'
+            if isinstance(exc, ValueError) and str(exc) == 'controller refused encryption':
+                error = 'controller refused encryption'
+            if tracked:
+                sync_state.attempt(identity, path, None, reason)
+            log("TCP TRY", path + " " + reason, level="debug")
+    # A relay only transports a freshly sealed frame; registration never uses it.
+    with ROUTE_LOCK:
+        route_label, routes = ROUTES.get(identity, (None, []))
+        relay = routes[0] if routes and route_label == label else None
+    if tracked and relay and blocked <= time.monotonic():
+        try:
+            frame = pairing_crypto.seal_frame(secret, label, req)
+            reply, ms = sync_relay.send(relay, frame, timeout)
+            return accept(pairing_crypto.open_frame(secret, reply, MAX_RESPONSE_BYTES), 'node-relay',
+                          relay['ip'], ms)
+        except (OSError, ValueError, UnicodeError, http.client.HTTPException):
+            sync_state.attempt(identity, 'node-relay', relay['ip'], 'connect')
+            with ROUTE_LOCK:
+                ROUTES[identity] = (label, routes[1:] + routes[:1])
+    if tracked:
+        sync_state.finish(identity)
+        with ROUTE_LOCK:
+            count = min(BACKOFF.get(identity, (0, 0))[0] + 1, 6)
+            BACKOFF[identity] = (count, time.monotonic() + random.uniform(1, min(8, 2 ** count)))
     log("TCP ERROR", error)
     return {"status": "error", "message": error}

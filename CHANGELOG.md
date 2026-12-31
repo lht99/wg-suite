@@ -1,5 +1,61 @@
 # Thay đổi
 
+## beta138.9
+
+- Đèn RX/TX nháy theo tốc độ khi một trong hai chiều tăng. Giữ kết quả Ping cũ khi đang đo lượt mới.
+- Cập nhật đèn và nhãn tại chỗ, giữ riêng trạng thái handshake và tín hiệu lưu lượng.
+
+## beta138.8
+
+- Tốc độ và độ sáng tín hiệu Ping theo độ trễ đo được. Tab Thiết bị đo các kết nối đang sáng đèn, gồm agent tới Controller.
+- Dòng IP công khai hiện địa chỉ khi còn kết nối.
+
+## beta138.7
+
+- Trace riêng tới một IP VPN được cấp quyền hoặc IP công khai, tối đa 20 chặng. Giữ nguyên vòng Ping peer.
+- Tab Thiết bị đo Ping từ gateway mỗi 10 giây khi đang mở. Hiện IP công khai và giờ bắt tay khi WireGuard còn thấy kết nối.
+- Cập nhật Controller và agent để dùng tính năng mới. Chưa kiểm chứng trên mạng WireGuard thật.
+
+## beta138.6
+
+- Ping tối đa 12 đích song song mỗi nguồn, giãn nhịp gửi gói. Hiện phản hồi đầu tiên, sau đó chốt trung bình và mất gói sau 4 lần thử.
+- Sơ đồ giữ nguyên nút và cạnh trong lúc đo, hiển thị trạng thái gửi việc và đang ping. Nâng cả Controller và agent để dùng chế độ mới.
+- Chưa kiểm chứng trên mạng WireGuard thật.
+
+## beta138.5
+
+- Sửa lỗi **Thiếu lệnh Ping** ở mọi đích khi đo từ NAS. Image dùng chung cho NAS và Controller đã có `iputils-ping`. Quá trình dựng image sẽ dừng nếu `ping -V` thất bại.
+- Cập nhật Controller trước, sau đó cập nhật container NAS và tạo lượt đo mới. Chưa kiểm chứng trên mạng WireGuard thật.
+
+## beta138.4
+
+- Chỉ đo Ping từ máy nguồn được chọn tới các đích được cấp quyền trong dải VPN hiện tại và hai đích Internet. Bỏ đo toàn mạng và Tracert.
+- Sơ đồ giữ vị trí nút trong vòng đo, hiện độ trễ hoặc mất gói trên cạnh. Chi tiết đường đi chỉ hiện khi bấm cạnh. Giữ tín hiệu theo lượt đo và tùy chọn giảm chuyển động.
+- **Chưa kiểm chứng trên mạng WireGuard thật.** Xem checklist và cách quay lui trong TESTING.md.
+
+## beta138.3
+
+- Chẩn đoán mới chỉ đo Ping. Sơ đồ theo máy nguồn và ma trận hiện độ trễ, mất gói, trạng thái từng cặp và tín hiệu theo lượt đo. Có tùy chọn giảm chuyển động.
+- Giữ đường trực tiếp, ước lượng qua Controller, sync relay và nhật ký kết nối. Máy beta có thể tự lên beta mới; máy chính thức chỉ tự lên bản chính thức.
+- Giới hạn 4 phép đo đồng thời mỗi nguồn, 8 việc toàn hệ thống. Giảm ghi SQLite khi long-poll và báo rõ máy cần nâng agent.
+- **Chưa kiểm chứng trên mạng WireGuard thật.** Xem checklist và cách quay lui trong TESTING.md.
+
+## beta138.2
+
+- Thêm đường sync dự phòng qua node VPN đủ điều kiện, chuyển khung mã hóa một chặng và ghi lịch sử mất, nối lại, đổi đường.
+- Hiển thị đường sync và nhật ký trên Controller và agent. **Chưa kiểm chứng trên mạng WireGuard thật.** Xem checklist và cách quay lui trong TESTING.md.
+- Cải thiện sơ đồ theo máy nguồn, hiển thị đường trực tiếp và đường qua Controller, tín hiệu đo và độ trễ từng chặng.
+
+## beta138.1 — chưa phát hành
+
+- Thêm thẻ độ trễ trung bình, p95, mất gói, cặp chậm nhất, màu cạnh và máy nghi nghẽn. Có thể bấm để lọc ma trận và sơ đồ.
+- Bản thử dùng image `beta138.1` và tag `beta` riêng khi được phép phát hành. Không cập nhật `latest`. Agent ổn định tiếp tục thấy phiên bản đồng bộ 137.
+- **Chưa kiểm chứng trên mạng WireGuard thật.** Cần hoàn thành checklist trong TESTING.md trước khi mở rộng sử dụng.
+
+- Thêm mục **Chẩn đoán route** trên Controller với ma trận, sơ đồ toàn mạng, chi tiết Ping và Tracert, so sánh hai vòng gần nhất.
+- Agent hỗ trợ tự nhận việc qua kênh đồng bộ mã hóa. Peer WireGuard thuần chỉ làm đích. Máy chưa hỗ trợ không được xếp việc.
+- Đánh dấu mất gói, độ trễ cao và các dấu hiệu đường trực tiếp hỏng hoặc đường về lệch. Khi thiếu dữ liệu, trang báo chưa xác định.
+
 ## 137
 
 > **Tương thích với 136** — chỉ đổi hiển thị trên Controller, không đổi giao thức đồng bộ. Chạy được với agent bản cũ.

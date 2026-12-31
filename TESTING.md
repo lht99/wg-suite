@@ -23,6 +23,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | Hàm | Tính năng được thử |
 |---|---|
 | `routes` | Route thủ công: thêm, xóa, nhập sai, Controller giao cùng dải, giao cho máy khác, lấy lại, khởi động lại agent, mất VPS, thời gian đồng bộ hai chiều |
+| `route_diagnostics` | Giao việc và nhận kết quả hai chiều qua đồng bộ có chữ ký, từ chối người chưa đăng nhập, thiết bị thuần chỉ là đích |
 | `sign_in` | OTP của agent: bật, bắt buộc, đặt lại, tắt cho mọi máy; yêu cầu hỗ trợ bị từ chối và được duyệt; mật khẩu mới; không lộ mật khẩu trong log |
 | `copies` | Sao lưu agent: đã mã hóa, khôi phục cho agent đang chạy, máy mới thay máy cũ, chọn sai bản, máy cũ còn chạy |
 | `client` | Laptop Windows chỉ làm client: vào VPN, đổi dải, tạm khóa, tắt bật, tường lửa, OTP, đặt lại mật khẩu, mất VPS, khởi động lại, đổi IP, bị xóa |
@@ -33,6 +34,41 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | `home` | DDNS của gateway: ghi vào QR, lệch thì dùng IP public, nhập sai, không lọt sang agent; QR trong nhà; laptop về nhà, ra ngoài, mạng lạ trùng số |
 | `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
 | `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
+
+## Chẩn đoán route
+
+### Sync relay và nhật ký kết nối
+
+- `tests/next/agent/test_sync_relay.py` thử chuyển sang node khi hai đường tới Controller lỗi, khung mã hóa, vé hết hạn, sai node và phát lại.
+- `tests/next/controller/test_sync_relay.py` thử lưu sự kiện, loại bản lặp, nhận biết máy im lặng và nối lại. Agent cũ không gửi `relay_v` vẫn dùng luồng sync cũ.
+- Trên mạng thật, kiểm tra một gateway có khóa riêng và trang web sẵn có truy cập được qua VPN. Chỉ node được cấp quyền mới nhận khung. Nếu trang chỉ nghe trên localhost thì node không được chọn làm relay. Không mở cổng hay đổi firewall để thử.
+- Vé relay có hiệu lực tối đa 120 giây. Sau khi thu hồi quyền, Controller ngừng cấp vé mới. Khung bên trong vẫn cần xác thực riêng tại Controller.
+- Đối chiếu đường và thời gian ở Controller với trang agent. Độ trễ sync hiển thị là thời gian mở kết nối TCP tới chặng đầu. Kiểm tra mất cả hai đường, chuyển relay, nối lại và màn hình 375 px. Chưa kiểm chứng trên WireGuard thật.
+
+- `tests/next/controller/test_route_diagnostics.py` thử giao việc theo máy nguồn, quyền, chữ ký, máy cũ, hết hạn và đường qua Controller.
+- `tests/next/agent/test_route_probe.py` thử lệnh Windows/Linux, thiếu lệnh, đọc route và bắt tay. `tests/next/agent/test_client_failover.py` thử chuyển Internet qua Controller.
+- Mở **Chẩn đoán route** ở màn hình 375 px và desktop. Kiểm tra menu, sơ đồ, chọn cạnh và xem độ trễ, mất gói.
+- Chọn máy nguồn rồi bấm **Đo máy nguồn**. Kiểm tra vị trí nút ổn định, chấm sáng theo lượt đo thật, dấu đỏ khi mất gói và tùy chọn giảm chuyển động.
+- Vòng mới chỉ chạy Ping. Thử agent cũ, máy mất kết nối, đường trực tiếp và ước lượng qua Controller. Cần thử riêng trên mạng WireGuard thật, gồm relay và chuyển Internet qua VPS.
+- Agent beta138.6 đo tối đa 12 đích cùng lúc, toàn hệ thống tối đa 24 việc. Agent beta138.5 nhận từng việc, tối đa 4 đích. Máy chưa hỗ trợ Ping vẫn đồng bộ bình thường.
+- Chạy `python -X utf8 -B tests/benchmark_route.py` để đo 10 đích giả lập, gồm hai đích im lặng. Thêm `--frames` để ghi kết quả JSON ra file. Đặt `PING_SAMPLES` trỏ tới file đó rồi chạy `node tests/route_ui_check.cjs` để đo lúc hiển thị, kiểm tra tín hiệu, vị trí nút và giảm chuyển động.
+
+### Checklist beta138.7 trên mạng thật
+
+- Chạy `tests/next/controller/test_peer_checks.py` qua bộ đơn vị và `node tests/route_ui_check.cjs` trên Edge. Kiểm tra Trace có chặng im lặng, IP sai, agent cũ, thay đổi endpoint, mất kết nối, chu kỳ 10 giây và dừng khi ẩn tab.
+- [ ] Thử NAS và Windows trên VPN thật, đối chiếu Trace tối đa 20 chặng, đổi mạng điện thoại và kiểm tra IP công khai cũ biến mất.
+
+- Kiểm tra `tests/next/agent/test_auto_update.py` cho beta → beta, chính thức → chính thức và chặn chính thức tự lên beta.
+
+Thống kê lấy trung bình theo các đích của máy nguồn. p95 dùng thứ hạng gần nhất của độ trễ trung bình từng đích.
+
+- [ ] Dùng máy thử riêng. Sao lưu dữ liệu Controller, cấu hình và dữ liệu từng agent bằng cách có sẵn. Giữ image và bộ cài 137, bảo vệ bản sao lưu như dữ liệu bí mật.
+- [ ] Nâng Controller trước, giữ một agent 137 và một agent beta. Kiểm tra đồng bộ cũ, quyền và trạng thái chưa hỗ trợ.
+- [ ] Cập nhật cả container NAS dùng làm máy nguồn. Kiểm tra `ping -V` trong container Controller và NAS. Chọn NAS, tạo lượt đo mới và kiểm tra các đích không còn báo **Thiếu lệnh Ping**. Bộ thử hệ thống dùng lệnh giả.
+- [ ] Đo hai chiều qua đường trực tiếp, qua Controller và hai đích Internet. Đối chiếu nút ra thực tế và số liệu Ping với phép đo độc lập. Phân biệt số đo và ước lượng.
+- [ ] Thử đường trực tiếp bị gián đoạn, relay chậm, đường về lệch, agent offline và đích ngoài quyền. Kiểm tra không đổi route hay tường lửa do phép đo.
+- [ ] Kiểm tra p95, mất gói, màu cạnh, menu và màn hình 375 px. Kiểm tra tín hiệu theo lượt đo và tùy chọn giảm chuyển động.
+- [ ] Nếu có lỗi, dừng tạo vòng đo. Quay agent thử về 137 bằng bộ cài/image 137 đã giữ, rồi quay Controller về image 137 với thư mục dữ liệu cũ. Kiểm tra đồng bộ và quyền. Các bảng chẩn đoán được thêm riêng. Chỉ phục hồi bản sao lưu nếu cần, sau khi giữ bản dữ liệu hiện tại và xem xét thay đổi phát sinh.
 
 Failover Internet qua VPS (bản 129) không có kịch bản cả-hệ-thống vì WireGuard giả không dựng được punch thật. Logic quyết định (chuyển khi mất đường trực tiếp, quay lại khi có handshake mới, gateway offline hẳn không nhảy vòng, chỉ khi được cấp quyền, đổi exit thủ công lúc đang failover) thử ở `tests/next/agent/test_client_failover.py`; cờ quyền trong cấu hình client ở `tests/next/controller/test_peer_issue.py`. **Chưa kiểm trên CGNAT/symmetric NAT thật.**
 

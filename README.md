@@ -11,6 +11,8 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 ## Tính năng
 
 - **Thiết bị**: thêm bằng QR, file hoặc link có hạn; tạm khóa, hạn dùng, đổi IP, chẩn đoán.
+- **Thiết bị** hiện IP công khai khi còn bắt tay và đo Ping từ gateway mỗi 10 giây khi mở tab. **Trace** trong Chẩn đoán route chạy riêng, tối đa 20 chặng.
+- **Chẩn đoán route**: chọn máy nguồn để đo Ping các đích được cấp quyền và hai đích Internet trên sơ đồ.
 - **Nhiều gateway**: NAS và máy Windows đưa thiết bị vào mạng nhà và ra Internet, nối thẳng khi mạng cho phép.
 - **Quyền theo từng gateway**: sửa AllowedIPs và thấy ngay agent đang dùng gì.
 - **Tốc độ và lưu lượng trực tiếp**, kèm biểu đồ 30 ngày.
@@ -190,6 +192,8 @@ Trong tab **Cài đặt** của agent, mặc định tắt. Người dùng máy 
 | Đặt DDNS cho nhà | **Gateway → Đặt DDNS** |
 | QR dùng khi ở nhà | **Thiết bị → QR / config → Dùng ở đâu** |
 | Tìm lỗi kết nối của một máy | **Thiết bị → Khác → Chẩn đoán** |
+| Tìm điểm nghẽn | **Chẩn đoán route** → chọn máy nguồn → **Đo máy nguồn** |
+| Xem mất kết nối và đường sync | **Chẩn đoán route → Đường đồng bộ và nhật ký kết nối**. Relay chỉ dùng node được cấp quyền có trang web sẵn truy cập được qua VPN. |
 | Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
 | Cho một dải mạng nằm sau một máy | **Thiết bị → Quyền**, sửa AllowedIPs |
 | Đăng nhập hai lớp cho Controller | **Cài đặt → Tài khoản** |
@@ -213,7 +217,15 @@ sudo docker build --network host -t wg-suite:dev .
 
 Phần Windows trong `windows/app/agent` và `app/windows` được tạo từ `app/next/agent`; hãy sửa ở đó rồi chạy `tools/build_windows.py`.
 
-Phát hành: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
+Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
+
+### Bản thử chẩn đoán route
+
+Bản thử `beta138.9` dùng image `beta138.9` và `beta`. Quy trình gắn tag `vbeta138.9` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+
+Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
+
+Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compose.beta.yml` trên máy thử. Sao lưu dữ liệu và giữ image 137 để quay lui. Agent ổn định không tự cập nhật lên beta. Xem checklist và cách quay lui trong [TESTING.md](TESTING.md).
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 

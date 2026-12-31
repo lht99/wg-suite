@@ -99,6 +99,17 @@
     note("Máy được chọn phải tới được dải đó. Ở máy chỉ làm client, dải mạng được chọn trên Controller: **Thiết bị** → **Sửa**.")]];
   const GUIDES = {
     controller: v => [featurePart("controller"),
+      ["Chẩn đoán route", "route-diagnostics", [
+        p("Mở **Chẩn đoán route** trên Controller. Chọn máy nguồn rồi bấm **Đo máy nguồn**. Máy đo các đích được cấp quyền trong dải VPN của Controller và hai đích Internet 1.1.1.1, 8.8.8.8. Chỉ agent đã báo hỗ trợ Ping mới nhận việc."),
+        p("Chọn máy nguồn, nhập IP VPN được phép hoặc IP công khai rồi bấm **Trace**. Dấu * là chặng không trả lời. Trace chạy riêng tối đa 20 chặng."),
+        p("Mở **Thiết bị** để xem IP công khai mới nhất và thời gian bắt tay. Gateway đo Ping từng thiết bị mỗi 10 giây. Khi rời tab, trang ngừng yêu cầu đo mới."),
+        p("Máy nguồn đo tối đa 12 đích song song. Khi **Đang ping**, số ms là phản hồi đầu tiên. Sau 4 lần thử, cạnh hiện trung bình hoặc 100% nếu không nhận được gói nào."),
+        p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Có thể bật **Giảm chuyển động**. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
+        p("Sơ đồ hiện Ping trung bình hoặc mất gói trên từng cạnh. Xanh là tốt, vàng là chậm hoặc chưa rõ, đỏ là mất gói nhiều. Bấm cạnh để xem đường trực tiếp và đường qua Controller."),
+        p("Nút ra Internet được suy ra từ route đã đo trong cùng vòng. Khi thiếu dữ liệu, trang hiện **Chưa xác định**."),
+        p("Phần **Đường đồng bộ và nhật ký kết nối** cho biết đường tới Controller, lần thành công và lúc mất hoặc nối lại. Độ trễ sync là thời gian mở kết nối tới chặng đầu."),
+        p("Khi cả hai đường tới Controller lỗi, agent có thể chuyển khung đã mã hóa qua node VPN được cấp quyền. Node cần có khóa riêng và trang web sẵn có truy cập được qua VPN. Trang chỉ nghe localhost không làm relay."),
+        note("Kết quả không trả lời có thể do ICMP bị chặn. Đường qua Controller có thể là ước lượng từ hai phép đo; bấm cạnh để xem chi tiết.")]],
       ["1. Lấy mã cài đặt", "code", [
         p("Lần đầu mở web, trang hỏi mã 8 số. Mã nằm trong log của container, để chứng minh bạn là chủ máy."),
         h("Cách 1: dòng lệnh"), p("Đăng nhập SSH vào VPS rồi dán lệnh này. Kết quả là đường link, 8 số cuối là mã."), cmd(FIND_CODE(v.web)),

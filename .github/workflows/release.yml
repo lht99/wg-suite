@@ -1,7 +1,7 @@
 name: release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]*"]
 permissions:
   contents: write
 jobs:
@@ -18,8 +18,9 @@ jobs:
         run: echo "N=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - name: The tag and the program must say the same version
         run: |
-          grep -q "^VERSION = '$N'" app/common/version.py
-          grep -q "^VERSION = '$N-win'" app/windows/app/version.py
+          [[ "$N" =~ ^[0-9]+$ ]]
+          grep -Fx "VERSION = '$N'" app/common/version.py
+          grep -Fx "VERSION = '$N-win'" app/windows/app/version.py
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4

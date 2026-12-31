@@ -1,13 +1,15 @@
 """What people do with the suite, one function for each part. All run on a NAS and on Windows, and need nothing of each other."""
 import http.client
 import json
+from contextlib import closing
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import threading
 import time
 
-from harness import NETWORK, PASSWORD, Gateway, Phone, Refused, System, free_port, ready, wait
+from harness import NETWORK, PASSWORD, Browser, Gateway, Phone, Refused, System, free_port, ready, wait
 
 ONE, RANGE = '11.11.11.11/32', '12.12.12.0/24'
 
@@ -779,4 +781,54 @@ def home(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, compat, buttons, moving, wake, home]
+def route_diagnostics(folder, windows):
+    """Signed jobs travel through real sync with simulated probe commands."""
+    s, gateway, lan, store = ready(folder, windows)
+    try:
+        anonymous = Browser(s.vps.port)
+        anonymous.refused('/api/route-create', {})
+        anonymous.refused('/api/route-view', {})
+        for action in ('trace-create', 'trace-view', 'device-ping'):
+            anonymous.refused('/api/' + action, {})
+
+        def supported():
+            with closing(sqlite3.connect(database(s))) as con:
+                if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_ping_capabilities'").fetchone():
+                    return False
+                return con.execute('SELECT 1 FROM route_ping_capabilities WHERE source=?', (gateway.ip,)).fetchone()
+
+        wait(supported, what='gateway khai hỗ trợ chẩn đoán')
+        rid = s.vps('/api/route-create', {'source': gateway.ip})['round']
+
+        def measured():
+            view = s.vps('/api/route-view', {'source': gateway.ip})
+            assert view['round']['id'] == rid
+            cells = {(c['source'], c['target']): c for c in view['cells']}
+            controller = NETWORK + '.1'
+            for target in (controller, '1.1.1.1', '8.8.8.8'):
+                cell = cells[(gateway.ip, target)]
+                assert cell['state'] == 'done', cell['state']
+                assert cell['analysis']['loss'] == 0, cell['analysis']
+            assert all(source == gateway.ip for source, _ in cells)
+            assert lan['wg_ip'] not in view['sources'] and store['wg_ip'] not in view['sources']
+            return True
+
+        wait(measured, 90, 'đo từ gateway qua đồng bộ có chữ ký')
+        assert 'Chẩn đoán route' in s.vps('/')
+        s.vps.refused('/api/trace-create', {'source': gateway.ip, 'target': 'hostname.invalid'})
+        trace = s.vps('/api/trace-create', {'source': gateway.ip, 'target': NETWORK + '.1'})
+        result = wait(lambda: s.vps('/api/trace-view', trace)['result'], 45, 'Trace riêng')
+        assert result['hops'] == [[None, None], [NETWORK + '.1', 18]]
+        assert s.vps('/api/route-view', {'source': gateway.ip})['round']['id'] == rid
+        devices = s.vps('/api/device-ping', {'start': 'yes'})
+        assert devices['agents'][gateway.ip] == 'ready'
+        def sample():
+            rows = s.vps('/api/device-ping', {})['checks'].get(gateway.ip, {})
+            return any(item.get('times') == [12, 12] for item in rows.values())
+        wait(sample, 15, 'Ping từ gateway tới thiết bị')
+        s.said('chẩn đoán: một nguồn có kết quả, hai đích Internet, yêu cầu chưa đăng nhập bị từ chối')
+    finally:
+        s.close()
+
+
+ALL = [routes, sign_in, copies, client, daily, odd, compat, buttons, moving, wake, home, route_diagnostics]

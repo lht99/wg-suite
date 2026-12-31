@@ -24,6 +24,7 @@ from modules.agent_wait import agent_wait
 from modules.client_config import client_config, client_update, client_wait
 from modules.gateway_db import init_db
 from modules.sync_diagnostics import SyncDiagnostics
+from modules import route_diagnostics, sync_relay
 
 # 1 MiB so an encrypted request (hex-encoded, so ~2x) with a large backup still fits; a bad value never crashes startup.
 LIMIT, DEADLINE = 1048576, 10
@@ -42,6 +43,7 @@ MAX_OPEN = _limit('WG_SYNC_MAX_OPEN', 256, 16)
 MAX_PER_SOURCE = _limit('WG_SYNC_MAX_PER_SOURCE', 64, 8)
 BUSY = b'{"status":"error","message":"too many connections from your network"}\n'
 COMMANDS = {
+    'agent_route_result_v1': route_diagnostics.agent_result, 'client_route_result_v1': route_diagnostics.client_result,
     'agent_register_v2': agent_register, 'agent_register_v3': agent_register, 'agent_export_v2': agent_export, 'agent_export_v3': agent_export_v3,
     'agent_backup_v1': agent_backup.receive, 'agent_wait_v1': agent_wait, 'client_config_v1': client_config, 'client_wait_v1': client_wait, 'client_update_v1': client_update, 'agent_update_v1': agent_update, 'move_v1': mover.serve, 'agent_move_v1': agent_move, 'agent_sync_ack_v1': handle_ack, 'agent_peer_status_v1': handle_ack,
 }
@@ -109,6 +111,11 @@ def handle(request, source):
         return {'status': 'error', 'message': 'unsupported command'}
     try:
         result = COMMANDS[command](request, source) if command == 'move_v1' else COMMANDS[command](request)
+        if command in ('agent_register_v2', 'agent_register_v3') and result.get('status') == 'ok':
+            try:
+                sync_relay.register(request, result)
+            except Exception as exc:
+                log('RELAY REGISTER ERROR', type(exc).__name__)  # Relay is optional for normal sync.
     except Exception as exc:
         log('REQUEST ERROR', command, type(exc).__name__)
         result = {'status': 'error', 'message': 'internal error'}

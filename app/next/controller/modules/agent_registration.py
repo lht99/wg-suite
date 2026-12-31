@@ -15,7 +15,7 @@ import threading
 import sqlite3
 
 import pairing_crypto
-from version import VERSION
+from version import sync_version
 from modules.gateway_db import db
 from wgenv import NETWORK as WG_NETWORK
 
@@ -220,7 +220,7 @@ def agent_register(req):
                     eph_private, agent_eph, agent_eph, controller_eph, token, own_key)
             _SESSIONS[token] = (own_ip, own_key, expires, session_secret_value, secret)  # [4]: long-term key for backup unwrap.
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
-                      "session_id": token, "session_expires": expires, "controller_version": VERSION, "enc": True,
+                      "session_id": token, "session_expires": expires, "controller_version": sync_version(req.get('agent_version')), "enc": True,
                       "frame": True,  # 128: this Controller understands the binary length-framed envelope; a 127 reply omits it.
                       "controller_wg_ip": _controller_wg_ip()}
             if controller_eph is not None:

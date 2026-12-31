@@ -41,7 +41,7 @@ import identities
 import latest
 import mover
 import old_state
-from modules import gateway_db
+from modules import gateway_db, route_web, peer_checks_api
 from modules.agent_registration import sign_request
 import peer_issue
 import peer_removal
@@ -1393,7 +1393,7 @@ MOVE_POSTS = {'/api/move-check', '/api/move-redo', '/api/move-approve', '/api/mo
 GETS = {'/api/gateway-ports': gateway_settings, '/api/move': move_view, '/api/release': release_view, '/api/extras': extras, '/api/traffic': traffic.view, '/api/overview': overview, '/api/requests': requests, '/api/issued': issued, '/api/wireguard': wireguard}
 POSTS = {'/api/check': lambda form: {'steps': check(form)[1]}, '/api/install': install_by_hand,
          '/api/move-read': move_read, '/api/move-ask': move_ask, '/api/move-again': move_again, '/api/move-close': move_close, '/api/make-interface': make_interface, '/api/drop-interface': drop_interface}
-WEB_WORDS = {'/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
+WEB_WORDS = {'/api/trace-create': 'lượt Trace', '/api/check': 'kiểm tra cài đặt', '/api/install': 'cài Controller', '/api/make-interface': 'tạo interface', '/api/drop-interface': 'bỏ interface vừa tạo', '/api/release-check': 'kiểm tra bản mới',
              '/api/settings': 'cài đặt Controller', '/api/approve': 'duyệt máy', '/api/replace-key': 'key mới của máy', '/api/create-peer': 'thiết bị mới', '/api/delete-peer': 'xóa thiết bị', '/api/peer-config': 'mở QR / config',
              '/api/change-peer': 'sửa thiết bị', '/api/pause-peer': 'tạm khóa thiết bị', '/api/default-gateway': 'gateway mặc định', '/api/name-machine': 'tên máy', '/api/gateway-host': 'tên DDNS của gateway', '/api/gateway-port': 'port UDP của gateway', '/api/gateway-address': 'IP của gateway', '/api/change-address': 'IP của máy', '/api/interface-port': 'port WireGuard', '/api/interface-restart': 'khởi động lại interface', '/api/interface-relay': 'việc nối các máy qua VPS',
              '/api/clean-peers': 'dọn thiết bị đã xóa', '/api/share-peer': 'link chia sẻ', '/api/backup': 'bản sao lưu', '/api/account': 'tài khoản', '/api/password': 'mật khẩu mới', '/api/stop-managing': 'việc ngừng quản lý interface',
@@ -1419,7 +1419,28 @@ def web_action(text):
         print(version.now(), text, flush=True)
 
 
+def device_ping(form):
+    from modules.agent_registration import _controller_wg_ip
+    presence = STORE.health()['peer_presence'] if form.get('start') in ('yes', 'resume') else None
+    return peer_checks_api.devices(form, presence, _controller_wg_ip())
+
+
+def trace_create(form):
+    result = peer_checks_api.create(form)
+    web_action('THÀNH CÔNG: đã giao lượt Trace')
+    return result
+
+
+def route_create(form):
+    result = route_web.create(form)
+    web_action('THÀNH CÔNG: đã tạo vòng đo route')
+    return result
+
+
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
+                   '/api/trace-create': trace_create, '/api/trace-view': peer_checks_api.view,
+                   '/api/device-ping': device_ping,
+                   '/api/route-create': route_create, '/api/route-view': route_web.view,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
@@ -1434,7 +1455,7 @@ def script(path):
     return content, gzip.compress(content, 9, mtime=0), hashlib.sha256(content).hexdigest()[:16]
 
 
-SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js', '/machine.js', '/extras.js')
+SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js', '/machine.js', '/extras.js', '/route_matrix.js', '/peer_checks.js')
 
 
 def named_scripts(page):
