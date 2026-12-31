@@ -69,7 +69,7 @@ class LatestTests(unittest.TestCase):
         self.assertTrue(version.newer('138', 'beta138.1'))
         self.assertFalse(version.newer('137', 'beta138.1'))
         self.assertIsNone(latest.offer('beta138.1', {'docker': '137'}))
-        self.assertEqual(version.sync_version(), version.VERSION)
+        self.assertEqual(version.sync_version(), version.BETA_BASE if version.prerelease(version.VERSION) else version.VERSION)
         with patch.object(version, 'VERSION', 'beta138.1'):
             self.assertEqual(version.sync_version(), version.BETA_BASE)
 

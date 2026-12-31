@@ -257,6 +257,7 @@ function clientRow(i) {
   card.append(top);
   if (c.message) card.append(el("small", c.message, "warn"));
   if (c.on && c.internet) card.append(el("small", c.internet, "bad"));
+  if (c.on && c.exit_name) card.append(el("small", "Internet: " + (c.failover ? "Dự phòng qua " : "Đang dùng ") + c.exit_name + (c.exit_ms != null ? ` · ${c.exit_ms} ms` : "") + (c.failover_why ? " · " + c.failover_why : ""), c.failover ? "warn" : ""));
 
   const conn = block("Kết nối"), facts = el("dl", "", "facts");
   const fact = (k, v, vcls) => facts.append(el("dt", k), el("dd", v, vcls));

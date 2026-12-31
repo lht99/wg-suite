@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta139.1
+
+- Khi bật tự chuyển, ưu tiên gateway chính. Nếu mất kết nối hoặc Internet liên tiếp, thử gateway dự phòng đã cấp quyền theo ping thấp nhất; VPS là đường cuối.
+- Kiểm tra Internet qua từng gateway, giữ đường chính để dò hồi phục và hiển thị lý do chuyển. QR tĩnh giữ nguyên hành vi.
+- Chưa kiểm chứng trên mạng WireGuard thật.
+
 ## 138
 
 - Phát hành chính thức các cải tiến chẩn đoán Ping, Trace riêng và giao diện theo máy nguồn.
