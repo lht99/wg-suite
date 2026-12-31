@@ -11,6 +11,17 @@ import route_probe as probe
 
 
 class ProbeTests(unittest.TestCase):
+    def test_ping_only_never_runs_trace(self):
+        for windows in (False, True):
+            commands = []
+            def execute(args, **kwargs):
+                commands.append(args[0])
+                return SimpleNamespace(stdout=b'Reply time=12ms TTL=64', returncode=0)
+            result = probe.run('10.8.0.4', windows=windows, ping_only=True,
+                               which=lambda name: name if name == 'ping' else None, execute=execute)
+            self.assertEqual(commands, ['ping'])
+            self.assertNotIn('trace', result)
+            self.assertTrue(probe.result_ok(result))
     def test_exit_uses_live_route_and_longest_prefix(self):
         key = base64.b64encode(b'a' * 32).decode()
         other = base64.b64encode(b'b' * 32).decode()

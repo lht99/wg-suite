@@ -20,6 +20,18 @@ from modules import route_web, route_analysis
 
 
 class RouteTests(unittest.TestCase):
+    def test_ping_round_requires_ping_capability(self):
+        permissions = {'10.8.0.2': {'10.8.0.4'}, '10.8.0.3': {'10.8.0.4'}}
+        diag.note_capable('10.8.0.2', self.public, diag.db_readonly, ping=True)
+        diag.create_round(permissions=permissions, local=False, ping_only=True)
+        self.assertFalse(diag.pending('10.8.0.2', owner=self.public))
+        job = diag.take('10.8.0.2', owner=self.public, ping=True)
+        self.assertEqual(job['mode'], 'ping')
+        self.assertIsNone(diag.take('10.8.0.3', owner=self.public, ping=True))
+        result = {'ping': {'status': 'ok', 'sent': 4, 'received': 1, 'ms': [12]}}
+        self.assertFalse(diag.record('10.8.0.2', job, dict(result, trace={'status': 'missing'}), owner=self.public))
+        self.assertTrue(diag.record('10.8.0.2', job, result, owner=self.public))
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)

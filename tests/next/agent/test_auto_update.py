@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import nas_update
 import store
+import version
 
 
 class FakeWin:
@@ -46,6 +47,20 @@ class AutoUpdateTests(unittest.TestCase):
 
     def test_off_does_nothing(self):
         self.assertEqual(self.run_auto(FakeWin(), enabled=False), [])
+
+    def test_auto_follows_release_channel(self):
+        for installed, offered, expected in [('beta138.2', 'beta138.3', True), ('beta138.2', '138', True),
+                                             ('137', 'beta138.3', False), ('137', '138', True)]:
+            with self.subTest(installed=installed, offered=offered):
+                nas_update._TRIED.clear()
+                with patch.object(nas_update, 'windows', FakeWin()), patch.object(nas_update, 'auto_enabled', lambda: True), \
+                        patch.object(nas_update, 'newer', lambda v: version.newer(v, installed)), \
+                        patch.object(nas_update, 'start') as gateway_start, patch.object(nas_update, 'client_start') as client_start:
+                    nas_update.auto(agent(offered), None, lambda *x: None)
+                    self.assertEqual(gateway_start.called, expected)
+                    nas_update._TRIED.clear()  # Both roles share the process-local retry cache in this test.
+                    nas_update.client_auto(client(offered), lambda *x: None)
+                    self.assertEqual(client_start.called, expected)
 
     def test_nas_without_windows_does_nothing(self):
         self.assertEqual(self.run_auto(None), [])

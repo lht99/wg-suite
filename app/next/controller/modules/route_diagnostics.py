@@ -16,6 +16,8 @@ GAP = 2
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS route_rounds (id TEXT PRIMARY KEY, created INTEGER, expires INTEGER);
 CREATE TABLE IF NOT EXISTS route_capabilities (source TEXT PRIMARY KEY, owner TEXT);
+CREATE TABLE IF NOT EXISTS route_ping_capabilities (source TEXT PRIMARY KEY, owner TEXT, seen INTEGER);
+CREATE TABLE IF NOT EXISTS route_round_modes (round_id TEXT PRIMARY KEY, mode TEXT);
 CREATE TABLE IF NOT EXISTS route_snapshots (round_id TEXT PRIMARY KEY, body TEXT);
 CREATE TABLE IF NOT EXISTS route_jobs (
  id TEXT PRIMARY KEY, round_id TEXT, source TEXT, target TEXT, expires INTEGER, owner TEXT,
@@ -66,12 +68,29 @@ def inventory():
     return permissions
 
 
-def note_capable(source, owner, connect=None):
+def note_capable(source, owner, connect=None, ping=False):
     """Remember authenticated support without writing on every long poll."""
     try:
         _note_capable(source, owner, connect)
+        if ping:
+            with closing(db()) as con, con:
+                con.executescript(SCHEMA)
+                con.execute('INSERT OR REPLACE INTO route_ping_capabilities VALUES(?,?,?)',
+                            (source, owner, int(time.time())))
+        else:
+            _forget_ping(owner, connect)
     except sqlite3.Error:
         pass  # A diagnostic must never interrupt ordinary synchronization.
+
+
+def _forget_ping(owner, connect=None):
+    with closing((connect or db_readonly)()) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_ping_capabilities'").fetchone():
+            return
+        if not con.execute('SELECT 1 FROM route_ping_capabilities WHERE owner=?', (owner,)).fetchone():
+            return
+    with closing(db()) as con, con:
+        con.execute('DELETE FROM route_ping_capabilities WHERE owner=?', (owner,))
 
 
 def _note_capable(source, owner, connect):
@@ -88,6 +107,7 @@ def _note_capable(source, owner, connect):
 def note_unsupported(owner, connect=None):
     """A downgraded agent no longer receives work from earlier rounds."""
     try:
+        _forget_ping(owner, connect)
         with closing((connect or db_readonly)()) as con:
             if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_capabilities'").fetchone():
                 return
@@ -111,7 +131,7 @@ def owner_for(source):
         return next((r['public_key'] for r in peer_issue.rows(con) if r['wg_ip'] == source), None)
 
 
-def create_round(selections=None, *, permissions=None, now=None, local=True, fallback_source=None):
+def create_round(selections=None, *, permissions=None, now=None, local=True, fallback_source=None, ping_only=False):
     """Snapshot allowed pairs. Selections may narrow the snapshot."""
     now = int(time.time() if now is None else now)
     permissions = inventory() if permissions is None else permissions
@@ -134,12 +154,18 @@ def create_round(selections=None, *, permissions=None, now=None, local=True, fal
     with closing(db()) as con, con:
         con.executescript(SCHEMA)
         caps = dict(con.execute('SELECT source,owner FROM route_capabilities'))
+        if ping_only:
+            caps = dict(con.execute('SELECT source,owner FROM route_ping_capabilities'))
         supported = {s for s, owner in owners.items() if s == 'controller' or caps.get(s) == owner}
         snapshot = [{'source': s, 'target': t, 'supported': s in supported} for s, t in sorted(pairs)]
         con.execute('DELETE FROM route_snapshots WHERE round_id IN (SELECT id FROM route_rounds WHERE expires < ?)', (now - 86400,))
         con.execute('DELETE FROM route_jobs WHERE expires < ?', (now - 86400,))
         con.execute('DELETE FROM route_rounds WHERE expires < ?', (now - 86400,))
+        con.execute('DELETE FROM route_round_modes WHERE round_id NOT IN (SELECT id FROM route_rounds)')
         con.execute('INSERT INTO route_rounds VALUES(?,?,?)', (rid, now, expiry))
+        if ping_only:
+            con.execute('INSERT INTO route_round_modes VALUES(?,?)', (rid, 'ping'))
+            con.execute("UPDATE route_jobs SET state='skipped' WHERE round_id<>? AND state IN ('queued','leased','conditional')", (rid,))
         con.execute('INSERT INTO route_snapshots VALUES(?,?)', (rid, json.dumps(snapshot)))
         con.executemany('INSERT INTO route_jobs(id,round_id,source,target,expires,state,owner) VALUES(?,?,?,?,?,?,?)',
                         [(secrets.token_hex(16), rid, s, t, expiry, 'queued', owners[s])
@@ -172,6 +198,8 @@ def matrix(now=None):
                 "SELECT source,target,result FROM route_jobs WHERE round_id=? AND state='done'", (before[0],))}
         jobs = {(s, t): (state, at) for s, t, state, at in con.execute(
             'SELECT source,target,state,dispatched FROM route_jobs WHERE round_id=?', (rid,))}
+        ping_round = _mode(con, rid) == 'ping'
+        seen = dict(con.execute('SELECT source,seen FROM route_ping_capabilities')) if ping_round else {}
         latest, current = {}, {}
         for s, t, result, at, round_id in con.execute('''SELECT source,target,result,dispatched,round_id FROM route_jobs
                 WHERE state='done' ORDER BY dispatched DESC,rowid DESC'''):
@@ -186,15 +214,24 @@ def matrix(now=None):
             state = jobs.get(pair, ('queued', 0))[0]
             cell['state'] = ('unsupported' if not cell['supported'] or state == 'unsupported' else 'skipped' if state == 'skipped'
                              else 'expired' if state != 'done' and now >= expires
+                             else 'offline' if ping_round and state != 'done' and pair[0] != 'controller' and seen.get(pair[0], 0) < now - 90
                              else 'running' if state == 'leased' and now - jobs[pair][1] < LEASE
                              else 'pending' if state != 'done' else 'done')
+            cell['started'] = jobs.get(pair, ('', 0))[1]
             cell['last'] = current.get(pair) or latest.get(pair)
             cell['previous'] = previous.get(pair) if cell['state'] == 'done' else None
         return {'round': {'id': rid, 'created': created, 'expires': expires},
                 'previous_round': {'id': before[0], 'created': before[1]} if before else None, 'cells': cells}
 
 
-def eligible(con, source, now, owner):
+def _mode(con, rid):
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_modes'").fetchone():
+        row = con.execute('SELECT mode FROM route_round_modes WHERE round_id=?', (rid,)).fetchone()
+        return row[0] if row else None
+    return None
+
+
+def eligible(con, source, now, owner, ping=False):
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():
         return None
     if con.execute("SELECT count(*) FROM route_jobs WHERE state='leased' AND dispatched > ?", (now - LEASE,)).fetchone()[0] >= PARALLEL:
@@ -203,28 +240,34 @@ def eligible(con, source, now, owner):
         return None
     if con.execute("SELECT 1 FROM route_jobs WHERE source=? AND state='leased' AND dispatched > ?", (source, now - LEASE)).fetchone():
         return None
+    legacy = '' if ping or not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_modes'").fetchone() else (
+        ' AND round_id NOT IN (SELECT round_id FROM route_round_modes)')
     return con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
         WHERE source=? AND owner=? AND expires>? AND (state='queued' OR (state='leased' AND dispatched<=?))
-        ORDER BY rowid LIMIT 1""", (source, owner, now, now - LEASE)).fetchone()
+        """ + legacy + ' ORDER BY rowid LIMIT 1', (source, owner, now, now - LEASE)).fetchone()
 
 
-def pending(source, now=None, connect=None, owner=None):
+def pending(source, now=None, connect=None, owner=None, ping=False):
     try:
         with closing((connect or db_readonly)()) as con:
-            return bool(eligible(con, source, int(time.time() if now is None else now), owner or owner_for(source)))
+            return bool(eligible(con, source, int(time.time() if now is None else now), owner or owner_for(source), ping))
     except sqlite3.Error:
         return False
 
 
-def take(source, now=None, owner=None):
+def take(source, now=None, owner=None, ping=False):
     now = int(time.time() if now is None else now)
     with closing(db()) as con, con:
         con.execute('BEGIN IMMEDIATE')
-        row = eligible(con, source, now, owner or owner_for(source))
+        row = eligible(con, source, now, owner or owner_for(source), ping)
         if not row:
             return None
         con.execute("UPDATE route_jobs SET state='leased',dispatched=? WHERE id=?", (now, row[0]))
-    return dict(zip(('id', 'round', 'source', 'target', 'expires'), row))
+        mode = _mode(con, row[1])
+    job = dict(zip(('id', 'round', 'source', 'target', 'expires'), row))
+    if mode:
+        job['mode'] = mode
+    return job
 
 
 def record(source, job, result, now=None, owner=None):
@@ -237,6 +280,9 @@ def record(source, job, result, now=None, owner=None):
         return False
     with closing(db()) as con, con:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():
+            return False
+        mode = _mode(con, job['round'])
+        if job.get('mode') != mode or (mode == 'ping' and 'trace' in result) or (not mode and 'trace' not in result):
             return False
         cur = con.execute("""UPDATE route_jobs SET state='done',result=?
             WHERE id=? AND round_id=? AND source=? AND target=? AND expires=? AND owner=?
@@ -253,9 +299,10 @@ def record(source, job, result, now=None, owner=None):
 
 def run_local():
     while True:
-        job = take('controller')
+        job = take('controller', ping=True)
         if job:
-            record('controller', job, route_probe.run(job['target']))
+            result = route_probe.run(job['target'], ping_only=True) if job.get('mode') == 'ping' else route_probe.run(job['target'])
+            record('controller', job, result)
         else:
             with closing(db_readonly()) as con:
                 active = con.execute("""SELECT 1 FROM route_jobs WHERE source='controller' AND expires>?
@@ -278,7 +325,7 @@ def response(req, source, key, owner):
     if req.get('diag_v') != 1 or type(req.get('diag_v')) is not int:
         return {}
     try:
-        job = take(source, owner=owner)
+        job = take(source, owner=owner, ping=req.get('ping_v') == 1)
     except sqlite3.Error:
         return {}
     return {'diagnostics': route_probe.offer(key, source, req['nonce'], job)} if job else {}

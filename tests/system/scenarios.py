@@ -806,7 +806,8 @@ def route_diagnostics(folder, windows):
             for pair in (('controller', gateway.ip), (gateway.ip, controller)):
                 cell = cells[pair]
                 assert cell['state'] == 'done', cell['state']
-                assert cell['analysis']['loss'] == 0 and cell['analysis']['hops'], cell['analysis']
+                assert cell['analysis']['loss'] == 0, cell['analysis']
+                assert 'trace' not in cell['last']['result'], 'Vòng mới chỉ đo ping'
             assert not any(source in (lan['wg_ip'], store['wg_ip']) for source, _ in cells)
             return True
 

@@ -164,7 +164,7 @@ def annotate(cells, controller, now, created):
         state, src, dst = cell.get('state'), cell['source'], cell['target']
         if state == 'unsupported':
             notes.append('Agent chưa hỗ trợ')
-        elif state in ('pending', 'expired'):
+        elif state in ('pending', 'expired', 'offline'):
             if state == 'expired' or now - created >= 60:
                 notes.append('Agent có thể mất kết nối hoặc chưa trả lời')
         if result:

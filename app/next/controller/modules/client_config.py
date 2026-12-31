@@ -112,11 +112,11 @@ def client_wait(req, **timing):
         return {'status': 'ok', 'version': '', 'busy': True}
     source = route_diagnostics.client_source(who[0], db_readonly) if req.get('diag_v') == 1 else None
     if source:
-        route_diagnostics.note_capable(source, who[0], db_readonly)
+        route_diagnostics.note_capable(source, who[0], db_readonly, ping=req.get('ping_v') == 1)
     elif req.get('diag_v') != 1:
         route_diagnostics.note_unsupported(who[0], db_readonly)
     def current():
-        if source and route_diagnostics.pending(source, connect=db_readonly, owner=who[0]):
+        if source and route_diagnostics.pending(source, connect=db_readonly, owner=who[0], ping=req.get('ping_v') == 1):
             return 'route-pending'
         try:
             return described(who[0])['version']

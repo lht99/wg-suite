@@ -53,7 +53,9 @@ def verified(key, source, nonce, envelope, now=None):
 
 def job_ok(job):
     try:
-        if not isinstance(job, dict) or set(job) != {'id', 'round', 'source', 'target', 'expires'}:
+        if not isinstance(job, dict) or set(job) - {'mode'} != {'id', 'round', 'source', 'target', 'expires'}:
+            return False
+        if 'mode' in job and job['mode'] != 'ping':
             return False
         if not all(isinstance(job[k], str) and re.fullmatch(r'[a-f0-9]{32}', job[k]) for k in ('id', 'round')):
             return False
@@ -96,7 +98,7 @@ def parse_trace(text, probes=1):
     return sorted(hops, key=lambda h: h['hop'])[:MAX_HOPS]
 
 
-def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
+def run(target, *, windows=None, which=shutil.which, execute=subprocess.run, ping_only=False):
     target = address(target)
     windows = os.name == 'nt' if windows is None else windows
 
@@ -116,6 +118,13 @@ def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
 
     ping_args = lambda _: ['-n', '4', '-w', '1000', target] if windows else ['-n', '-c', '4', '-W', '1', target]
     ping = command(['ping'], ping_args, 8, parse_ping)
+    if ping_only:
+        result = {'ping': ping}
+        path = path_route(target, windows=windows, which=which, execute=execute)
+        result.update(path)
+        if target in INTERNET:
+            result.update(as_exit(path))
+        return result
     if windows:
         trace = command(['tracert'], lambda _: ['-d', '-h', '15', '-w', '1000', target], 25,
                         lambda t: {'hops': parse_trace(t, 3)})
@@ -214,7 +223,7 @@ def public_key(value):
 def result_ok(result):
     """Accept only bounded structured data, never command output."""
     try:
-        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'trace', 'exit_peer', 'exit_native', 'route_peer', 'route_native', 'handshake_age'} or not {'ping', 'trace'} <= set(result):
+        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'trace', 'exit_peer', 'exit_native', 'route_peer', 'route_native', 'handshake_age'} or 'ping' not in result:
             return False
         if 'route_native' in result and (result['route_native'] is not True or result.get('route_peer')):
             return False
@@ -226,13 +235,13 @@ def result_ok(result):
             return False
         if result.get('exit_peer') is not None and not public_key(result['exit_peer']):
             return False
-        for name in ('ping', 'trace'):
+        for name in ('ping', 'trace') if 'trace' in result else ('ping',):
             part = result[name]
             if part['status'] not in ('ok', 'failed', 'missing', 'timeout', 'error'):
                 return False
             if set(part) - ({'status', 'received', 'sent', 'ms'} if name == 'ping' else {'status', 'hops'}):
                 return False
-        ping, trace = result['ping'], result['trace']
+        ping, trace = result['ping'], result.get('trace', {})
         if 'ms' in ping:
             if ping['sent'] != 4 or type(ping['received']) is not int or ping['received'] != len(ping['ms']):
                 return False
@@ -281,7 +290,7 @@ class Worker:
             try:
                 result = self.cache.get(job['id'])
                 if result is None:
-                    result = run(job['target'])
+                    result = run(job['target'], ping_only=True) if job.get('mode') == 'ping' else run(job['target'])
                     if len(self.cache) >= 32:
                         self.cache.pop(next(iter(self.cache)))
                     self.cache[job['id']] = result

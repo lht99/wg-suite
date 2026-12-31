@@ -30,6 +30,8 @@
     .routeSignal{pointer-events:none;filter:drop-shadow(0 0 4px #fff)}
     .row[hidden]{display:none}
     .routePulse{animation:routePulse 1s ease-out 1}
+    .routeArrived{animation:routeArrived 1s ease-out 1}
+    @keyframes routeArrived{50%{fill:#63c79b;stroke:#63c79b;stroke-width:8}}
     .syncTrack{display:inline-block;width:70px;height:8px;margin-left:8px;vertical-align:middle;border-bottom:1px solid #63c79b}
     .syncDot{display:block;width:8px;height:8px;border-radius:50%;background:#63c79b;animation:syncTravel 1s ease-out 1}
     @keyframes syncTravel{to{transform:translateX(62px);opacity:0}}
@@ -117,14 +119,14 @@
   <nav class="tabs" aria-label="Mục chính"><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/#routes">Chẩn đoán route</a><a href="/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
   <a id="enrollBanner" class="enrollBanner" href="/settings#agents" hidden></a>
   <section class="panel" id="routePanel" data-view="routes" aria-labelledby="routeTitle" hidden>
-    <div class="row"><h2 id="routeTitle">Chẩn đoán route</h2><span class="grow"></span><button id="routeCreate" type="button">Tạo vòng đo</button></div>
-    <p>Đo Ping và Tracert giữa các máy được cấp quyền. Chọn một ô để xem từng chặng.</p>
+    <div class="row"><h2 id="routeTitle">Chẩn đoán route</h2><span class="grow"></span><button id="routeCreate" type="button">Tạo vòng đo toàn mạng</button></div>
+    <p>Đo Ping giữa các máy được cấp quyền. Chọn cạnh hoặc ô để xem kết quả.</p>
     <p id="routeStatus" class="muted" role="status" aria-live="polite"></p>
     <div class="row" aria-label="Cách xem">
       <button id="routeModeSource" type="button" aria-pressed="true">Theo máy nguồn</button>
       <button id="routeModeMatrix" type="button" aria-pressed="false">Ma trận toàn mạng</button>
     </div>
-    <div class="row" id="routeOriginRow"><label for="routeOrigin">Máy nguồn</label><select id="routeOrigin"></select></div>
+    <div class="row" id="routeOriginRow"><label for="routeOrigin">Máy nguồn</label><select id="routeOrigin"></select><button id="routeSourceCreate" type="button">Đo máy nguồn</button></div>
     <label><input type="checkbox" id="routeReduceMotion"> Giảm chuyển động</label>
     <h3>Thống kê tổng quan</h3>
     <div id="routeStats" class="routeStats" aria-label="Lọc theo thống kê">
@@ -143,11 +145,12 @@
     </div>
     <button id="routeClearFilter" type="button" hidden>Bỏ lọc</button>
     <div class="routeScroll" id="routeMatrixWrap" tabindex="0" aria-label="Ma trận nguồn và đích" hidden><table class="routeTable" id="routeTable"></table></div>
-    <h3>Topo toàn mạng</h3>
+    <div id="routeStar">
+    <h3 id="routeTopoTitle">Sơ đồ máy nguồn</h3>
     <div class="routeLegend"><span class="routeGood">● Tốt</span><span class="routeWarn">● Chậm / chưa rõ</span><span class="routeBad">● Mất gói / rất chậm</span></div>
-    <label><input id="routeFocus" type="checkbox"> Chỉ cạnh của nguồn đang chọn</label>
     <div class="routeTopoScroll" tabindex="0" aria-label="Sơ đồ các cạnh có thể chọn"><div id="routeTopology"></div></div>
-    <h3>Sơ đồ đường đi</h3>
+    </div>
+    <h3>Kết quả từng cặp</h3>
     <div class="row"><label for="routeSource">Nguồn</label><select id="routeSource"></select></div>
     <div id="routeGraph"></div><div id="routeDetail" class="routeDetail"></div>
     <h3>Đường đồng bộ và nhật ký kết nối</h3>

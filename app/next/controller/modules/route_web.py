@@ -14,7 +14,7 @@ def create(form):
     try:
         source = form.get('source', 'all')
         if source == 'all':
-            return {'round': diag.create_round()}
+            return {'round': diag.create_round(ping_only=True)}
         permissions = diag.inventory()
         if source not in permissions:
             raise ValueError('Máy nguồn không được cấp quyền.')
@@ -23,7 +23,7 @@ def create(form):
         # Measure both legs independently when a direct path is unhealthy.
         if source != 'controller':
             pairs.update(('controller', target) for target in targets if target in permissions['controller'])
-        return {'round': diag.create_round(pairs, permissions=permissions, fallback_source=source)}
+        return {'round': diag.create_round(pairs, permissions=permissions, fallback_source=source, ping_only=True)}
     except ValueError as exc:
         raise Invalid(str(exc)) from None
 
