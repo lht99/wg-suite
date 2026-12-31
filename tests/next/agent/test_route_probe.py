@@ -13,6 +13,12 @@ import route_probe as probe
 
 
 class ProbeTests(unittest.TestCase):
+    def test_shared_linux_image_installs_ping(self):
+        # The system harness supplies a fake ping, even if the image has none.
+        dockerfile = Path(__file__).resolve().parents[3] / 'Dockerfile'
+        recipe = dockerfile.read_text(encoding='utf-8').replace('\\\n', ' ')
+        self.assertRegex(recipe, r'\bapt-get\s+install\s+[^&;|\n]*\biputils-ping\b')
+
     def test_slow_target_does_not_block_other_results(self):
         worker = probe.Worker()
         release, quick = threading.Event(), threading.Event()

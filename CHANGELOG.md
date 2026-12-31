@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta138.5
+
+- Sửa lỗi **Thiếu lệnh Ping** ở mọi đích khi đo từ NAS. Image dùng chung cho NAS và Controller đã có `iputils-ping`. Quá trình dựng image sẽ dừng nếu `ping -V` thất bại.
+- Cập nhật Controller trước, sau đó cập nhật container NAS và tạo lượt đo mới. Chưa kiểm chứng trên mạng WireGuard thật.
+
 ## beta138.4
 
 - Chỉ đo Ping từ máy nguồn được chọn tới các đích được cấp quyền trong dải VPN hiện tại và hai đích Internet. Bỏ đo toàn mạng và Tracert.

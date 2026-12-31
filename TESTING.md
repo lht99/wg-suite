@@ -52,7 +52,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - Vòng mới chỉ chạy Ping. Thử agent cũ, máy mất kết nối, đường trực tiếp và ước lượng qua Controller. Cần thử riêng trên mạng WireGuard thật, gồm relay và chuyển Internet qua VPS.
 - Mỗi nguồn đo tối đa 4 đích cùng lúc, toàn hệ thống tối đa 8 việc. Test kiểm tra giới hạn và chỉ ghi thời điểm hỗ trợ lại sau 30 giây. Agent beta138.2 cần nâng để nhận vòng Ping mới.
 
-### Checklist beta138.4 trên mạng thật
+### Checklist beta138.5 trên mạng thật
 
 - Kiểm tra `tests/next/agent/test_auto_update.py` cho beta → beta, chính thức → chính thức và chặn chính thức tự lên beta.
 
@@ -60,6 +60,7 @@ Thống kê lấy trung bình theo các đích của máy nguồn. p95 dùng th�
 
 - [ ] Dùng máy thử riêng. Sao lưu dữ liệu Controller, cấu hình và dữ liệu từng agent bằng cách có sẵn. Giữ image và bộ cài 137, bảo vệ bản sao lưu như dữ liệu bí mật.
 - [ ] Nâng Controller trước, giữ một agent 137 và một agent beta. Kiểm tra đồng bộ cũ, quyền và trạng thái chưa hỗ trợ.
+- [ ] Cập nhật cả container NAS dùng làm máy nguồn. Kiểm tra `ping -V` trong container Controller và NAS. Chọn NAS, tạo lượt đo mới và kiểm tra các đích không còn báo **Thiếu lệnh Ping**. Bộ thử hệ thống dùng lệnh giả.
 - [ ] Đo hai chiều qua đường trực tiếp, qua Controller và hai đích Internet. Đối chiếu nút ra thực tế và số liệu Ping với phép đo độc lập. Phân biệt số đo và ước lượng.
 - [ ] Thử đường trực tiếp bị gián đoạn, relay chậm, đường về lệch, agent offline và đích ngoài quyền. Kiểm tra không đổi route hay tường lửa do phép đo.
 - [ ] Kiểm tra p95, mất gói, màu cạnh, menu và màn hình 375 px. Kiểm tra tín hiệu theo lượt đo và tùy chọn giảm chuyển động.
