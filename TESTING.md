@@ -138,3 +138,8 @@ WireGuard giả không cho biết những việc này:
 - `tests/next/controller/test_sync_stream.py` kiểm tra agent cũ và mới cùng hoạt động, đẩy thay đổi, nối lại, chống phát lại và giới hạn khung.
 - `tests/next/agent/test_sync_connection.py` kiểm tra dùng chung kết nối, hết nhịp tim và chờ nối lại.
 - Đo mô phỏng cục bộ bằng `tests/bench_sync_stream.py` với `PYTHONPATH` gồm `app/next/agent`, `app/next/controller`, `app/common`. Mặc định 50 agent, mỗi lượt rảnh 40 giây. CPU gồm cả hai đầu mô phỏng. Phép đo chưa gồm WireGuard và cơ sở dữ liệu thật.
+
+## Đèn bắt tay và lưu lượng
+
+- `tests/traffic_light_check.cjs` kiểm tra mất bắt tay, có bắt tay nhưng rảnh, RX hoặc TX tăng riêng lẻ, tốc độ cao/thấp và thời gian làm mượt.
+- `tests/route_ui_check.cjs` kiểm tra giao diện 375px và 1100px, sáng/tối, đèn Controller và agent. Chạy bằng `node tests/route_ui_check.cjs` trên máy có Edge.

@@ -63,13 +63,12 @@ for(const id of ['live-peers','other-peers'])document.getElementById(id).addEven
 filterPeers();
 let flowing={},flowLine=null,flowOf='';
 const amount=n=>{if(n===null)return '—';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(1)+' '+u[i]};
-const blink=rate=>Math.max(0.3,Math.min(2,2-0.3*Math.log10(rate))).toFixed(2)+'s';  // Faster transfer, faster pulse.
 function showFlow(){  // This machine sent what the device downloaded.
   const box=document.getElementById(document.getElementById('live-peers').hidden?'other-peers':'live-peers');
   for(const tr of box.querySelectorAll('tr[data-on]')){
     const f=flowing[tr.dataset.key];if(!f)continue;const [speed,total]=tr.querySelectorAll('[data-flow]'),put=(td,down,up,after)=>{const s=td.querySelectorAll('span');s[0].textContent='↓ '+down+after;s[1].textContent='↑ '+up+after};
     put(speed,amount(f[3]),amount(f[2]),f[3]===null?'':'/s');speed.classList.toggle('idle',!(f[2]||f[3]));put(total,amount(f[1]),amount(f[0]),'');
-    const dot=tr.querySelector('.peer-dot');if(dot&&tr.dataset.on==='1'){const rate=(f[2]||0)+(f[3]||0);if(rate>0){dot.classList.add('flow');dot.style.animationDuration=blink(rate)}else{dot.classList.remove('flow');dot.style.animationDuration=''}}
+    WGTraffic.update(tr.querySelector('.peer-traffic'),tr.dataset.on==='1',(f[2]||0)+(f[3]||0));
   }
 }
 function listen(){  // Only while someone looks. The agent sends new numbers every second.
@@ -199,13 +198,15 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '<section class="panel"><div class="head"><h2>Sự kiện đáng chú ý</h2></div><div id="live-logs">'
         + ('<table><tbody>' + ''.join(news) + '</tbody></table>' if news else '<p class="empty">Không có gì cần chú ý.</p>')
         + '<details><summary>Nhật ký đầy đủ (' + str(len(recent)) + ')</summary>'
-        + table(['Thời gian', 'Sự kiện'], log_rows(recent[::-1]), 'logs') + '</details></div></section></main><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
+        + table(['Thời gian', 'Sự kiện'], log_rows(recent[::-1]), 'logs') + '</details></div></section></main><script src="/suite.js"></script><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
         'const r=await fetch("/console",{cache:"no-store"});if(r.status===401)return top.location.assign("/");if(!r.ok)return;'
         'const doc=new DOMParser().parseFromString(await r.text(),"text/html");'
         'for(const id of ["live-update","live-sync","live-link","live-chain","live-stats","live-wake","live-peers","live-logs"]){const a=document.getElementById(id),b=doc.getElementById(id);'
         'if(!a||!b||a.innerHTML===b.innerHTML||(id==="live-peers"&&selecting(a)))continue;const held=a.contains(document.activeElement)&&document.activeElement.closest("tr[data-key]")?.dataset.key;'
         'const open=[...a.querySelectorAll("details")].map(d=>d.open),box=a.querySelector(".scroll"),top=box?box.scrollTop:0,left=box?box.scrollLeft:0;'
-        'a.innerHTML=b.innerHTML;a.querySelectorAll("details").forEach((d,i)=>{d.open=!!open[i]});'
+        'const lights=new Map([...a.querySelectorAll("tr[data-key]")].map(t=>[t.dataset.key,t.querySelector(".peer-traffic")]));'
+        'a.innerHTML=b.innerHTML;for(const t of a.querySelectorAll("tr[data-key]")){const l=lights.get(t.dataset.key);if(l)t.querySelector(".peer-traffic")?.replaceWith(l)}'
+        'a.querySelectorAll("details").forEach((d,i)=>{d.open=!!open[i]});'
         'const next=a.querySelector(".scroll");if(next){next.scrollTop=top;next.scrollLeft=left}if(held)[...a.querySelectorAll("tr[data-key]")].find(t=>t.dataset.key===held)?.querySelector(".open").focus({preventScroll:true})}filterPeers();showFlow()}catch(e){}},5000)</script>'
         + '''<script>
         const csrf=''' + "'" + CSRF + "'" + ''';

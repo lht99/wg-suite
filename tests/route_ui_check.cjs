@@ -6,6 +6,8 @@ const style = (html.match(/<style>[\s\S]*?<\/style>/g) || []).join("\n");
 const nav = html.match(/<nav class="tabs"[\s\S]*?<\/nav>/)[0];
 const panel = html.match(/<section class="panel" id="routePanel"[\s\S]*?<\/section>/)[0].replace(" hidden>", ">");
 const ui = fs.readFileSync("app/next/controller/ui.js","utf8");
+const managerStyle = fs.readFileSync("app/next/agent/nas_manager.html","utf8").match(/<style>([\s\S]*?)<\/style>/)[1];
+const consoleStyle = fs.readFileSync("app/next/agent/nas_traffic_view.py","utf8").match(/CSS = """([\s\S]*?)"""/)[1];
 const filterCode = ui.slice(ui.indexOf("function applyPeerFilters()"),ui.indexOf('$("filterGateway").onchange'));
 const sourceCode = ui.slice(ui.indexOf("function renderSources("),ui.indexOf("function peerName("));
 const mock = `
@@ -52,12 +54,12 @@ const server = http.createServer((req, res) => {
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.end(`<!doctype html><html lang="vi"><head><meta name="viewport" content="width=device-width, initial-scale=1">${style}</head>
-    <body><main>${nav}${panel}</main><script>${mock}</script><script src="/route_matrix.js"></script>
+    <body><main>${nav}${panel}</main><script>${fs.readFileSync("app/common/suite.js","utf8")}</script><script>${mock}</script><script src="/route_matrix.js"></script>
     <div data-peer="p"><small data-ping-gateway="g"></small></div>
     <div data-peer="p"><small data-ping-gateway="controller"></small></div>
     <script>${fs.readFileSync("app/next/controller/peer_checks.js","utf8")}</script>
     <script>
-    window.checkDeviceSources=()=>{
+    window.checkDeviceSources=async()=>{
       const row=document.createElement("tr");
       row.dataset.peer="p"; row.dataset.search="";
       const cell=document.createElement("td");
@@ -83,8 +85,11 @@ const server = http.createServer((req, res) => {
         parseFloat(fast.style.getPropertyValue("--traffic-period"))<parseFloat(slow.style.getPropertyValue("--traffic-period")) &&
         +fast.style.getPropertyValue("--traffic-light")>+slow.style.getPropertyValue("--traffic-light");
       presence.p.gateway_rates.g=0; presence.p.controller_rate=0; applyPeerFilters();
+      const held=fast.classList.contains("active") && slow.classList.contains("active");
+      await new Promise(r=>setTimeout(r,1600));
       const stable=controller===sources.querySelector('[data-source-key="controller"]') &&
         gateway===sources.querySelector('[data-source-key="g"]') && ms.textContent==="18 ms" &&
+        held && fast.classList.contains("lit") && slow.classList.contains("lit") &&
         !fast.classList.contains("active") && !slow.classList.contains("active");
       presence.p.state="offline"; applyPeerFilters();
       return endpoint==="203.0.113.1" && ping.includes("g") && ping.includes("controller") &&
@@ -172,7 +177,24 @@ async function main() {
       })()`});
       if(checks.result.value!=="ok") throw Error("Device check "+width+" "+checks.result.description);
       console.log(width+"px trace, device timing and resume OK");
-      if(!await evaluate("checkDeviceSources()")) throw Error("Device source and endpoint check "+width);
+      if(!(await send("Runtime.evaluate",{expression:"checkDeviceSources()",awaitPromise:true,returnByValue:true})).result.value) throw Error("Device source and endpoint check "+width);
+      for (const theme of ["light", "dark"]) {
+        await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:theme}]});
+        const lights=await evaluate(`(()=>{
+          for(const css of ${JSON.stringify([managerStyle,consoleStyle])}) {
+            const frame=document.createElement("iframe");frame.style.width="100%";document.body.append(frame);
+            const d=frame.contentDocument, s=d.createElement("style");s.textContent=css;d.head.append(s);
+            const dot=d.createElement("span"), light=d.createElement("span");dot.className="peer-dot connected";light.className="peer-traffic";d.body.append(dot,light);
+            const style=()=>frame.contentWindow.getComputedStyle(light);
+            WGTraffic.update(light,true,0);const idle=style().backgroundColor, quiet=style().animationName;
+            WGTraffic.update(light,true,1000000);const active=style().animationName;
+            WGTraffic.update(light,false,1000000);const off=style().backgroundColor;
+            const ok=idle!==off && quiet==="none" && active==="traffic-pulse" && dot.classList.contains("connected");frame.remove();if(!ok)return false;
+          } return true;
+        })()`);
+        if(!lights) throw Error("Agent traffic lights failed at "+width+" "+theme);
+      }
+      console.log(width+"px agent traffic lights light/dark OK");
       const animation=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
         const e=id=>document.getElementById(id), graph=e("routeTopology");
         const cells=structuredClone(fixture.cells);

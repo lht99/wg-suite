@@ -41,6 +41,8 @@ def main():
             jobs += [(python, folder, g, APP / edition / mode, APP / 'common', folder) for g in groups]
         if shutil.which('node'):
             jobs.append((javascript, HERE / edition / 'controller' / 'test_rules.js'))
+    if shutil.which('node'):
+        jobs.append((javascript, HERE / 'traffic_light_check.cjs'))
     with ThreadPoolExecutor(6) as pool:
         results = list(pool.map(lambda job: job[0](*job[1:]), jobs))
     return 1 if any(results) else 0

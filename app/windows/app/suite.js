@@ -1,7 +1,42 @@
 "use strict";
+// Shared handshake/traffic display. Rates are bytes per second, RX plus TX.
+globalThis.WGTraffic = (() => {
+  const samples = new WeakMap();
+  function update(light, online, rate) {
+    if (!light) return;
+    const now = performance.now(), old = samples.get(light);
+    if (old?.timer) clearTimeout(old.timer);
+    rate = Number.isFinite(rate) && rate > 0 ? rate : 0;
+    light.classList.toggle("lit", !!online);
+    if (!online) {
+      samples.delete(light);
+      light.classList.remove("active");
+      return;
+    }
+    const last = rate ? now : old?.last ?? -Infinity;
+    const active = !!rate || !!old && now - last < 1500;
+    const smooth = rate && old?.rate ? old.rate * 0.55 + rate * 0.45 : rate || (active ? old.rate : 0);
+    const sample = {last, rate: smooth};
+    samples.set(light, sample);
+    light.classList.toggle("active", active);
+    if (active && !rate) sample.timer = setTimeout(() => {
+      if (samples.get(light) === sample) {
+        light.classList.remove("active");
+        sample.rate = 0;
+      }
+    }, Math.max(0, 1500 - (now - last)));
+    if (active) {
+      const level = Math.min(1, Math.log10(1 + smooth) / 6);
+      light.style.setProperty("--traffic-period", (2.8 - 2.45 * level).toFixed(2) + "s");
+      light.style.setProperty("--traffic-light", (0.65 + 0.65 * level).toFixed(2));
+    }
+  }
+  return {update};
+})();
 // The "move to the next edition" card, shared by the VPS and NAS pages.
 (() => {
-  const box = document.getElementById("suite"); let signature = "", working = false;
+  const box = document.getElementById("suite"); if (!box) return;
+  let signature = "", working = false;
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
   const bytes = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB";
   const when = t => new Date(t * 1000).toLocaleString("vi-VN");

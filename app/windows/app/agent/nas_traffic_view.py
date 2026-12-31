@@ -13,8 +13,10 @@ import nas_chain
 CSS = """
 .peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:8px;flex:none}
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
-.peer-dot.flow{background:#38bdf8;box-shadow:0 0 7px #38bdf880;animation:traffic-pulse 1.2s ease-in-out infinite}
-@keyframes traffic-pulse{50%{opacity:.55}}
+.peer-traffic{display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;flex:none;margin-right:6px;vertical-align:middle}
+.peer-traffic.lit{background:#398bb0;box-shadow:0 0 3px #398bb060}
+.peer-traffic.active{background:#38bdf8;box-shadow:0 0 7px #38bdf880;filter:brightness(var(--traffic-light,1));animation:traffic-pulse var(--traffic-period,2s) ease-in-out infinite}
+@keyframes traffic-pulse{0%,100%{opacity:.55}50%{opacity:1}}
 .peer-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .peer-tools input{font:inherit;flex:1 1 180px;min-width:0;max-width:320px;background:#0e192a;color:#e4eaf4;border:1px solid #3a506c;border-radius:8px;padding:6px 10px}
 .peer-tools button{padding:6px 12px;border-radius:20px;font-size:13px}.peer-tools button[aria-pressed=true]{background:#1d4f7c;border-color:#4b93cf}
@@ -57,23 +59,27 @@ def networks(value, ip=''):
 
 def situation(p):
     """(class of the dot, words)"""
-    if p.get('online') and (p.get('rx_bps') or 0) > 0 and (p.get('tx_bps') or 0) > 0:
+    if p.get('connected') and (p.get('rx_bps') or 0) + (p.get('tx_bps') or 0) > 0:
         return 'flow', 'Đang truyền dữ liệu'
     if p.get('connected'):
         return 'connected', 'Đã kết nối'
     return '', 'Mất kết nối' if p.get('handshake') else 'Chưa kết nối lần nào'
 
 
-def blink(rate):
-    """Seconds per pulse: faster transfer, faster blink (same formula as nas_manager/nas_console)."""
-    return f'{max(0.3, min(2.0, 2.0 - 0.3 * math.log10(rate))):.2f}' if rate and rate > 0 else '1.20'
+def light_style(rate):
+    """Initial values match WGTraffic before the first live sample."""
+    level = min(1, math.log10(1 + rate) / 6)
+    return f' style="--traffic-period:{2.8 - 2.45 * level:.2f}s;--traffic-light:{0.65 + 0.65 * level:.2f}"'
 
 
 def indicator(p):
     css, words = situation(p)
-    classes = 'peer-dot' + (' connected' if css else '') + (' flow' if css == 'flow' else '')
-    style = f' style="animation-duration:{blink((p.get("rx_bps") or 0) + (p.get("tx_bps") or 0))}s"' if css == 'flow' else ''
-    return f'<span class="{classes}" title="{words}"{style}></span>'
+    rate = (p.get('rx_bps') or 0) + (p.get('tx_bps') or 0)
+    dot = 'peer-dot' + (' connected' if css else '')
+    traffic = 'peer-traffic' + (' lit' if css else '') + (' active' if css == 'flow' else '')
+    style = light_style(rate) if css == 'flow' else ''
+    return (f'<span class="{dot}" title="{words}"></span>'
+            f'<span class="{traffic}" title="Lưu lượng RX/TX"{style}></span>')
 
 
 def comparison(p):

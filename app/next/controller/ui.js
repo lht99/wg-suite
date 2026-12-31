@@ -94,14 +94,9 @@ function renderSources(node, p) {
     item.className = "sourceStatus " + kind;
     const [dot, flow, caption] = item.children;
     dot.className = "presenceDot " + (state || "unknown");
-    const active = Number.isFinite(rate) && rate > 0;
-    flow.className = "presenceTraffic" + (active ? " active" : "");
-    flow.title = active ? "RX/TX · " + rate + " byte/giây" : "Chưa thấy RX/TX tăng";
-    if (active) {
-      const level = Math.min(1, Math.log10(1 + rate) / 6);
-      flow.style.setProperty("--traffic-period", (3 - 2.7 * level).toFixed(2) + "s");
-      flow.style.setProperty("--traffic-light", (0.5 + 1.2 * level).toFixed(2));
-    }
+    flow.classList.add("presenceTraffic");
+    WGTraffic.update(flow, state === "online", rate);
+    flow.title = Number.isFinite(rate) && rate > 0 ? "RX/TX · " + rate + " byte/giây" : "Lưu lượng";
     const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
     item.title = label + " · " + description;
     const text = label + (state === "unknown" || !state ? " ?" : "");

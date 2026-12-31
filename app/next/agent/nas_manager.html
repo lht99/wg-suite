@@ -27,8 +27,10 @@ table.peers td:first-child{width:22px;padding-right:4px;text-align:center}table.
 @media(max-width:560px){table.peers,table.peers tbody,table.peers tr,table.peers td{display:block;width:auto!important}table.peers tr{position:relative;padding:8px 0 8px 22px;border-bottom:1px solid #26354a}table.peers tr:last-child{border-bottom:0}table.peers td{padding:1px 0}table.peers td:first-child{position:absolute;left:0;top:9px}table.peers td.name{color:#e4eaf4;font-weight:500}table.peers td.flow{text-align:left;color:#8ea2bd}}
 .peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;flex:none;vertical-align:middle}
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
-.peer-dot.flow{background:#38bdf8;box-shadow:0 0 7px #38bdf880;animation:traffic-pulse 1.2s ease-in-out infinite}
-@keyframes traffic-pulse{50%{opacity:.5}}
+.peer-traffic{display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;vertical-align:middle;margin-left:3px}
+.peer-traffic.lit{background:#398bb0;box-shadow:0 0 3px #398bb060}
+.peer-traffic.active{background:#38bdf8;box-shadow:0 0 7px #38bdf880;filter:brightness(var(--traffic-light,1));animation:traffic-pulse var(--traffic-period,2s) ease-in-out infinite}
+@keyframes traffic-pulse{0%,100%{opacity:.55}50%{opacity:1}}
 .card{background:#131f32;border:1px solid #293950;border-radius:14px;padding:20px;display:grid;gap:16px}
 .card .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.card .top b{font-size:18px}.card .top .grow{flex:1}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:3px 10px;border-radius:999px;background:#0e192a;border:1px solid #293950;color:#c4d3e7}
@@ -89,7 +91,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <div class="actions"><button id="joinBack">Quay lại</button></div></section>
 <section data-step="interfaces" hidden id="settings"><h2>Cài đặt</h2><div id="machine"></div><div class="actions"><button class="quiet" id="logout">Đăng xuất</button></div></section>
 <section id="suite" hidden style="margin-top:16px"></section>
-</main><script nonce="__NONCE__" src="/settings.js"></script><script nonce="__NONCE__">
+</main><script nonce="__NONCE__" src="/settings.js"></script><script nonce="__NONCE__" src="/suite.js"></script><script nonce="__NONCE__">
 "use strict";
 const $ = id => document.getElementById(id);
 function show(step) { gate(step); for (const s of document.querySelectorAll("[data-step]")) s.hidden = s.dataset.step !== step; }
@@ -228,13 +230,12 @@ const clientStates = {ok: ["Đang chạy, tự cập nhật", "ok"], starting: [
 const amount = n => { const units = ["B", "KB", "MB", "GB", "TB"]; let k = 0; while (n >= 1024 && k < 4) { n /= 1024; k++; } return `${k && n < 100 ? n.toFixed(1) : Math.round(n)} ${units[k]}`; };
 let flowing = {}, flowLine = null;  // "interface address" -> [received, sent, per second, per second]. What this computer received is what it downloaded.
 const pace = n => n === null ? "…" : amount(n) + "/s";
-const blink = rate => `${Math.max(0.3, Math.min(2, 2 - 0.3 * Math.log10(rate))).toFixed(2)}s`;  // Faster transfer, faster pulse.
 function showFlow() {
   const sums = {}, write = (key, [down, up, fast, slow], before, total) => { const line = document.querySelector(`[data-flow="${key}"]`); if (line) line.textContent = `${before}Tốc độ ↓ ${pace(fast)} ↑ ${pace(slow)} · ${total} ↓ ${amount(down)} ↑ ${amount(up)}`; };
   for (const [key, row] of Object.entries(flowing)) {
     const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, "", "Tổng");
-    const dot = document.querySelector(`[data-dot="${key}"]`);
-    if (dot && dot.classList.contains("connected")) { const rate = (row[2] || 0) + (row[3] || 0); if (rate > 0) { dot.classList.add("flow"); dot.style.animationDuration = blink(rate); } else { dot.classList.remove("flow"); dot.style.animationDuration = ""; } }
+    const light = document.querySelector(`[data-traffic="${key}"]`);
+    WGTraffic.update(light, light?.dataset.online === "1", (row[2] || 0) + (row[3] || 0));
   }
   for (const line of document.querySelectorAll("small[data-flow]")) sums[line.dataset.flow] ? write(line.dataset.flow, sums[line.dataset.flow], "", "Tổng từ lúc bật VPN") : line.textContent = "";
 }
@@ -303,7 +304,9 @@ function clientRow(i) {
   for (const p of c.peers) {
     const note = (p.internet ? " · ra Internet qua đây" : "") + (p.near ? " · nối thẳng trong mạng nhà" : "");
     const used = el("td", "", "flow"); used.dataset.flow = `${i.interface} ${p.wg_ip}`;
-    const cell = el("td"), dot = el("span", "", "peer-dot" + (p.connected ? " connected" : "")); dot.dataset.dot = `${i.interface} ${p.wg_ip}`; cell.append(dot);
+    const cell = el("td"), dot = el("span", "", "peer-dot" + (p.connected ? " connected" : ""));
+    const light = el("span", "", "peer-traffic"); light.dataset.traffic = `${i.interface} ${p.wg_ip}`; light.dataset.online = p.connected ? "1" : "0";
+    WGTraffic.update(light, p.connected, 0); cell.append(dot, light);
     const tr = el("tr"); tr.append(cell, el("td", p.name, "name"), el("td", p.wg_ip + note), el("td", p.allowed_ips.join(", ")), used); peerTable.append(tr);
   }
   list.append(peerTable);
@@ -378,4 +381,4 @@ const code = location.hash.match(/^#ma=(\d{8})$/); if (code) { $("code").value =
 load().then(async () => {
   if (!document.querySelector("[data-step=interfaces]").hidden) { const r = await call("join"); if (r.state === "pending") return waitJoin(r); }
   if (code && !$("code").closest("section").hidden) $("password").focus(); }).catch(e => fail(e.message));
-</script><script nonce="__NONCE__" src="/suite.js"></script></body></html>
+</script></body></html>
