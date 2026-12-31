@@ -132,7 +132,7 @@ def view(form):
             'result': json.loads(result) if result else None}
 
 
-def devices(form):
+def devices(form, presence=None, controller=None):
     now = int(time.time())
     start = form.get('start') in ('yes', 'resume')
     gap = 2 if form.get('start') == 'resume' else 10
@@ -146,18 +146,28 @@ def devices(form):
                 if source not in allowed or status(con, source, owner, now) != 'ready':
                     continue
                 targets = allowed[source] & allowed['controller'] - set(route_probe.INTERNET)
+                if presence is not None:
+                    targets = {ip for ip in targets if presence.get(ip, {}).get('gateway_states', {}).get(source) == 'online'}
                 recent = {r[0] for r in con.execute("""SELECT target FROM peer_checks WHERE kind='device'
                     AND source=? AND owner=? AND (created>? OR (state!='done' AND expires>?))""",
                     (source, owner, now - gap, now))}
                 for target in sorted(targets - recent):
                     queue(con, 'device', source, owner, target, now)
+            for source, owner in con.execute("SELECT wg_ip,public_key FROM gateways"):
+                if (controller and presence.get(source, {}).get('controller_state') == 'online'
+                        and source in allowed and controller in allowed[source]
+                        and status(con, source, owner, now) == 'ready'
+                        and not con.execute("""SELECT 1 FROM peer_checks WHERE kind='device' AND source=?
+                            AND target=? AND owner=? AND created>?""", (source, controller, owner, now-gap)).fetchone()):
+                    queue(con, 'device', source, owner, controller, now)
         rows = con.execute("""SELECT p.source,p.target,p.state,p.result,p.expires FROM peer_checks p
             JOIN gateways g ON p.source=g.wg_ip AND p.owner=g.public_key
             WHERE p.kind='device' AND p.created>? ORDER BY p.rowid""", (now - 21,)).fetchall()
         agents = {s: status(con, s, o, now) for s, o in con.execute(
-            "SELECT wg_ip,public_key FROM gateways WHERE role IN ('gateway','dual')")}
+            "SELECT wg_ip,public_key FROM gateways")}
     checks = {}
     for source, target, state, raw, expires in rows:
         checks.setdefault(source, {})[target] = json.loads(raw) if raw else {
             'status': 'offline' if now >= expires else state}
-    return {'agents': agents, 'checks': checks}
+    return {'agents': agents, 'checks': checks,
+            'controller': {source: rows[controller] for source, rows in checks.items() if controller in rows}}

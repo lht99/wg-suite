@@ -30,7 +30,7 @@
     .row[hidden]{display:none}
     .routePulse{animation:routePulse 1s ease-out 1}
     .routeArrived{animation:routeArrived 1s ease-out 1}
-    @keyframes routeArrived{50%{fill:#63c79b;stroke:#63c79b;stroke-width:8}}
+    @keyframes routeArrived{50%{fill:#63c79b;stroke:#63c79b;stroke-width:var(--arrival-width,8px);filter:drop-shadow(0 0 var(--arrival-glow,4px) #63c79b)}}
     .syncTrack{display:inline-block;width:70px;height:8px;margin-left:8px;vertical-align:middle;border-bottom:1px solid #63c79b}
     .syncDot{display:block;width:8px;height:8px;border-radius:50%;background:#63c79b;animation:syncTravel 1s ease-out 1}
     @keyframes syncTravel{to{transform:translateX(62px);opacity:0}}

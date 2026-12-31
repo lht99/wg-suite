@@ -151,21 +151,30 @@
         travel(dot,path,circle,performance.now()+delay);
         delay+=25;
       }
-      if(c.preview_ms!=null || c.state==="done") dot.dataset.end=c.analysis?.loss===100?"lost":"ok";
+      const ms=c.state==="done"?c.analysis?.avg:c.preview_ms;
+      if(ms!=null) dot.dataset.ms=String(ms);
+      if(ms!=null || c.state==="done") dot.dataset.end=c.analysis?.loss===100?"lost":"ok";
     }
   }
   function travel(dot,path,circle,start) {
     const len=path.getTotalLength();
-    let finish=0, from=0;
+    let finish=0, began=0;
     function tick(now) {
       if(!dot.isConnected || reduced()) { dot.remove(); return; }
-      if(now<start) return requestAnimationFrame(tick);
-      let pos=.52*(1-Math.exp(-(now-start)/400));
-      const lost=dot.dataset.end==="lost";
-      if(dot.dataset.end) {
-        if(!finish) { from=pos; finish=now+360; }
-        pos=from+((lost ? .55 : 1)-from)*Math.min(1,1-(finish-now)/360);
+      if(now<start || !dot.dataset.end) return requestAnimationFrame(tick);
+      const lost=dot.dataset.end==="lost", ms=Number(dot.dataset.ms);
+      if(!finish) {
+        began=now;
+        const duration=Number.isFinite(ms)?Math.max(250,Math.min(1200,ms*10)):1200;
+        finish=now+duration;
+        const strength=1-(duration-250)/950;
+        dot.setAttribute("r",3+3*strength);
+        dot.setAttribute("opacity",.45+.55*strength);
+        if(lost) dot.setAttribute("fill","#f17e89");
+        circle.style.setProperty("--arrival-width", (4+5*strength)+"px");
+        circle.style.setProperty("--arrival-glow", (1+5*strength)+"px");
       }
+      const pos=(lost ? .5 : 1)*Math.min(1,(now-began)/(finish-began));
       const pt=path.getPointAtLength(len*pos);
       dot.setAttribute("cx",pt.x); dot.setAttribute("cy",pt.y);
       dot.setAttribute("visibility","visible");

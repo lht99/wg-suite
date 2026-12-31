@@ -5,6 +5,9 @@ const html = fs.readFileSync("app/next/controller/ui.html", "utf8");
 const style = html.match(/<style>[\s\S]*?<\/style>/)[0];
 const nav = html.match(/<nav class="tabs"[\s\S]*?<\/nav>/)[0];
 const panel = html.match(/<section class="panel" id="routePanel"[\s\S]*?<\/section>/)[0].replace(" hidden>", ">");
+const ui = fs.readFileSync("app/next/controller/ui.js","utf8");
+const filterCode = ui.slice(ui.indexOf("function applyPeerFilters()"),ui.indexOf('$("filterGateway").onchange'));
+const sourceCode = ui.slice(ui.indexOf("function renderSources("),ui.indexOf("function peerName("));
 const mock = `
 const source = "10.8.0.2";
 const targets = ["10.8.0.1","10.8.0.3","10.8.0.4","10.8.0.5","1.1.1.1","8.8.8.8"];
@@ -20,7 +23,8 @@ let starts=0;
 async function vps(action, body) {
   if(action==="device-ping") {
     if(body.start) starts++;
-    return {agents:{g:"ready"},checks:{g:{p:{status:"ok",times:[12,18]}}}};
+    return {agents:{g:"ready",p:"ready"},checks:{g:{p:{status:"ok",times:[12,18]}}},
+      controller:{p:{status:"ok",times:[18,22]}}};
   }
   if(action==="trace-create") return {id:"sample"};
   if(action==="trace-view") return {state:"done",target:"10.8.0.1",result:{hops:[[null,null],["10.8.0.1",14]],elapsed:120}};
@@ -46,7 +50,30 @@ const server = http.createServer((req, res) => {
   res.end(`<!doctype html><html lang="vi"><head><meta name="viewport" content="width=device-width, initial-scale=1">${style}</head>
     <body><main>${nav}${panel}</main><script>${mock}</script><script src="/route_matrix.js"></script>
     <div data-peer="p"><small data-ping-gateway="g"></small></div>
-    <script>${fs.readFileSync("app/next/controller/peer_checks.js","utf8")}</script></body></html>`);
+    <div data-peer="p"><small data-ping-gateway="controller"></small></div>
+    <script>${fs.readFileSync("app/next/controller/peer_checks.js","utf8")}</script>
+    <script>
+    window.checkDeviceSources=()=>{
+      const row=document.createElement("tr");
+      row.dataset.peer="p"; row.dataset.search="";
+      const cell=document.createElement("td");
+      cell.innerHTML='<span data-source-status></span><span class="peerEndpoint"></span>';
+      row.append(cell);
+      const fields={filterGateway:{value:""},filterPresence:{value:""},filterText:{value:""},
+        peerRows:{querySelectorAll:()=>[row]},peerFilterCount:{}};
+      const $=id=>fields[id], nameOf=id=>id;
+      const presence={p:{state:"online",public_ip:"203.0.113.1",public_handshake:123,
+        gateways:["g","dark"],gateway_states:{g:"online",dark:"offline"},controller_state:"online"}};
+      ${filterCode}
+      ${sourceCode}
+      applyPeerFilters();
+      const endpoint=row.querySelector(".peerEndpoint").textContent;
+      const ping=[...row.querySelectorAll("[data-ping-gateway]")].map(n=>n.dataset.pingGateway);
+      presence.p.state="offline"; applyPeerFilters();
+      return endpoint==="203.0.113.1" && ping.includes("g") && ping.includes("controller") &&
+        !ping.includes("dark") && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
+    };
+    </script></body></html>`);
 });
 const delay = ms => new Promise(r => setTimeout(r, ms));
 async function main() {
@@ -101,6 +128,7 @@ async function main() {
         const sample=document.querySelector("[data-ping-gateway]");
         location.hash="peers"; await pause();
         if(starts!==1 || !sample.textContent.includes("15 ms")) return "initial";
+        if(document.querySelector('[data-ping-gateway="controller"]').textContent!=="20 ms") return "controller";
         await new Promise(r=>setTimeout(r,10100));
         if(starts!==2) return "cycle";
         Object.defineProperty(document,"hidden",{value:true,configurable:true});
@@ -114,6 +142,32 @@ async function main() {
       })()`});
       if(checks.result.value!=="ok") throw Error("Device check "+width+" "+checks.result.description);
       console.log(width+"px trace, device timing and resume OK");
+      if(!await evaluate("checkDeviceSources()")) throw Error("Device source and endpoint check "+width);
+      const animation=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+        const e=id=>document.getElementById(id), graph=e("routeTopology");
+        const cells=structuredClone(fixture.cells);
+        cells[0].state="running"; cells[0].preview_ms=5;
+        cells[1].analysis.avg=180;
+        window.started=performance.now(); window.framesForPing=[{at:0,cells}];
+        e("routeReduceMotion").checked=false; e("routeSourceCreate").click();
+        for(let i=0;i<100;i++) {
+          await new Promise(r=>setTimeout(r,20));
+          const dots=[...graph.querySelectorAll(".routeSignal[visibility=visible]")];
+          const fast=dots.find(d=>d.dataset.ms==="5"), slow=dots.find(d=>d.dataset.ms==="180");
+          const lost=dots.find(d=>d.dataset.end==="lost");
+          if(fast && slow && lost) {
+            const bright=+fast.getAttribute("r")>+slow.getAttribute("r") &&
+              +fast.getAttribute("opacity")>+slow.getAttribute("opacity") && lost.getAttribute("fill")==="#f17e89";
+            await new Promise(r=>setTimeout(r,450));
+            return bright && !fast.isConnected && slow.isConnected && lost.isConnected;
+          }
+        }
+        return false;
+      })()`});
+      if(animation.result.value!==true) throw Error("Signal speed check "+width+" "+animation.result.description);
+      await evaluate(`delete window.framesForPing; document.getElementById("routeReduceMotion").checked=true;
+        document.getElementById("routeReduceMotion").dispatchEvent(new Event("change")); true`);
+      console.log(width+"px signal speed, brightness and loss OK");
       if(process.env.PING_SAMPLES) {
         const timing=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
           const e=id=>document.getElementById(id), graph=e("routeTopology");

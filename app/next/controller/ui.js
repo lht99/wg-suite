@@ -23,7 +23,7 @@ function applyPeerFilters() {
     if (status) renderSources(status, p);
     const endpoint = row.querySelector(".peerEndpoint");
     if (endpoint) endpoint.textContent = p.public_ip && p.state === "online" ?
-      p.public_ip+" · Bắt tay "+formatTime(p.public_handshake) : "Chưa có IP public";
+      p.public_ip : "Chưa có IP public";
     const button = row.querySelector("[data-gateways]");
     if (button) {
       const managed = Object.values(presence).filter(other => other.gateways.includes(row.dataset.peer)).length;
@@ -87,14 +87,14 @@ function renderSources(node, p) {
     const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
     item.title = label + " · " + description + (traffic === true ? " · Có traffic hai chiều" : " · Chưa thấy traffic hai chiều");
     item.append(dot, flow, document.createTextNode(label + (state === "unknown" || !state ? " ?" : "")));
-    if (gateway) {
+    if (gateway && state === "online") {
       const ms = document.createElement("small");
       ms.dataset.pingGateway = gateway;
       item.append(ms);
     }
     node.appendChild(item);
   }
-  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_traffic);
+  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_traffic, "controller");
   for (const gateway of new Set([...(p.gateways || []), ...Object.keys(p.gateway_states || {})]))
     source(nameOf(gateway), "gateway", p.gateway_states?.[gateway] || "unknown", p.gateway_traffic?.[gateway], gateway);
   if (!node.childNodes.length) node.textContent = "Chưa xác nhận";

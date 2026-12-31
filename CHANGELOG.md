@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta138.8
+
+- Tốc độ và độ sáng tín hiệu Ping theo độ trễ đo được. Tab Thiết bị đo các kết nối đang sáng đèn, gồm agent tới Controller.
+- Dòng IP công khai hiện địa chỉ khi còn kết nối.
+
 ## beta138.7
 
 - Trace riêng tới một IP VPN được cấp quyền hoặc IP công khai, tối đa 20 chặng. Giữ nguyên vòng Ping peer.

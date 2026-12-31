@@ -78,6 +78,12 @@ class Checks(unittest.TestCase):
         with patch.object(api.diag, 'inventory', return_value={source: targets, 'controller': targets}):
             self.assertEqual(len(api.devices({'start':'yes'})['checks'][source]), 40)
             api.devices({'start':'yes'})
+            controller = '10.8.0.1'
+            with patch.object(api.diag, 'inventory', return_value={source: {controller}, 'controller': targets | {controller}}):
+                dark = {source: {'controller_state': 'offline'}}
+                self.assertFalse(api.devices({'start':'yes'}, dark, controller)['controller'])
+                dark[source]['controller_state'] = 'online'
+                self.assertIn(source, api.devices({'start':'yes'}, dark, controller)['controller'])
             self.assertEqual(sum(bool(api.next_job(source, owner, req, case.key)) for _ in range(15)), 12)
             with patch.object(api.time, 'time', return_value=time.time()+100):
                 self.assertEqual(api.devices({})['agents'][source], 'offline')

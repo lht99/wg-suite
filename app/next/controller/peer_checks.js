@@ -10,15 +10,15 @@
     if (result?.status === "error") return "Lỗi Ping";
     if (!result?.times) return result?.status === "sent" ? "Đang ping" : "Đang chờ";
     const times = result.times;
-    if (!times.length) return "Mất gói 100%";
+    if (!times.length) return "100%";
     const avg = Math.round(10 * times.reduce((a,b)=>a+b,0)/times.length)/10;
-    return avg+" ms · "+(times.length<2 ? "Mất gói 50%" : avg>=80 ? "Chậm" : "Thông");
+    return times.length<2 ? "Mất gói 50%" : avg+" ms";
   }
   function paint() {
     if (!open()) return;
     for (const n of document.querySelectorAll("[data-ping-gateway]")) {
       const gw=n.dataset.pingGateway, peer=n.closest("[data-peer]").dataset.peer;
-      const text=recent.agents ? label(recent.agents[gw],recent.checks[gw]?.[peer]) : "Đang chờ";
+      const text=recent.agents ? label(recent.agents[gw==="controller"?peer:gw],gw==="controller"?recent.controller?.[peer]:recent.checks[gw]?.[peer]) : "Đang chờ";
       if (n.textContent !== text) n.textContent=text;
     }
   }

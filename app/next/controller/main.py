@@ -1419,6 +1419,12 @@ def web_action(text):
         print(version.now(), text, flush=True)
 
 
+def device_ping(form):
+    from modules.agent_registration import _controller_wg_ip
+    presence = STORE.health()['peer_presence'] if form.get('start') in ('yes', 'resume') else None
+    return peer_checks_api.devices(form, presence, _controller_wg_ip())
+
+
 def trace_create(form):
     result = peer_checks_api.create(form)
     web_action('THÀNH CÔNG: đã giao lượt Trace')
@@ -1433,7 +1439,7 @@ def route_create(form):
 
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
                    '/api/trace-create': trace_create, '/api/trace-view': peer_checks_api.view,
-                   '/api/device-ping': peer_checks_api.devices,
+                   '/api/device-ping': device_ping,
                    '/api/route-create': route_create, '/api/route-view': route_web.view,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
