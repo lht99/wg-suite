@@ -680,6 +680,7 @@ class Store:
                     public_endpoint(ip, p)
                     presence[ip]["controller_state"] = link_state(active)
                     presence[ip]["controller_traffic"] = p.get("traffic_active")
+                    presence[ip]["controller_rate"] = self.presence.rate("vps", runtime["runtime_updated_at"], ip, 10, now)
         active_gateways = {g["wg_ip"] for g in gateways}
         for report in runtime["gateway_peer_status"]:
             reported_age = age(report["reported_at"])
@@ -693,6 +694,8 @@ class Store:
                         public_endpoint(p["wg_ip"], p)
                         states[report["gateway_ip"]] = state
                         presence[p["wg_ip"]].setdefault("gateway_traffic", {})[report["gateway_ip"]] = p.get("traffic_active")
+                        presence[p["wg_ip"]].setdefault("gateway_rates", {})[report["gateway_ip"]] = self.presence.rate(
+                            "gateway:" + report["gateway_ip"], report["reported_at"], p["wg_ip"], 10, now)
                         observe(p["wg_ip"], p.get("online"))
         for item in presence.values():
             sources = ([item.get("controller_state")] + list(item.get("gateway_states", {}).values()))

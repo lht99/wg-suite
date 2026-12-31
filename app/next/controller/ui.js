@@ -78,25 +78,49 @@ function option(select, value, text) {
 }
 function renderSources(node, p) {
   node.classList.add("statusSources");
-  node.replaceChildren();
-  function source(label, kind, state, traffic, gateway) {
-    const item = document.createElement("span"); item.className = "sourceStatus " + kind;
-    const dot = document.createElement("span"); dot.className = "presenceDot " + (state || "unknown");
-    const flow = document.createElement("span"); flow.className = "presenceTraffic " + (traffic === true ? "active" : "");
-    flow.title = traffic === true ? "RX và TX cùng tăng gần đây" : "Chưa thấy RX và TX cùng tăng";
-    const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
-    item.title = label + " · " + description + (traffic === true ? " · Có traffic hai chiều" : " · Chưa thấy traffic hai chiều");
-    item.append(dot, flow, document.createTextNode(label + (state === "unknown" || !state ? " ?" : "")));
-    if (gateway && state === "online") {
-      const ms = document.createElement("small");
-      ms.dataset.pingGateway = gateway;
-      item.append(ms);
+  const existing = new Map([...node.children].map(item => [item.dataset.sourceKey, item]));
+  if (!node.children.length) node.replaceChildren();
+  let index = 0;
+  function source(label, kind, state, rate, gateway) {
+    let item = existing.get(gateway);
+    if (!item) {
+      item = document.createElement("span");
+      item.dataset.sourceKey = gateway;
+      const dot = document.createElement("span"), flow = document.createElement("span");
+      const caption = document.createElement("span");
+      item.append(dot, flow, caption);
     }
-    node.appendChild(item);
+    existing.delete(gateway);
+    item.className = "sourceStatus " + kind;
+    const [dot, flow, caption] = item.children;
+    dot.className = "presenceDot " + (state || "unknown");
+    const active = Number.isFinite(rate) && rate > 0;
+    flow.className = "presenceTraffic" + (active ? " active" : "");
+    flow.title = active ? "RX/TX · " + rate + " byte/giây" : "Chưa thấy RX/TX tăng";
+    if (active) {
+      const level = Math.min(1, Math.log10(1 + rate) / 6);
+      flow.style.setProperty("--traffic-period", (3 - 2.7 * level).toFixed(2) + "s");
+      flow.style.setProperty("--traffic-light", (0.5 + 1.2 * level).toFixed(2));
+    }
+    const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
+    item.title = label + " · " + description;
+    const text = label + (state === "unknown" || !state ? " ?" : "");
+    if (caption.textContent !== text) caption.textContent = text;
+    let ms = item.querySelector("[data-ping-gateway]");
+    if (gateway && state === "online") {
+      if (!ms) {
+        ms = document.createElement("small");
+        ms.dataset.pingGateway = gateway;
+        item.append(ms);
+      }
+    } else if (ms) ms.remove();
+    if (node.children[index] !== item) node.insertBefore(item, node.children[index] || null);
+    index++;
   }
-  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_traffic, "controller");
+  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_rate, "controller");
   for (const gateway of new Set([...(p.gateways || []), ...Object.keys(p.gateway_states || {})]))
-    source(nameOf(gateway), "gateway", p.gateway_states?.[gateway] || "unknown", p.gateway_traffic?.[gateway], gateway);
+    source(nameOf(gateway), "gateway", p.gateway_states?.[gateway] || "unknown", p.gateway_rates?.[gateway], gateway);
+  for (const item of existing.values()) item.remove();
   if (!node.childNodes.length) node.textContent = "Chưa xác nhận";
 }
 function peerName(ip) {

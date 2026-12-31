@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta138.9
+
+- Đèn RX/TX nháy theo tốc độ khi một trong hai chiều tăng. Giữ kết quả Ping cũ khi đang đo lượt mới.
+- Cập nhật đèn và nhãn tại chỗ, giữ riêng trạng thái handshake và tín hiệu lưu lượng.
+
 ## beta138.8
 
 - Tốc độ và độ sáng tín hiệu Ping theo độ trễ đo được. Tab Thiết bị đo các kết nối đang sáng đèn, gồm agent tới Controller.

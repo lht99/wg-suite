@@ -32,7 +32,7 @@
   }
   const color = c => ({routeGood: "#63c79b", routeWarn: "#e5b65f", routeBad: "#f17e89"})[tone(c)];
   function edgeLabel(c) {
-    if (c.preview_ms != null) return c.preview_ms+" ms";
+    if (c.state !== "done" && c.preview_ms != null) return c.preview_ms+" ms";
     if (c.state !== "done") return "…";
     const m = c.analysis || {};
     if (m.loss === 100) return "100%";
@@ -153,32 +153,31 @@
       }
       const ms=c.state==="done"?c.analysis?.avg:c.preview_ms;
       if(ms!=null) dot.dataset.ms=String(ms);
+      else if(c.state==="done") delete dot.dataset.ms;
       if(ms!=null || c.state==="done") dot.dataset.end=c.analysis?.loss===100?"lost":"ok";
     }
   }
   function travel(dot,path,circle,start) {
     const len=path.getTotalLength();
-    let finish=0, began=0;
+    let began=0, progress=0;
     function tick(now) {
       if(!dot.isConnected || reduced()) { dot.remove(); return; }
       if(now<start || !dot.dataset.end) return requestAnimationFrame(tick);
       const lost=dot.dataset.end==="lost", ms=Number(dot.dataset.ms);
-      if(!finish) {
-        began=now;
-        const duration=Number.isFinite(ms)?Math.max(250,Math.min(1200,ms*10)):1200;
-        finish=now+duration;
-        const strength=1-(duration-250)/950;
-        dot.setAttribute("r",3+3*strength);
-        dot.setAttribute("opacity",.45+.55*strength);
-        if(lost) dot.setAttribute("fill","#f17e89");
-        circle.style.setProperty("--arrival-width", (4+5*strength)+"px");
-        circle.style.setProperty("--arrival-glow", (1+5*strength)+"px");
-      }
-      const pos=(lost ? .5 : 1)*Math.min(1,(now-began)/(finish-began));
+      if(!began) began=now;
+      const duration=Number.isFinite(ms)?Math.max(250,Math.min(1200,ms*10)):1200;
+      const strength=1-(duration-250)/950;
+      dot.setAttribute("r",3+3*strength);
+      dot.setAttribute("opacity",.45+.55*strength);
+      if(lost) dot.setAttribute("fill","#f17e89");
+      circle.style.setProperty("--arrival-width", (4+5*strength)+"px");
+      circle.style.setProperty("--arrival-glow", (1+5*strength)+"px");
+      progress=Math.max(progress,Math.min(1,(now-began)/duration));
+      const pos=(lost ? .5 : 1)*progress;
       const pt=path.getPointAtLength(len*pos);
       dot.setAttribute("cx",pt.x); dot.setAttribute("cy",pt.y);
       dot.setAttribute("visibility","visible");
-      if(!finish || now<finish) return requestAnimationFrame(tick);
+      if(progress<1) return requestAnimationFrame(tick);
       if(lost) { dot.setAttribute("fill","#f17e89"); setTimeout(()=>dot.remove(),500); }
       else { dot.remove(); circle.classList.add("routeArrived"); }
     }

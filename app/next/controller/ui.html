@@ -68,8 +68,8 @@
     .presenceDot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:#64748b}
     .presenceDot.online{background:#b9f34a;box-shadow:0 0 8px #adf04c}
     .presenceTraffic{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 0;background:#64748b}
-    .presenceTraffic.active{background:#38bdf8;box-shadow:0 0 8px #38bdf8;animation:presencePulse 1.1s ease-in-out infinite}
-    @keyframes presencePulse{50%{opacity:.55;transform:scale(.88)}}
+    .presenceTraffic.active{background:#38bdf8;box-shadow:0 0 8px #38bdf8;filter:brightness(var(--traffic-light,1));animation:presencePulse var(--traffic-period,2s) ease-in-out infinite}
+    @keyframes presencePulse{0%,100%{opacity:.55}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.presenceTraffic.active{animation:none}}
     .tabs{display:flex;gap:4px;border-bottom:1px solid #314158;margin-top:12px;overflow-x:auto}
     .tabs a{color:#aab9ce;text-decoration:none;padding:9px 12px;white-space:nowrap;border-bottom:2px solid transparent}

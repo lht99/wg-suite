@@ -3,12 +3,13 @@
   const get = id => document.getElementById(id);
   const open = () => !document.hidden && location.hash === "#peers";
   let epoch = 0, timer, recent = {};
+  const lastLabels = new Map();
   function label(agent, result) {
     if (agent === "offline" || result?.status === "offline") return "Mất kết nối";
     if (agent !== "ready") return "Chưa hỗ trợ";
     if (result?.status === "missing") return "Thiếu lệnh Ping";
     if (result?.status === "error") return "Lỗi Ping";
-    if (!result?.times) return result?.status === "sent" ? "Đang ping" : "Đang chờ";
+    if (!result?.times) return null;
     const times = result.times;
     if (!times.length) return "100%";
     const avg = Math.round(10 * times.reduce((a,b)=>a+b,0)/times.length)/10;
@@ -18,7 +19,12 @@
     if (!open()) return;
     for (const n of document.querySelectorAll("[data-ping-gateway]")) {
       const gw=n.dataset.pingGateway, peer=n.closest("[data-peer]").dataset.peer;
-      const text=recent.agents ? label(recent.agents[gw==="controller"?peer:gw],gw==="controller"?recent.controller?.[peer]:recent.checks[gw]?.[peer]) : "Đang chờ";
+      const key=JSON.stringify([peer,gw]);
+      const agent=recent.agents?.[gw==="controller"?peer:gw];
+      const result=gw==="controller"?recent.controller?.[peer]:recent.checks?.[gw]?.[peer];
+      const value=agent ? label(agent,result) : null;
+      if(value!=null) lastLabels.set(key,value);
+      const text=lastLabels.get(key) || "";
       if (n.textContent !== text) n.textContent=text;
     }
   }
@@ -36,7 +42,8 @@
     }
     paint();
     const pending=Object.values(recent.checks || {}).some(row=>
-      Object.values(row).some(r=>["sent","new"].includes(r.status)));
+      Object.values(row).some(r=>["sent","new"].includes(r.status))) ||
+      Object.values(recent.controller || {}).some(r=>["sent","new"].includes(r.status));
     const wait=Math.max(0,due-Date.now());
     timer=setTimeout(()=>refresh(token,due),pending?Math.min(750,wait):wait);
   }

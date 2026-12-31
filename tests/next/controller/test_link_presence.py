@@ -28,3 +28,17 @@ class PresenceTests(unittest.TestCase):
         p.observe("gateway:a", 200, peer(500, 500), 45)
         self.assertIsNone(p.get("gateway:a", 200, ip, 45, 200))
         self.assertIsNone(p.get("vps", 200, ip, 90, 200))
+
+    def test_rates_either_direction_and_stale(self):
+        p, ip = Presence(), "100.100.100.5"
+        p.observe("vps", 100, peer(0, 0), 90)
+        self.assertIsNone(p.rate("vps", 100, ip, 90, 100))
+        p.observe("vps", 110, peer(1000, 0), 90)
+        self.assertEqual(p.rate("vps", 110, ip, 90, 110), 100)
+        p.observe("vps", 120, peer(1000, 100000), 90)
+        self.assertEqual(p.rate("vps", 120, ip, 90, 120), 10000)
+        p.observe("vps", 130, peer(1000, 100000), 90)
+        self.assertEqual(p.rate("vps", 130, ip, 90, 130), 0)
+        self.assertIsNone(p.rate("vps", 130, ip, 10, 141))
+        p.observe("vps", 140, peer(0, 0), 90)
+        self.assertIsNone(p.rate("vps", 140, ip, 90, 140))

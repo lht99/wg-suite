@@ -19,10 +19,12 @@ const cell = (target,i) => ({source,target,state:"done",last:{at:Date.now()/1000
     paths:i===3?{direct:{ms:null,loss:100,kind:"measured"},via:{ms:64,loss:0,kind:"estimated"}}:{}}});
 const fixture={source,sources:[source],names,cells:targets.map(cell),round:{id:"r1",created:Date.now()/1000},
   summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},sync:{}};
-let starts=0;
+let starts=0, devicePending=false;
 async function vps(action, body) {
   if(action==="device-ping") {
     if(body.start) starts++;
+    if(devicePending) return {agents:{g:"ready",p:"ready"},checks:{g:{p:{status:"sent"}}},
+      controller:{p:{status:"new"}}};
     return {agents:{g:"ready",p:"ready"},checks:{g:{p:{status:"ok",times:[12,18]}}},
       controller:{p:{status:"ok",times:[18,22]}}};
   }
@@ -63,15 +65,28 @@ const server = http.createServer((req, res) => {
         peerRows:{querySelectorAll:()=>[row]},peerFilterCount:{}};
       const $=id=>fields[id], nameOf=id=>id;
       const presence={p:{state:"online",public_ip:"203.0.113.1",public_handshake:123,
-        gateways:["g","dark"],gateway_states:{g:"online",dark:"offline"},controller_state:"online"}};
+        gateways:["g","dark"],gateway_states:{g:"online",dark:"offline"},controller_state:"online",
+        controller_rate:1000000,gateway_rates:{g:1,dark:0}}};
       ${filterCode}
       ${sourceCode}
       applyPeerFilters();
       const endpoint=row.querySelector(".peerEndpoint").textContent;
       const ping=[...row.querySelectorAll("[data-ping-gateway]")].map(n=>n.dataset.pingGateway);
+      const sources=cell.querySelector("[data-source-status]");
+      const controller=sources.querySelector('[data-source-key="controller"]');
+      const gateway=sources.querySelector('[data-source-key="g"]');
+      const fast=controller.querySelector(".presenceTraffic"), slow=gateway.querySelector(".presenceTraffic");
+      const ms=gateway.querySelector("[data-ping-gateway]"); ms.textContent="18 ms";
+      const speedOK=fast.classList.contains("active") && slow.classList.contains("active") &&
+        parseFloat(fast.style.getPropertyValue("--traffic-period"))<parseFloat(slow.style.getPropertyValue("--traffic-period")) &&
+        +fast.style.getPropertyValue("--traffic-light")>+slow.style.getPropertyValue("--traffic-light");
+      presence.p.gateway_rates.g=0; presence.p.controller_rate=0; applyPeerFilters();
+      const stable=controller===sources.querySelector('[data-source-key="controller"]') &&
+        gateway===sources.querySelector('[data-source-key="g"]') && ms.textContent==="18 ms" &&
+        !fast.classList.contains("active") && !slow.classList.contains("active");
       presence.p.state="offline"; applyPeerFilters();
       return endpoint==="203.0.113.1" && ping.includes("g") && ping.includes("controller") &&
-        !ping.includes("dark") && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
+        !ping.includes("dark") && speedOK && stable && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
     };
     </script></body></html>`);
 });
@@ -129,8 +144,11 @@ async function main() {
         location.hash="peers"; await pause();
         if(starts!==1 || !sample.textContent.includes("15 ms")) return "initial";
         if(document.querySelector('[data-ping-gateway="controller"]').textContent!=="20 ms") return "controller";
+        devicePending=true;
         await new Promise(r=>setTimeout(r,10100));
         if(starts!==2) return "cycle";
+        if(sample.textContent!=="15 ms" || document.querySelector('[data-ping-gateway="controller"]').textContent!=="20 ms") return "retained";
+        devicePending=false;
         Object.defineProperty(document,"hidden",{value:true,configurable:true});
         document.dispatchEvent(new Event("visibilitychange")); await pause();
         await new Promise(r=>setTimeout(r,10100));
