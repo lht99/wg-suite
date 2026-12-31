@@ -36,6 +36,12 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:${{ env.N }}
             ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:beta
       - run: git archive --format=zip --prefix=wg-suite-$N/ -o wg-suite-$N.zip HEAD
-      - run: gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" --prerelease --generate-notes
+      - run: |
+          awk -v heading="## $N" '$0 == heading { found=1; next } found && /^## / { exit } found { print }' CHANGELOG.md > "$RUNNER_TEMP/beta-notes.md"
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/beta-notes.md"; then
+            gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" --prerelease --notes-file "$RUNNER_TEMP/beta-notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" --prerelease --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}

@@ -223,7 +223,7 @@ Bản chính thức 139 dùng image `139` hoặc `latest`. Quy trình `v139` ch�
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta139.2` dùng image `beta139.2` và `beta`. Quy trình gắn tag `vbeta139.2` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản thử `beta140.1` dùng image `beta140.1` và `beta`. Quy trình gắn tag `vbeta140.1` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 
