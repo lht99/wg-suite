@@ -14,7 +14,7 @@ import time
 from modules.agent_registration import _SESSIONS, session_of, signed_list
 from modules.gateway_db import db_readonly
 from modules.gateway_manager import export_gateway
-from modules import route_diagnostics
+from modules import route_diagnostics, peer_checks_api
 
 HOLD, STEP, LOOK = 20, 0.05, 1  # Seconds: one question, between two glances, between two full looks.
 STEP_MAX = 0.1  # 128: the gap between glances backs off up to here while nothing changes, to cut the idle poll's CPU.
@@ -82,12 +82,16 @@ def agent_wait(req, **timing):
     gateway, known = req['gateway_ip'], req.get('version')
     session = _SESSIONS.get(req['session_id'])
     if req.get('diag_v') == 1 and session:
+        peer_checks_api.note(req, gateway, session[1])
         route_diagnostics.note_capable(gateway, session[1], db_readonly, ping=req.get('ping_v') == 1)
     elif session:
+        peer_checks_api.note({}, gateway, session[1])
         route_diagnostics.note_unsupported(session[1], db_readonly)
     def current():
         if req.get('diag_v') == 1 and session and route_diagnostics.pending(gateway, connect=db_readonly, owner=session[1],
                 ping=req.get('ping_v') == 1, live=route_diagnostics.live_request(req)):
+            return 'route-pending'
+        if session and peer_checks_api.next_job(gateway, session[1], req):
             return 'route-pending'
         return version(gateway)
     found = hold(known, current, **timing)
@@ -98,6 +102,7 @@ def agent_wait(req, **timing):
             answer['export'] = export
     if found == 'route-pending' and session:
         answer.update(route_diagnostics.response(req, gateway, key, session[1]))
+        answer.update(peer_checks_api.next_job(gateway, session[1], req, key))
     if req.get('relay_v') == 1:
         from modules import sync_relay
         answer.update(sync_relay.answer(req, gateway, req['session_id']))

@@ -32,7 +32,7 @@ def rename(path):
 if AGENT.exists():
     shutil.rmtree(AGENT)
 shutil.copytree(SUITE / 'next' / 'agent', AGENT, ignore=lambda d, names: [n for n in names if n in LEFT_OUT or n == '__pycache__'])
-for name in ('pairing_crypto.py', 'version.py', 'wg_tunnel.py', 'connection_code.py', 'suite.py', 'suite.js', 'guide.html', 'guide.js', 'latest.py', 'reset_password.py', 'totp.py', 'qr.py', 'flow.py', 'route_probe.py', 'sync_relay_frame.py'):
+for name in ('pairing_crypto.py', 'version.py', 'wg_tunnel.py', 'connection_code.py', 'suite.py', 'suite.js', 'guide.html', 'guide.js', 'latest.py', 'reset_password.py', 'totp.py', 'qr.py', 'flow.py', 'route_probe.py', 'peer_checks.py', 'sync_relay_frame.py'):
     if (SUITE / 'common' / name).exists():
         shutil.copy2(SUITE / 'common' / name, OUT / name)
 common = {p.name for p in (SUITE / 'common').iterdir() if p.is_file()} - {'wg_forward.py', 'keep.py'}

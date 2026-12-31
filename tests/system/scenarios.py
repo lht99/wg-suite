@@ -788,6 +788,8 @@ def route_diagnostics(folder, windows):
         anonymous = Browser(s.vps.port)
         anonymous.refused('/api/route-create', {})
         anonymous.refused('/api/route-view', {})
+        for action in ('trace-create', 'trace-view', 'device-ping'):
+            anonymous.refused('/api/' + action, {})
 
         def supported():
             with closing(sqlite3.connect(database(s))) as con:
@@ -813,6 +815,17 @@ def route_diagnostics(folder, windows):
 
         wait(measured, 90, 'đo từ gateway qua đồng bộ có chữ ký')
         assert 'Chẩn đoán route' in s.vps('/')
+        s.vps.refused('/api/trace-create', {'source': gateway.ip, 'target': 'hostname.invalid'})
+        trace = s.vps('/api/trace-create', {'source': gateway.ip, 'target': NETWORK + '.1'})
+        result = wait(lambda: s.vps('/api/trace-view', trace)['result'], 45, 'Trace riêng')
+        assert result['hops'] == [[None, None], [NETWORK + '.1', 18]]
+        assert s.vps('/api/route-view', {'source': gateway.ip})['round']['id'] == rid
+        devices = s.vps('/api/device-ping', {'start': 'yes'})
+        assert devices['agents'][gateway.ip] == 'ready'
+        def sample():
+            rows = s.vps('/api/device-ping', {})['checks'].get(gateway.ip, {})
+            return any(item.get('times') == [12, 12] for item in rows.values())
+        wait(sample, 15, 'Ping từ gateway tới thiết bị')
         s.said('chẩn đoán: một nguồn có kết quả, hai đích Internet, yêu cầu chưa đăng nhập bị từ chối')
     finally:
         s.close()

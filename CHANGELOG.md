@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta138.7
+
+- Trace riêng tới một IP VPN được cấp quyền hoặc IP công khai, tối đa 20 chặng. Giữ nguyên vòng Ping peer.
+- Tab Thiết bị đo Ping từ gateway mỗi 10 giây khi đang mở. Hiện IP công khai và giờ bắt tay khi WireGuard còn thấy kết nối.
+- Cập nhật Controller và agent để dùng tính năng mới. Chưa kiểm chứng trên mạng WireGuard thật.
+
 ## beta138.6
 
 - Ping tối đa 12 đích song song mỗi nguồn, giãn nhịp gửi gói. Hiện phản hồi đầu tiên, sau đó chốt trung bình và mất gói sau 4 lần thử.

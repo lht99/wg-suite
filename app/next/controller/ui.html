@@ -12,6 +12,9 @@
     .routeEdge{font-weight:bold;border-bottom:2px solid currentColor;min-width:20px;text-align:center}
     .routeDetail{margin-top:14px;overflow-wrap:anywhere}.routeDetail ol{padding-left:24px}.routeDetail li{padding:3px}
     .routeTopoScroll{overflow:auto;border:1px solid #314158;border-radius:8px;max-width:100%}
+    #peerTrace{max-width:100%;overflow-wrap:anywhere}#traceIP{min-width:0;max-width:100%}
+    .peerEndpoint,[data-ping-gateway]{overflow-wrap:anywhere;white-space:normal}
+    .sourceStatus:has([data-ping-gateway]){flex-wrap:wrap;white-space:normal}
     #routeTopology svg{display:block;width:100%;height:auto;background:#101827}
     #routeTopology [role=button]{cursor:pointer;outline:none}
     #routeTopology [role=button]:focus .topoVisible,#routeTopology [role=button]:hover .topoVisible{stroke-width:5}
@@ -128,6 +131,13 @@
     <h3>Kết quả từng đích</h3>
     <div id="routeResults" class="routeResults"></div><div id="routeDetail" class="routeDetail"></div>
     <h3>Đường đồng bộ và nhật ký kết nối</h3>
+    <form id="peerTrace">
+      <h3>Trace riêng từ máy nguồn đã chọn</h3>
+      <div class="row"><label for="traceIP">IP đích</label>
+        <input id="traceIP" maxlength="45" required autocomplete="off" placeholder="IP VPN hoặc IP công khai">
+        <button type="submit">Trace</button></div>
+      <p id="traceState" role="status"></p><ol id="traceHops"></ol>
+    </form>
     <div id="routeSync" class="routeDetail" aria-live="polite"></div>
   </section>
   <section class="panel" data-view="overview"><div class="row"><h2>Việc cần xử lý</h2>
@@ -211,4 +221,4 @@
     <div class="dialogFoot"><span id="peerDialogNotice" role="status"></span><button id="peerSave" type="button" disabled>Lưu</button></div>
   </div></dialog>
 </main><script src="/first.js"></script><script src="/rules.js"></script><script src="/peerconfig.js"></script><script src="/machine.js"></script><script src="/enroll.js" defer></script>
-<script src="/ui.js"></script><script src="/route_matrix.js"></script></body></html>
+<script src="/ui.js"></script><script src="/route_matrix.js"></script><script src="/peer_checks.js"></script></body></html>

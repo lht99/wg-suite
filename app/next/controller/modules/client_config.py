@@ -15,7 +15,7 @@ import time
 import agent_password
 from gateway_keys import client_key
 import mover
-from modules import agent_wait, agent_update, route_diagnostics
+from modules import agent_wait, agent_update, route_diagnostics, peer_checks_api
 from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
@@ -112,12 +112,15 @@ def client_wait(req, **timing):
         return {'status': 'ok', 'version': '', 'busy': True}
     source = route_diagnostics.client_source(who[0], db_readonly) if req.get('diag_v') == 1 else None
     if source:
+        peer_checks_api.note(req, source, who[0])
         route_diagnostics.note_capable(source, who[0], db_readonly, ping=req.get('ping_v') == 1)
     elif req.get('diag_v') != 1:
         route_diagnostics.note_unsupported(who[0], db_readonly)
     def current():
         if source and route_diagnostics.pending(source, connect=db_readonly, owner=who[0],
                 ping=req.get('ping_v') == 1, live=route_diagnostics.live_request(req)):
+            return 'route-pending'
+        if source and peer_checks_api.next_job(source, who[0], req):
             return 'route-pending'
         try:
             return described(who[0])['version']
@@ -128,6 +131,7 @@ def client_wait(req, **timing):
         answer = {'status': 'ok', 'version': described(who[0])['version'] if found == 'route-pending' else found}
         if found == 'route-pending':
             answer.update(route_diagnostics.response(req, source, who[1], who[0]))
+            answer.update(peer_checks_api.next_job(source, who[0], req, who[1]))
         if req.get('relay_v') == 1 and source is None:
             source = route_diagnostics.client_source(who[0], db_readonly)
         if req.get('relay_v') == 1 and source:

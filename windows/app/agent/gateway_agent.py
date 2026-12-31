@@ -28,6 +28,7 @@ from modules.wg_dump import dump, recent
 import store
 import pairing_crypto
 import route_probe
+import peer_checks
 from version import VERSION, clean, number
 import wg_tunnel
 
@@ -676,6 +677,8 @@ def observed_peers():
         routes = ",".join(sorted(set(map(str, networks))))
         if len(routes) <= 1024 and len(networks) <= 64:
             peer["allowed_ips"] = routes
+        if stamp and item.get("endpoint"):
+            peer["endpoint"] = item["endpoint"]
         peers.append(peer)
     return peers[:256]
 
@@ -717,10 +720,11 @@ def password_report():
 def report_peer_status():
     """What WireGuard of this machine uses now, and what became of the orders of the Controller."""
     version, peers = CONTROLLER["version"], observed_peers()
+    endpoints = {p["wg_ip"]: p.pop("endpoint") for p in peers if "endpoint" in p}
     request = signed_request({
         "cmd": "agent_peer_status_v1", "state": "peer_status",
         "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
-        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "measured": int(MEASURED * 1000),
+        "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "endpoints": endpoints, "measured": int(MEASURED * 1000),
         "problems": problems(), "relay": relays(), "udp": udp_report(), "address": address_report(), "wake": wake_report(),
         **({"manual": manual_report(), **password_report()} if number(version) >= 114 else {}),  # 113 leaves it out.
     }, SESSION["key"])
@@ -761,7 +765,7 @@ def wait_for_news(known, request=request_controller):
     question = signed_request({
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-        "full": True, "diag_v": 1, "ping_v": 1, "ping_live_v": 1,
+        "full": True, "diag_v": 1, "ping_v": 1, "ping_live_v": 1, "checks_v": 1,
         "relay_v": 1, "sync_report": sync_state.report(cfg["wg_ip"]),
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)
@@ -772,6 +776,7 @@ def wait_for_news(known, request=request_controller):
             "session_id": session["id"], "timestamp": int(time.time()), "nonce": secrets.token_hex(16),
             "job": job, "result": result}, session["key"])
         request(question, cfg["controller"], cfg["port"], 35)
+    peer_checks.accept(answer.get("peer_check"), session["key"], cfg["wg_ip"], question["nonce"], send)
     route_worker.accept(answer.get("diagnostics"), session["key"], cfg["wg_ip"], question["nonce"], send)
     if answer["version"] != known:
         take_pushed(question, answer.get("export"), session)

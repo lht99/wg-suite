@@ -16,7 +16,14 @@ const cell = (target,i) => ({source,target,state:"done",last:{at:Date.now()/1000
     paths:i===3?{direct:{ms:null,loss:100,kind:"measured"},via:{ms:64,loss:0,kind:"estimated"}}:{}}});
 const fixture={source,sources:[source],names,cells:targets.map(cell),round:{id:"r1",created:Date.now()/1000},
   summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},sync:{}};
+let starts=0;
 async function vps(action, body) {
+  if(action==="device-ping") {
+    if(body.start) starts++;
+    return {agents:{g:"ready"},checks:{g:{p:{status:"ok",times:[12,18]}}}};
+  }
+  if(action==="trace-create") return {id:"sample"};
+  if(action==="trace-view") return {state:"done",target:"10.8.0.1",result:{hops:[[null,null],["10.8.0.1",14]],elapsed:120}};
   if(action==="route-create") return {round:fixture.round.id};
   if(window.framesForPing) {
     const elapsed=performance.now()-window.started;
@@ -37,7 +44,9 @@ const server = http.createServer((req, res) => {
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.end(`<!doctype html><html lang="vi"><head><meta name="viewport" content="width=device-width, initial-scale=1">${style}</head>
-    <body><main>${nav}${panel}</main><script>${mock}</script><script src="/route_matrix.js"></script></body></html>`);
+    <body><main>${nav}${panel}</main><script>${mock}</script><script src="/route_matrix.js"></script>
+    <div data-peer="p"><small data-ping-gateway="g"></small></div>
+    <script>${fs.readFileSync("app/next/controller/peer_checks.js","utf8")}</script></body></html>`);
 });
 const delay = ms => new Promise(r => setTimeout(r, ms));
 async function main() {
@@ -62,9 +71,10 @@ async function main() {
     }};
     const send=(method,params={})=>new Promise((r,j)=>{const n=++id;pending.set(n,[r,j]);ws.send(JSON.stringify({id:n,method,params}));});
     const evaluate=async expression=>(await send("Runtime.evaluate",{expression,returnByValue:true})).result.value;
+    await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"}]});
     for (const width of [375, 1100]) {
       await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width===375});
-      await send("Page.navigate",{url:`http://127.0.0.1:${server.address().port}/`});
+      await send("Page.navigate",{url:`http://127.0.0.1:${server.address().port}/?width=${width}`});
       await delay(900);
       const result=await evaluate(`(()=>{
         const e=id=>document.getElementById(id), g=e("routeTopology");
@@ -82,6 +92,28 @@ async function main() {
           !result.labels.includes("18 ms") || !result.detail.includes("Trực tiếp") || !result.noMatrix || !result.menu)
         throw Error("Route UI failed at "+width+" "+JSON.stringify(result));
       console.log(width+"px OK, 7 nodes, stable positions");
+      const checks=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+        const pause=()=>new Promise(r=>setTimeout(r,80));
+        const el=id=>document.getElementById(id);
+        el("traceIP").value="10.8.0.1"; el("peerTrace").requestSubmit(); await pause();
+        if(!el("traceState").textContent.includes("Đã tới") || el("traceHops").children.length!==2 ||
+          el("traceHops").firstChild.textContent!=="*") return "trace";
+        const sample=document.querySelector("[data-ping-gateway]");
+        location.hash="peers"; await pause();
+        if(starts!==1 || !sample.textContent.includes("15 ms")) return "initial";
+        await new Promise(r=>setTimeout(r,10100));
+        if(starts!==2) return "cycle";
+        Object.defineProperty(document,"hidden",{value:true,configurable:true});
+        document.dispatchEvent(new Event("visibilitychange")); await pause();
+        await new Promise(r=>setTimeout(r,10100));
+        if(starts!==2) return "hidden";
+        delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); await pause();
+        if(starts!==3 || sample!==document.querySelector("[data-ping-gateway]")) return "resume";
+        location.hash="routes"; await pause();
+        return starts===3 && document.documentElement.scrollWidth<=innerWidth ? "ok":"left";
+      })()`});
+      if(checks.result.value!=="ok") throw Error("Device check "+width+" "+checks.result.description);
+      console.log(width+"px trace, device timing and resume OK");
       if(process.env.PING_SAMPLES) {
         const timing=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
           const e=id=>document.getElementById(id), graph=e("routeTopology");

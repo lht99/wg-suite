@@ -17,7 +17,7 @@ TOOLS = ('wg', 'ip', 'wg-quick', 'nft', 'iptables', 'iptables-legacy', 'iptables
 def probe_tools():
     """Keep diagnostic commands inside the simulation."""
     original = shutil.which
-    shutil.which = lambda name, *args, **kwargs: name if name == 'ping' else original(name, *args, **kwargs)
+    shutil.which = lambda name, *args, **kwargs: name if name in ('ping', 'traceroute', 'tracert') else original(name, *args, **kwargs)
 
 
 def read(path=FILE, missing=None):
@@ -208,6 +208,8 @@ def iptables(words):
 
 def run(command, **options):
     words = [str(w) for w in command]
+    if words[0] in ('traceroute', 'tracert'):
+        return SimpleNamespace(stdout=('1 *\n2 %s 18 ms\n' % words[-1]).encode(), returncode=0)
     if words[0] == 'ping':
         return SimpleNamespace(stdout=(('Reply from %s: bytes=32 time=12ms TTL=64\n' % words[-1]) * 4).encode(), returncode=0)
     if words[0] not in TOOLS:

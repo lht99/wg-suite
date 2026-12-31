@@ -11,6 +11,7 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 ## Tính năng
 
 - **Thiết bị**: thêm bằng QR, file hoặc link có hạn; tạm khóa, hạn dùng, đổi IP, chẩn đoán.
+- **Thiết bị** hiện IP công khai khi còn bắt tay và đo Ping từ gateway mỗi 10 giây khi mở tab. **Trace** trong Chẩn đoán route chạy riêng, tối đa 20 chặng.
 - **Chẩn đoán route**: chọn máy nguồn để đo Ping các đích được cấp quyền và hai đích Internet trên sơ đồ.
 - **Nhiều gateway**: NAS và máy Windows đưa thiết bị vào mạng nhà và ra Internet, nối thẳng khi mạng cho phép.
 - **Quyền theo từng gateway**: sửa AllowedIPs và thấy ngay agent đang dùng gì.
@@ -220,7 +221,7 @@ Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta138.6` dùng image `beta138.6` và `beta`. Quy trình gắn tag `vbeta138.6` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản thử `beta138.7` dùng image `beta138.7` và `beta`. Quy trình gắn tag `vbeta138.7` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 

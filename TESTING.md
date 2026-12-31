@@ -53,7 +53,10 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - Agent beta138.6 đo tối đa 12 đích cùng lúc, toàn hệ thống tối đa 24 việc. Agent beta138.5 nhận từng việc, tối đa 4 đích. Máy chưa hỗ trợ Ping vẫn đồng bộ bình thường.
 - Chạy `python -X utf8 -B tests/benchmark_route.py` để đo 10 đích giả lập, gồm hai đích im lặng. Thêm `--frames` để ghi kết quả JSON ra file. Đặt `PING_SAMPLES` trỏ tới file đó rồi chạy `node tests/route_ui_check.cjs` để đo lúc hiển thị, kiểm tra tín hiệu, vị trí nút và giảm chuyển động.
 
-### Checklist beta138.6 trên mạng thật
+### Checklist beta138.7 trên mạng thật
+
+- Chạy `tests/next/controller/test_peer_checks.py` qua bộ đơn vị và `node tests/route_ui_check.cjs` trên Edge. Kiểm tra Trace có chặng im lặng, IP sai, agent cũ, thay đổi endpoint, mất kết nối, chu kỳ 10 giây và dừng khi ẩn tab.
+- [ ] Thử NAS và Windows trên VPN thật, đối chiếu Trace tối đa 20 chặng, đổi mạng điện thoại và kiểm tra IP công khai cũ biến mất.
 
 - Kiểm tra `tests/next/agent/test_auto_update.py` cho beta → beta, chính thức → chính thức và chặn chính thức tự lên beta.
 

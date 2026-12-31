@@ -387,7 +387,8 @@ def agent_result(req):
         return {'status': 'error'}
     from modules.agent_registration import _SESSIONS
     owner = _SESSIONS[req['session_id']][1]
-    ok = record(req['gateway_ip'], req.get('job'), req.get('result'), owner=owner)
+    from modules import peer_checks_api
+    ok = peer_checks_api.record(req['gateway_ip'], req.get('job'), req.get('result'), owner=owner)
     return {'status': 'ok' if ok else 'error'}
 
 
@@ -400,6 +401,7 @@ def client_source(public, connect=None):
 
 def client_result(req):
     from modules.client_config import authentic
+    from modules import peer_checks_api
     who = authentic(req, 'route-result')
     source = client_source(who[0]) if who else None
-    return {'status': 'ok' if source and record(source, req.get('job'), req.get('result'), owner=who[0]) else 'error'}
+    return {'status': 'ok' if source and peer_checks_api.record(source, req.get('job'), req.get('result'), owner=who[0]) else 'error'}

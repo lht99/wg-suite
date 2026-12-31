@@ -144,6 +144,9 @@ def handle_ack(req):
                 return error
             seen.add(str(address))
             peer = {"wg_ip": str(address), "handshake": handshake}
+            endpoints = req.get("endpoints")
+            if isinstance(endpoints, dict) and isinstance(endpoints.get(str(address)), str):
+                peer["endpoint"] = endpoints[str(address)][:128]
             if "rx_bytes" in item or "tx_bytes" in item:
                 rx, tx = item.get("rx_bytes"), item.get("tx_bytes")
                 if type(rx) is not int or type(tx) is not int or not (0 <= rx < 2**64 and 0 <= tx < 2**64):
@@ -209,6 +212,7 @@ def handle_ack(req):
                         last = None  # Establish a new baseline.
                     peer["last_activity_at"] = last
                     speeds(peer, prior if consecutive else {}, (measured or 0) - (old.get("measured") or 0) if measured and old.get("measured") else None)
+                record["endpoints"] = {p["wg_ip"]: p.pop("endpoint") for p in peers if "endpoint" in p}
                 record.update(measured=measured, peer_reported_at=now, peers=peers, problems=problems or {}, relay=req.get("relay") is True, udp=udp, address=address, wake=wake, woken=woken or [], manual=manual or [])
                 if "address" not in req:
                     del record["address"]  # Not said, which is something else than None: the address is not set there.
