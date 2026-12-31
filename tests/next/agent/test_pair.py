@@ -63,7 +63,8 @@ class CryptoTests(unittest.TestCase):
         self.assertEqual(crypto.sync_open(secret, sid, envelope), obj)
         self.assertEqual(crypto.sync_seal(secret, sid, obj)['n'] != envelope['n'], True)  # Fresh nonce each time.
         with self.assertRaises(ValueError):  # Changed ciphertext is rejected.
-            crypto.sync_open(secret, sid, dict(envelope, c='00' + envelope['c'][2:]))
+            changed = ('1' if envelope['c'][0] == '0' else '0') + envelope['c'][1:]
+            crypto.sync_open(secret, sid, dict(envelope, c=changed))
         with self.assertRaises(ValueError):  # Wrong secret is rejected.
             crypto.sync_open('x' * 40, sid, envelope)
 

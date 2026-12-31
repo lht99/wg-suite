@@ -1,9 +1,10 @@
 # Thay đổi
 
-## Chưa phát hành
+## beta138.2
 
 - Thêm đường sync dự phòng qua node VPN đủ điều kiện, chuyển khung mã hóa một chặng và ghi lịch sử mất, nối lại, đổi đường.
-- Hiển thị đường sync và nhật ký trên Controller và agent. Chưa kiểm chứng trên mạng WireGuard thật.
+- Hiển thị đường sync và nhật ký trên Controller và agent. **Chưa kiểm chứng trên mạng WireGuard thật.** Xem checklist và cách quay lui trong TESTING.md.
+- Cải thiện sơ đồ theo máy nguồn, hiển thị đường trực tiếp và đường qua Controller, tín hiệu đo và độ trễ từng chặng.
 
 ## beta138.1 — chưa phát hành
 

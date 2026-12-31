@@ -51,7 +51,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - Chọn từng máy nguồn và tạo vòng đo. Kiểm tra sơ đồ sao, thẻ thống kê, tab ma trận, chấm sáng khi đang đo và tùy chọn giảm chuyển động. Đối chiếu độ trễ từng chặng, đường trực tiếp và ước tính qua Controller.
 - Tracert có thể bị chặn ICMP. Thiếu phản hồi ở một chặng chưa chứng minh mất gói chuyển tiếp. Cần thử riêng trên mạng WireGuard thật, gồm đường trực tiếp, relay và chuyển Internet qua VPS.
 
-### Checklist beta138.1 trên mạng thật
+### Checklist beta138.2 trên mạng thật
 
 Thống kê lấy trung bình theo từng cặp đã đo. p95 dùng thứ hạng gần nhất của độ trễ trung bình từng cặp. Máy nghi nghẽn được ước tính từ các cạnh liên quan, cần đối chiếu trên mạng thật.
 
