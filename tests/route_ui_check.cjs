@@ -18,10 +18,19 @@ const fixture={source,sources:[source],names,cells:targets.map(cell),round:{id:"
   summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},sync:{}};
 async function vps(action, body) {
   if(action==="route-create") return {round:fixture.round.id};
+  if(window.framesForPing) {
+    const elapsed=performance.now()-window.started;
+    const frame=framesForPing.findLast(f=>f.at<=elapsed) || framesForPing[0];
+    return {...structuredClone(fixture), cells:frame.cells};
+  }
   return structuredClone(fixture);
 }
 `;
 const server = http.createServer((req, res) => {
+  if (req.url === "/samples" && process.env.PING_SAMPLES) {
+    res.setHeader("Content-Type","application/json");
+    return res.end(fs.readFileSync(process.env.PING_SAMPLES));
+  }
   if (req.url === "/route_matrix.js") {
     res.setHeader("Content-Type", "text/javascript");
     return res.end(fs.readFileSync("app/next/controller/route_matrix.js"));
@@ -73,6 +82,39 @@ async function main() {
           !result.labels.includes("18 ms") || !result.detail.includes("Trực tiếp") || !result.noMatrix || !result.menu)
         throw Error("Route UI failed at "+width+" "+JSON.stringify(result));
       console.log(width+"px OK, 7 nodes, stable positions");
+      if(process.env.PING_SAMPLES) {
+        const timing=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+          const e=id=>document.getElementById(id), graph=e("routeTopology");
+          e("routeReduceMotion").checked=false;
+          const frames=await (await fetch("/samples")).json();
+          window.started=performance.now(); window.framesForPing=frames;
+          e("routeSourceCreate").click();
+          let first, root, path, signal=false, flash=false, preview=false;
+          while(performance.now()-started<18000) {
+            await new Promise(r=>setTimeout(r,20));
+            const edges=graph.querySelectorAll(".topoVisible");
+            if(edges.length!==10) continue;
+            if(!root) {root=graph.firstChild; path=edges[0];}
+            if(root!==graph.firstChild || edges[0]!==path) throw Error("graph replaced");
+            const ms=[...edges].map(p=>p.parentNode.querySelector("text").textContent);
+            if(!first && ms.some(t=>t.endsWith(" ms"))) first=Math.round(performance.now()-started);
+            signal ||= !!graph.querySelector(".routeSignal[visibility=visible]");
+            flash ||= !!graph.querySelector(".routeArrived");
+            preview ||= e("routeResults").textContent.includes("Đang ping · 18 ms");
+            if(ms.filter(t=>t==="100%").length===2 && ms.filter(t=>t==="18 ms").length===8 &&
+               !e("routeResults").textContent.includes("Đang ping")) {
+              const last=Math.round(performance.now()-started);
+              e("routeReduceMotion").checked=true; e("routeReduceMotion").dispatchEvent(new Event("change"));
+              return {first,last,signal,flash,preview,reduced:!graph.querySelector(".routeSignal"),
+                      fits:document.documentElement.scrollWidth<=innerWidth};
+            }
+          }
+        })()`});
+        const measured=timing.result.value;
+        console.log(width,measured);
+        if(!measured?.first || !measured.signal || !measured.flash || !measured.preview || !measured.reduced || !measured.fits)
+          throw Error("Live route UI failed at "+width);
+      }
       if (width===1100 && process.argv[2]) {
         await evaluate(`document.getElementById("routeReduceMotion").checked=false;
           [...document.getElementById("routeResults").querySelectorAll("button")].find(b=>b.textContent.includes("Máy kho")).click(); true`);

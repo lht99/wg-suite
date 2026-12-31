@@ -12,8 +12,9 @@ from modules.gateway_db import db, db_readonly
 import route_probe
 
 MAX_CELLS = 512
-PARALLEL = 8
-SOURCE_PARALLEL = 4
+SOURCE_PARALLEL = route_probe.PARALLEL
+PARALLEL = 2 * SOURCE_PARALLEL
+LEGACY_PARALLEL = 4
 SEEN_INTERVAL = 30
 LEASE = 120
 GAP = 2
@@ -230,6 +231,8 @@ def round_view(source, now=None):
                              else 'running' if state == 'leased' and now - at < LEASE
                              else 'pending' if state != 'done' else 'done')
             cell['started'] = at
+            if cell['state'] == 'running' and result:
+                cell.update(json.loads(result))
             cell['last'] = {'result': json.loads(result), 'at': at, 'round': rid} if result and state == 'done' else None
             cell['previous'] = previous.get(pair) if state == 'done' else None
         return {'round': {'id': rid, 'created': created, 'expires': expires},
@@ -243,50 +246,67 @@ def _mode(con, rid):
     return None
 
 
-def eligible(con, source, now, owner, ping=False):
+def live_request(req):
+    return type(req.get('ping_live_v')) is int and req['ping_live_v'] == 1
+
+
+def eligible(con, source, now, owner, ping=False, live=False, count=1):
     if not ping or not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_sources'").fetchone():
-        return None
-    if con.execute("SELECT count(*) FROM route_jobs WHERE state='leased' AND dispatched>? AND round_id IN (SELECT round_id FROM route_round_sources)", (now - LEASE,)).fetchone()[0] >= PARALLEL:
-        return None
-    row = con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
+        return []
+    limit = SOURCE_PARALLEL if live or source == 'controller' else LEGACY_PARALLEL
+    total, leased, recent = con.execute("""SELECT
+        count(*) FILTER (WHERE state='leased' AND dispatched>?),
+        count(*) FILTER (WHERE source=? AND state='leased' AND dispatched>?),
+        count(*) FILTER (WHERE source=? AND dispatched>?)
+        FROM route_jobs WHERE dispatched>? AND expires>?
+        AND round_id IN (SELECT round_id FROM route_round_sources)""",
+        (now - LEASE, source, now - LEASE, source, now - GAP, now - LEASE, now)).fetchone()
+    available = min(count, PARALLEL - total, limit - leased, limit - recent)
+    if available <= 0:
+        return []
+    return con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
         WHERE source=? AND owner=? AND expires>? AND (state='queued' OR (state='leased' AND dispatched<=?))
-        AND round_id IN (SELECT round_id FROM route_round_sources) ORDER BY rowid LIMIT 1""",
-                      (source, owner, now, now - LEASE)).fetchone()
-    if not row:
-        return None
-    leased = con.execute("SELECT count(*) FROM route_jobs WHERE source=? AND state='leased' AND dispatched>? AND round_id IN (SELECT round_id FROM route_round_sources)", (source, now - LEASE)).fetchone()[0]
-    recent = con.execute('SELECT count(*) FROM route_jobs WHERE source=? AND dispatched>? AND round_id IN (SELECT round_id FROM route_round_sources)', (source, now - GAP)).fetchone()[0]
-    return row if leased < SOURCE_PARALLEL and recent < SOURCE_PARALLEL else None
+        AND round_id IN (SELECT round_id FROM route_round_sources) ORDER BY rowid LIMIT ?""",
+        (source, owner, now, now - LEASE, available)).fetchall()
 
 
-def pending(source, now=None, connect=None, owner=None, ping=False):
+def pending(source, now=None, connect=None, owner=None, ping=False, live=False):
     try:
         with closing((connect or db_readonly)()) as con:
-            return bool(eligible(con, source, int(time.time() if now is None else now), owner or owner_for(source), ping))
+            return bool(eligible(con, source, int(time.time() if now is None else now),
+                                 owner or owner_for(source), ping, live))
     except sqlite3.Error:
         return False
 
 
-def take(source, now=None, owner=None, ping=False):
+def take_many(source, now=None, owner=None, ping=False, live=False):
     now = int(time.time() if now is None else now)
     with closing(db()) as con, con:
         con.execute('BEGIN IMMEDIATE')
-        row = eligible(con, source, now, owner or owner_for(source), ping)
-        if not row:
-            return None
-        con.execute("UPDATE route_jobs SET state='leased',dispatched=? WHERE id=?", (now, row[0]))
-        mode = _mode(con, row[1])
-    job = dict(zip(('id', 'round', 'source', 'target', 'expires'), row))
-    if mode:
-        job['mode'] = mode
-    return job
+        rows = eligible(con, source, now, owner or owner_for(source), ping, live,
+                        SOURCE_PARALLEL if live else 1)
+        if not rows:
+            return []
+        # Reserve one preview on live leases. An old agent only sends a final result.
+        con.executemany("UPDATE route_jobs SET state='leased',dispatched=?,result=? WHERE id=?",
+                        [(now, '{}' if live else None, row[0]) for row in rows])
+        return [dict(zip(('id', 'round', 'source', 'target', 'expires'), row), mode=_mode(con, row[1]))
+                for row in rows]
+
+
+def take(source, now=None, owner=None, ping=False):
+    jobs = take_many(source, now, owner, ping)
+    return jobs[0] if jobs else None
 
 
 def record(source, job, result, now=None, owner=None):
     now = int(time.time() if now is None else now)
     if not route_probe.job_ok(job):
         return False
-    if job['source'] != source or not route_probe.result_ok(result):
+    preview = isinstance(result, dict) and set(result) == {'preview_ms'}
+    if preview and not route_probe.valid_times([result['preview_ms']]):
+        return False
+    if job['source'] != source or (not preview and not route_probe.result_ok(result)):
         return False
     if ('exit_peer' in result or 'exit_native' in result) and job['target'] not in route_probe.INTERNET:
         return False
@@ -296,12 +316,13 @@ def record(source, job, result, now=None, owner=None):
         mode = _mode(con, job['round'])
         if mode != 'ping' or job.get('mode') != mode:
             return False
-        cur = con.execute("""UPDATE route_jobs SET state='done',result=?
+        cur = con.execute("""UPDATE route_jobs SET state=?,result=?
             WHERE id=? AND round_id=? AND source=? AND target=? AND expires=? AND owner=?
-            AND expires>? AND state='leased' AND dispatched>?""",
-            (json.dumps(result), job['id'], job['round'], source, job['target'], job['expires'], owner or owner_for(source), now, now - LEASE))
-        if cur.rowcount != 1:
-            return False
+            AND expires>? AND state='leased' AND dispatched>? AND (?=0 OR result='{}')""",
+            ('leased' if preview else 'done', json.dumps(result), job['id'], job['round'], source,
+             job['target'], job['expires'], owner or owner_for(source), now, now - LEASE, int(preview)))
+        if preview or cur.rowcount != 1:
+            return cur.rowcount == 1
         ping = result.get('ping') or {}
         failed = not ping.get('sent') or ping.get('received', 0) * 2 <= ping['sent']
         con.execute("""UPDATE route_jobs SET state=? WHERE round_id=? AND source='controller'
@@ -350,10 +371,14 @@ def response(req, source, key, owner):
     if req.get('diag_v') != 1 or type(req.get('diag_v')) is not int:
         return {}
     try:
-        job = take(source, owner=owner, ping=req.get('ping_v') == 1)
+        live = live_request(req)
+        jobs = take_many(source, owner=owner, ping=req.get('ping_v') == 1, live=live)
     except sqlite3.Error:
         return {}
-    return {'diagnostics': route_probe.offer(key, source, req['nonce'], job)} if job else {}
+    if not jobs:
+        return {}
+    offers = [route_probe.offer(key, source, req['nonce'], job) for job in jobs]
+    return {'diagnostics': offers if live else offers[0]}
 
 
 def agent_result(req):

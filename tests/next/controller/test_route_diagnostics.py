@@ -121,6 +121,50 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(diag.agent_result(req)['status'], 'ok')
         self.assertEqual(diag.agent_result(req)['status'], 'error')
 
+    def test_live_batch_and_authenticated_preview(self):
+        for client, source in ((False, '10.8.0.2'), (True, '10.8.0.3')):
+            self.permissions[source] = {'10.8.0.%d' % n for n in range(10, 24)}
+            self.create(source)
+            req = dict(self.request(client), ping_live_v=1)
+            req['signature'] = agent_registration.sign_request(req, self.key)
+            reply = (client_config.client_wait if client else agent_wait.agent_wait)(req)
+            jobs = [route_probe.verified(self.key, source, req['nonce'], e) for e in reply['diagnostics']]
+            self.assertEqual(len({j['target'] for j in jobs}), 12)
+            self.assertFalse(diag.response(req, source, self.key, self.public))
+            job = jobs[0]
+            partial = {'preview_ms': 11}
+            for value in (-1, 60001, True, '1', float('nan')):
+                self.assertFalse(diag.record(source, job, {'preview_ms': value}, owner=self.public))
+            self.assertFalse(diag.record(source, job, partial, owner='other'))
+            self.assertFalse(diag.record(source, job, partial, owner=self.public, now=job['expires']))
+            post = self.request(client)
+            post.update(cmd='client_route_result_v1' if client else 'agent_route_result_v1',
+                        job=job, result=partial)
+            receive = diag.client_result if client else diag.agent_result
+            self.assertEqual(receive(post)['status'], 'error')
+            post['signature'] = agent_registration.sign_request(post, self.key)
+            self.assertEqual(receive(post)['status'], 'ok')
+            self.assertFalse(diag.record(source, job, partial, owner=self.public))
+            def cell():
+                return next(c for c in diag.round_view(source)['cells'] if c['target'] == job['target'])
+            self.assertEqual((cell()['state'], cell()['preview_ms'], cell()['last']), ('running', 11, None))
+            final = {'ping': {'status': 'ok', 'sent': 4, 'received': 3, 'ms': [11, 12, 19]}}
+            self.assertTrue(diag.record(source, job, final, owner=self.public))
+            self.assertEqual(cell()['last']['result'], final)
+            self.assertNotIn('preview_ms', cell())
+            self.assertFalse(diag.record(source, job, partial, owner=self.public))
+            self.assertFalse(diag.record(source, job, final, owner=self.public))
+
+    def test_beta1385_gets_single_envelopes_and_four_slots(self):
+        source = '10.8.0.2'
+        self.permissions[source] = {'10.8.0.%d' % n for n in range(10, 24)}
+        self.create(source)
+        req = self.request()
+        for _ in range(4):
+            envelope = diag.response(req, source, self.key, self.public)['diagnostics']
+            self.assertTrue(route_probe.verified(self.key, source, req['nonce'], envelope))
+        self.assertEqual(diag.response(req, source, self.key, self.public), {})
+
     def test_incremental_results_and_fallback(self):
         self.create()
         now = int(time.time())

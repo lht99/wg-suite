@@ -23,6 +23,7 @@
     .routeStats strong,.routeStats small{display:block}.routeStats small{color:#aab9ce}
     .routeResults{display:flex;flex-wrap:wrap;gap:6px}.routeResults button{overflow-wrap:anywhere;max-width:100%}
     .routeSignal{pointer-events:none;filter:drop-shadow(0 0 4px #fff)}
+    @media(prefers-reduced-motion:no-preference){#routeTopology .topoVisible{transition:stroke .25s ease}}
     .row[hidden]{display:none}
     .routePulse{animation:routePulse 1s ease-out 1}
     .routeArrived{animation:routeArrived 1s ease-out 1}

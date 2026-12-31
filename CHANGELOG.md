@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta138.6
+
+- Ping tối đa 12 đích song song mỗi nguồn, giãn nhịp gửi gói. Hiện phản hồi đầu tiên, sau đó chốt trung bình và mất gói sau 4 lần thử.
+- Sơ đồ giữ nguyên nút và cạnh trong lúc đo, hiển thị trạng thái gửi việc và đang ping. Nâng cả Controller và agent để dùng chế độ mới.
+- Chưa kiểm chứng trên mạng WireGuard thật.
+
 ## beta138.5
 
 - Sửa lỗi **Thiếu lệnh Ping** ở mọi đích khi đo từ NAS. Image dùng chung cho NAS và Controller đã có `iputils-ping`. Quá trình dựng image sẽ dừng nếu `ping -V` thất bại.

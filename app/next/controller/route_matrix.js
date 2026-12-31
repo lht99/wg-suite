@@ -6,8 +6,8 @@
   const states = {pending: "Đang chờ", running: "Đang đo", unsupported: "Chưa hỗ trợ",
     offline: "Offline", expired: "Hết hạn", skipped: "Không cần đo", done: "Đã đo"};
   let data = {cells: [], names: {}, sources: []}, origin = "", selected = "", signature = "";
-  let loading = false, generation = 0, createdHere = "", queue = [], active = null, frame = 0;
-  const observed = new Set(), paths = new Map(), nodes = new Map();
+  let loading = false, generation = 0, createdHere = "", graphKey = "", timer;
+  const dots = new Map(), paths = new Map(), nodes = new Map();
   const node = (tag, text, cls) => {
     const n = document.createElement(tag);
     if (text != null) n.textContent = text;
@@ -32,12 +32,14 @@
   }
   const color = c => ({routeGood: "#63c79b", routeWarn: "#e5b65f", routeBad: "#f17e89"})[tone(c)];
   function edgeLabel(c) {
+    if (c.preview_ms != null) return c.preview_ms+" ms";
     if (c.state !== "done") return "…";
     const m = c.analysis || {};
     if (m.loss === 100) return "100%";
     return m.avg == null ? "…" : m.avg + " ms";
   }
   function resultStatus(c) {
+    if (c.state === "running") return c.preview_ms != null ? "Đang ping · "+c.preview_ms+" ms" : "Đã gửi việc · Đang ping";
     if (c.state !== "done") return states[c.state] || c.state;
     const m = c.analysis || {}, ping = c.last?.result?.ping || {};
     if (ping.status === "missing") return "Thiếu lệnh Ping";
@@ -78,6 +80,9 @@
   }
   function drawGraph() {
     const box = el("routeTopology"), items = cells().slice().sort((a, b) => a.target.localeCompare(b.target));
+    const key=JSON.stringify([origin,items.map(c=>c.target),matchMedia("(max-width: 600px)").matches]);
+    if (graphKey===key) return;
+    graphKey=key; stopSignals();
     box.replaceChildren(); paths.clear(); nodes.clear();
     if (!origin || !items.length) return;
     const narrow = matchMedia("(max-width: 600px)").matches;
@@ -99,58 +104,76 @@
       g.append(path, svg("path", {d, stroke: "transparent", "stroke-width": 15, fill: "none"}));
       g.append(svg("text", {x: (x1 + x2) / 2 - dy / len * 8, y: (y1 + y2) / 2 + dx / len * 8,
         "text-anchor": "middle", "pointer-events": "none"}, edgeLabel(c)));
-      activate(g, () => { detail(c); drawGraph(); });
+      activate(g, () => choose(c.target));
       root.append(g); paths.set(c.target, path);
     });
     items.forEach((c, i) => {
       const [x, y] = positions[i], g = svg("g", {"aria-label": name(c.target)});
       const circle = svg("circle", {cx: x, cy: y, r: 9, fill: "#192538", stroke: color(c), "stroke-width": 3});
       g.append(circle, svg("text", {x, y: y - 15, "text-anchor": "middle"}, name(c.target).slice(0, narrow ? 15 : 26)));
-      activate(g, () => { detail(c); drawGraph(); });
+      activate(g, () => choose(c.target));
       root.append(g); nodes.set(c.target, circle);
     });
     root.append(svg("circle", {cx, cy, r: 12, fill: "#305482", stroke: "#8abaff", "stroke-width": 3}),
       svg("text", {x: cx, y: cy - 20, "text-anchor": "middle"}, name(origin).slice(0, 22)));
-    root.append(svg("circle", {id: "routeSignal", r: 5, visibility: "hidden", "pointer-events": "none"}));
+
     box.append(root);
   }
+  function choose(target) {
+    detail(cells().find(c=>c.target===target));
+    for(const [id,path] of paths) path.setAttribute("stroke-width",id===target?4:2);
+  }
   function stopSignals() {
-    cancelAnimationFrame(frame); queue = []; active = null; observed.clear();
+    for(const dot of dots.values()) dot.remove();
+    dots.clear();
+    for(const n of nodes.values()) n.classList.remove("routeArrived");
   }
-  function animateNext() {
-    if (active || reduced() || !queue.length) return;
-    active = queue.shift();
-    const event = active, started = performance.now();
-    function tick(now) {
-      const path = paths.get(event.target), dot = el("routeSignal");
-      if (!path || !dot || reduced() || active !== event) { active = null; return; }
-      const progress = Math.min(1, (now - started) / 750);
-      const end = event.kind === "running" ? .65 : event.failed ? .55 : 1;
-      const point = path.getPointAtLength(path.getTotalLength() * progress * end);
-      dot.setAttribute("cx", point.x); dot.setAttribute("cy", point.y);
-      dot.setAttribute("fill", event.failed ? "#f17e89" : "#fff");
-      dot.setAttribute("visibility", "visible");
-      if (progress < 1) { frame = requestAnimationFrame(tick); return; }
-      if (event.kind === "done" && !event.failed) {
-        const circle = nodes.get(event.target);
-        if (circle) { circle.classList.remove("routeArrived"); void circle.getBoundingClientRect(); circle.classList.add("routeArrived"); }
+  function updateGraph() {
+    drawGraph();
+    let delay=0;
+    for(const c of cells()) {
+      const path=paths.get(c.target), circle=nodes.get(c.target);
+      const label=path.parentNode.querySelector("text"), value=edgeLabel(c);
+      if(label.textContent!==value) label.textContent=value;
+      path.parentNode.setAttribute("aria-label",name(c.target)+" · "+value);
+      path.setAttribute("stroke",color(c));
+      path.setAttribute("stroke-dasharray",c.state==="done"?"none":"5 5");
+      circle.setAttribute("stroke",color(c));
+      if(reduced() || !createdHere || createdHere!==data.round?.id) continue;
+      let dot=dots.get(c.target);
+      if(!["running","done"].includes(c.state) || c.state==="done" && c.analysis?.loss==null) {
+        dot?.remove(); continue;
       }
-      if (!event.failed) dot.setAttribute("visibility", "hidden");
-      active = null; animateNext();
+      if(!dot) {
+        dot=svg("circle",{r:4,class:"routeSignal",fill:"white",visibility:"hidden"});
+        dots.set(c.target,dot);
+        path.ownerSVGElement.append(dot);
+        travel(dot,path,circle,performance.now()+delay);
+        delay+=25;
+      }
+      if(c.preview_ms!=null || c.state==="done") dot.dataset.end=c.analysis?.loss===100?"lost":"ok";
     }
-    frame = requestAnimationFrame(tick);
   }
-  function observe() {
-    if (!data.round) return;
-    for (const c of cells()) {
-      if (!["running", "done"].includes(c.state)) continue;
-      const key = data.round.id + "|" + c.target + "|" + c.state;
-      if (observed.has(key)) continue;
-      observed.add(key);
-      if (createdHere !== data.round.id || reduced()) continue;
-      queue.push({target: c.target, kind: c.state, failed: c.state === "done" && c.analysis?.loss === 100});
+  function travel(dot,path,circle,start) {
+    const len=path.getTotalLength();
+    let finish=0, from=0;
+    function tick(now) {
+      if(!dot.isConnected || reduced()) { dot.remove(); return; }
+      if(now<start) return requestAnimationFrame(tick);
+      let pos=.52*(1-Math.exp(-(now-start)/400));
+      const lost=dot.dataset.end==="lost";
+      if(dot.dataset.end) {
+        if(!finish) { from=pos; finish=now+360; }
+        pos=from+((lost ? .55 : 1)-from)*Math.min(1,1-(finish-now)/360);
+      }
+      const pt=path.getPointAtLength(len*pos);
+      dot.setAttribute("cx",pt.x); dot.setAttribute("cy",pt.y);
+      dot.setAttribute("visibility","visible");
+      if(!finish || now<finish) return requestAnimationFrame(tick);
+      if(lost) { dot.setAttribute("fill","#f17e89"); setTimeout(()=>dot.remove(),500); }
+      else { dot.remove(); circle.classList.add("routeArrived"); }
     }
-    animateNext();
+    requestAnimationFrame(tick);
   }
   function syncView() {
     const box = el("routeSync"), sync = data.sync || {};
@@ -181,16 +204,26 @@
       ["Mất gói hoàn toàn", s.devices?.lost ?? 0], ["Chưa trả lời", s.devices?.unknown ?? 0],
       ["Độ trễ trung bình", s.avg == null ? "—" : s.avg + " ms"], ["Độ trễ p95", s.p95 == null ? "—" : s.p95 + " ms"]
     ].map(([label, value]) => { const card = node("div", null, "routeStat"); card.append(node("small", label), node("strong", value)); return card; }));
-    const list = el("routeResults"); list.replaceChildren();
-    for (const c of cells().slice().sort((a, b) => a.target.localeCompare(b.target))) {
-      const b = node("button", name(c.target) + " · " + resultStatus(c), tone(c));
-      b.type = "button"; b.onclick = () => { detail(c); drawGraph(); }; list.append(b);
-    }
+    const list = el("routeResults");
+    const items = cells().slice().sort((a,b)=>a.target.localeCompare(b.target));
+    const done = items.filter(c=>c.state==="done").length;
+    const running = items.filter(c=>c.state==="running").length;
+    if (running) el("routeStatus").textContent += " · Đang ping "+running+" đích · Xong "+done+"/"+items.length;
+    if (list.children.length !== items.length) list.replaceChildren();
+    items.forEach((c,i) => {
+      const b = list.children[i] || node("button");
+      const label = name(c.target) + " · " + resultStatus(c);
+      if (b.textContent !== label) b.textContent = label;
+      b.className = tone(c);
+      b.type = "button"; b.onclick = () => choose(c.target);
+      if (!b.parentNode) list.append(b);
+    });
     detail(cells().find(c => c.target === selected) || null);
-    drawGraph(); syncView();
+    updateGraph(); syncView();
   }
   async function load() {
-    if (loading || panel.hidden || document.hidden) return;
+    clearTimeout(timer);
+    if (loading || panel.hidden || document.hidden) { timer=setTimeout(load,1000); return; }
     loading = true;
     const gen = generation, requested = origin;
     try {
@@ -199,29 +232,36 @@
       const sig = JSON.stringify(next);
       if (sig !== signature) {
         data = next; signature = sig; origin = next.source || "";
-        render(); observe();
+        render();
       }
     } catch (e) { if (gen === generation) el("routeStatus").textContent = e.message; }
-    finally { loading = false; if (gen !== generation) load(); }
+    finally {
+      loading=false;
+      clearTimeout(timer);
+      timer=setTimeout(load,gen!==generation?0:cells().some(c=>["pending","running"].includes(c.state))?150:1000);
+    }
   }
   originBox.onchange = () => {
     generation++; stopSignals(); origin = originBox.value; selected = ""; signature = ""; createdHere = "";
     data = {...data, cells: [], round: null, summary: {}}; render(); load();
   };
   el("routeReduceMotion").checked = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el("routeReduceMotion").onchange = () => { stopSignals(); drawGraph(); };
+  el("routeReduceMotion").onchange = () => { stopSignals(); createdHere=""; };
   el("routeSourceCreate").onclick = async e => {
     const button = e.currentTarget, source = origin, gen = generation;
     if (!source) return;
     button.disabled = true;
+    el("routeStatus").textContent = "Đang gửi yêu cầu…";
     try {
       const result = await vps("route-create", {source});
       if (gen !== generation) return;
-      stopSignals(); createdHere = result.round; signature = ""; selected = ""; await load();
+      generation++; stopSignals(); createdHere = result.round; signature = ""; selected = "";
+      el("routeStatus").textContent = "Đã gửi yêu cầu · Đang chờ máy nguồn";
+      await load();
     } catch (err) { el("routeStatus").textContent = err.message; }
     finally { button.disabled = !origin; }
   };
   window.addEventListener("hashchange", load);
-  window.addEventListener("resize", drawGraph);
-  load(); setInterval(load, 1000);
+  window.addEventListener("resize", updateGraph);
+  load();
 })();

@@ -50,9 +50,10 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - Mở **Chẩn đoán route** ở màn hình 375 px và desktop. Kiểm tra menu, sơ đồ, chọn cạnh và xem độ trễ, mất gói.
 - Chọn máy nguồn rồi bấm **Đo máy nguồn**. Kiểm tra vị trí nút ổn định, chấm sáng theo lượt đo thật, dấu đỏ khi mất gói và tùy chọn giảm chuyển động.
 - Vòng mới chỉ chạy Ping. Thử agent cũ, máy mất kết nối, đường trực tiếp và ước lượng qua Controller. Cần thử riêng trên mạng WireGuard thật, gồm relay và chuyển Internet qua VPS.
-- Mỗi nguồn đo tối đa 4 đích cùng lúc, toàn hệ thống tối đa 8 việc. Test kiểm tra giới hạn và chỉ ghi thời điểm hỗ trợ lại sau 30 giây. Agent beta138.2 cần nâng để nhận vòng Ping mới.
+- Agent beta138.6 đo tối đa 12 đích cùng lúc, toàn hệ thống tối đa 24 việc. Agent beta138.5 nhận từng việc, tối đa 4 đích. Máy chưa hỗ trợ Ping vẫn đồng bộ bình thường.
+- Chạy `python -X utf8 -B tests/benchmark_route.py` để đo 10 đích giả lập, gồm hai đích im lặng. Thêm `--frames` để ghi kết quả JSON ra file. Đặt `PING_SAMPLES` trỏ tới file đó rồi chạy `node tests/route_ui_check.cjs` để đo lúc hiển thị, kiểm tra tín hiệu, vị trí nút và giảm chuyển động.
 
-### Checklist beta138.5 trên mạng thật
+### Checklist beta138.6 trên mạng thật
 
 - Kiểm tra `tests/next/agent/test_auto_update.py` cho beta → beta, chính thức → chính thức và chặn chính thức tự lên beta.
 

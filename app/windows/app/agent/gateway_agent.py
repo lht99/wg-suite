@@ -761,7 +761,7 @@ def wait_for_news(known, request=request_controller):
     question = signed_request({
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-        "full": True, "diag_v": 1, "ping_v": 1,
+        "full": True, "diag_v": 1, "ping_v": 1, "ping_live_v": 1,
         "relay_v": 1, "sync_report": sync_state.report(cfg["wg_ip"]),
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)

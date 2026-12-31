@@ -39,7 +39,7 @@ class ProbeTests(unittest.TestCase):
             finally:
                 release.set()
 
-    def test_ping_worker_runs_at_most_four_distinct_jobs(self):
+    def test_ping_worker_runs_at_most_twelve_distinct_jobs(self):
         worker, release, finished = probe.Worker(), threading.Event(), threading.Event()
         sent = []
         def run(target):
@@ -47,16 +47,16 @@ class ProbeTests(unittest.TestCase):
             return {'ping': {}}
         def send(job, result):
             sent.append(job['id'])
-            if len(sent) == 4:
+            if len(sent) == 12:
                 finished.set()
         with patch.object(probe, 'verified', side_effect=lambda k, s, n, envelope: envelope), \
                 patch.object(probe, 'run', side_effect=run):
-            jobs = [{'id': str(i), 'target': '10.8.0.4', 'mode': 'ping', 'expires': 1e12} for i in range(5)]
+            jobs = [{'id': str(i), 'target': '10.8.0.4', 'mode': 'ping', 'expires': 1e12} for i in range(13)]
             try:
-                for job in jobs[:4]:
+                for job in jobs[:12]:
                     self.assertTrue(worker.accept(job, '', '', '', send))
                 self.assertFalse(worker.accept(jobs[0], '', '', '', send))
-                self.assertFalse(worker.accept(jobs[4], '', '', '', send))
+                self.assertFalse(worker.accept(jobs[12], '', '', '', send))
             finally:
                 release.set()
             self.assertTrue(finished.wait(5))
@@ -69,7 +69,7 @@ class ProbeTests(unittest.TestCase):
                 return SimpleNamespace(stdout=b'Reply time=12ms TTL=64', returncode=0)
             result = probe.run('10.8.0.4', windows=windows,
                                which=lambda name: name if name == 'ping' else None, execute=execute)
-            self.assertEqual(commands, ['ping'])
+            self.assertEqual(commands, ['ping'] * 4)
             self.assertEqual(set(result), {'ping'})
             self.assertTrue(probe.result_ok(result))
     def test_exit_uses_live_route_and_longest_prefix(self):
@@ -95,12 +95,13 @@ class ProbeTests(unittest.TestCase):
             calls = []
             def execute(args, **kwargs):
                 calls.append((args, kwargs))
-                text = b'Reply time=12ms TTL=64' if len(calls) == 1 else b''
+                first = args[0] == 'ping' and sum(a[0] == 'ping' for a, _ in calls) == 1
+                text = b'Reply time=12ms TTL=64' if first else b''
                 return SimpleNamespace(stdout=text, returncode=0)
             result = probe.run('10.8.0.4', windows=windows, which=lambda name: name, execute=execute)
             self.assertEqual(result['ping']['received'], 1)
-            self.assertIn('4', calls[0][0])
-            self.assertEqual(calls[0][0][0], 'ping')
+            self.assertEqual(len([args for args, _ in calls if args[0] == 'ping']), 4)
+            self.assertTrue(all(args[2 if windows else 3] == '1' for args, _ in calls if args[0] == 'ping'))
             self.assertTrue(all(not kw.get('shell') for _, kw in calls))
             self.assertTrue(probe.result_ok(result))
 
@@ -110,7 +111,21 @@ class ProbeTests(unittest.TestCase):
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired('probe', 1)
         result = probe.run('10.8.0.4', windows=True, which=lambda name: name, execute=timeout)
-        self.assertEqual(result['ping']['status'], 'timeout')
+        self.assertEqual(result['ping'], {'status': 'timeout', 'sent': 4, 'received': 0, 'ms': []})
+
+    def test_first_reply_precedes_final_average_and_loss(self):
+        events = []
+        def execute(args, **kw):
+            events.append('sent')
+            self.assertLess(kw['timeout'], 1)
+            if events.count('sent') in (1, 4):
+                raise subprocess.TimeoutExpired('ping', kw['timeout'])
+            ms = 13 if events.count('sent') == 2 else 17
+            return SimpleNamespace(stdout=f'time={ms} ms ttl=64'.encode(), returncode=0)
+        result = probe.run('10.8.0.4', windows=False, which=lambda n: n if n == 'ping' else None,
+                           execute=execute, preview=events.append)
+        self.assertEqual(events, ['sent', 'sent', 13, 'sent', 'sent'])
+        self.assertEqual(result['ping'], {'status': 'ok', 'sent': 4, 'received': 2, 'ms': [13, 17]})
 
     def test_rejects_commands_and_oversized_results(self):
         with self.assertRaises(ValueError):

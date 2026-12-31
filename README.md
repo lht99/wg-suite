@@ -220,7 +220,7 @@ Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta138.5` dùng image `beta138.5` và `beta`. Quy trình gắn tag `vbeta138.5` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản thử `beta138.6` dùng image `beta138.6` và `beta`. Quy trình gắn tag `vbeta138.6` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 

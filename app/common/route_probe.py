@@ -1,4 +1,5 @@
 """Bounded, read-only route probes and authenticated job handling."""
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import hashlib
 import hmac
 import base64
@@ -13,6 +14,11 @@ import threading
 import time
 
 MAX_RESULT = 16384
+PARALLEL = 12
+PACKET_GAP = .025
+_packet_lock = threading.Lock()
+_next_packet = 0
+_routes = ThreadPoolExecutor(max_workers=3, thread_name_prefix='route-info')
 INTERNET = ('1.1.1.1', '8.8.8.8')
 MS = re.compile(r'([<]?\d+(?:[.,]\d+)?)\s*ms\b', re.I)
 
@@ -74,32 +80,59 @@ def parse_ping(text):
     return {'received': len(times), 'sent': 4, 'ms': times}
 
 
-def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
+def _pace():
+    """Space individual echo requests, even across concurrent rounds."""
+    global _next_packet
+    with _packet_lock:
+        delay = _next_packet - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        _next_packet = time.monotonic() + PACKET_GAP
+
+
+def run(target, *, windows=None, which=shutil.which, execute=subprocess.run, preview=None):
     target = address(target)
     windows = os.name == 'nt' if windows is None else windows
-
-    def command(names, args, timeout, parser):
-        program = next((p for name in names if (p := which(name))), None)
-        if not program:
-            return {'status': 'missing'}
+    program = which('ping')
+    if not program:
+        return {'ping': {'status': 'missing'}}
+    args = ['-n', '1', '-w', '500'] if windows else ['-n', '-c', '1', '-W', '0.5']
+    # Look up the path concurrently. A slow PowerShell process must not hold up Ping.
+    route = _routes.submit(path_route, target, windows=windows, which=which, execute=execute)
+    samples, timed_out = [], False
+    try:
+        # Two initial packets, then a confirmation pair. One command per echo lets
+        # us report the first reply immediately on both Linux and Windows.
+        for index in range(4):
+            if index:
+                time.sleep(.22 if index == 2 else .1)
+            _pace()
+            try:
+                proc = execute([program, *args, target], capture_output=True, timeout=.8, check=False)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                continue
+            except OSError:
+                return {'ping': {'status': 'error'}}
+            if proc.returncode not in (0, 1):
+                return {'ping': {'status': 'error'}}
+            times = parse_ping(proc.stdout[:65536].decode(errors='replace'))['ms']
+            if times and proc.returncode == 0:
+                samples.append(times[0])
+                if len(samples) == 1 and preview:
+                    preview(samples[0])
+        status = 'ok' if samples else 'timeout' if timed_out else 'failed'
+        result = {'ping': {'sent': 4, 'received': len(samples), 'ms': samples, 'status': status}}
         try:
-            proc = execute([program, *args(program)], capture_output=True, timeout=timeout, check=False)
-            text = proc.stdout[:65536].decode(errors='replace')
-            data = parser(text)
-            return dict(data, status='ok' if proc.returncode == 0 else 'failed')
-        except subprocess.TimeoutExpired:
-            return {'status': 'timeout'}
-        except OSError:
-            return {'status': 'error'}
-
-    ping_args = lambda _: ['-n', '4', '-w', '1000', target] if windows else ['-n', '-c', '4', '-W', '1', target]
-    ping = command(['ping'], ping_args, 8, parse_ping)
-    result = {'ping': ping}
-    path = path_route(target, windows=windows, which=which, execute=execute)
-    result.update(path)
-    if target in INTERNET:
-        result.update(as_exit(path))
-    return result
+            path = route.result(timeout=.15)
+        except TimeoutError:
+            path = {}
+        result.update(path)
+        if target in INTERNET:
+            result.update(as_exit(path))
+        return result
+    finally:
+        route.cancel()
 
 
 def exit_route(target, *, windows, which=shutil.which, execute=subprocess.run):
@@ -215,35 +248,54 @@ def valid_times(values):
 
 
 class Worker:
-    """Bound ping work and retry cached results without running duplicate jobs."""
+    """Bound active jobs and make previews independent of final delivery."""
     def __init__(self):
         self.lock = threading.Lock()
         self.running = set()
         self.cache = {}
+        self.previews = ThreadPoolExecutor(max_workers=4, thread_name_prefix='ping-preview')
+        self.slots = threading.BoundedSemaphore(PARALLEL)
 
     def accept(self, envelope, key, source, nonce, send):
-        job = verified(key, source, nonce, envelope)
-        if not job:
+        live = isinstance(envelope, list)
+        if live and not 1 <= len(envelope) <= PARALLEL:
             return False
-        with self.lock:
-            if len(self.running) >= 4 or job['id'] in self.running:
-                return False
-            self.running.add(job['id'])
+        jobs = [verified(key, source, nonce, e) for e in (envelope if live else [envelope])]
+        if not all(jobs) or len({j['id'] for j in jobs}) != len(jobs):
+            return False
+        accepted = False
+        for job in jobs:
+            with self.lock:
+                if len(self.running) >= PARALLEL or job['id'] in self.running:
+                    continue
+                self.running.add(job['id'])
+            threading.Thread(target=self._work, args=(job, live, send), daemon=True).start()
+            accepted = True
+        return accepted
 
-        def work():
-            try:
+    def _work(self, job, live, send):
+        def preview(ms):
+            if not self.slots.acquire(blocking=False):
+                return
+            def deliver():
+                try:
+                    if time.time() < job['expires']:
+                        send(job, {'preview_ms': ms})
+                finally:
+                    self.slots.release()
+            self.previews.submit(deliver)
+
+        try:
+            with self.lock:
+                result = self.cache.get(job['id'])
+            if result is None:
+                result = run(job['target'], preview=preview) if live else run(job['target'])
                 with self.lock:
-                    result = self.cache.get(job['id'])
-                if result is None:
-                    result = run(job['target'])
-                    with self.lock:
-                        if len(self.cache) >= 32:
-                            self.cache.pop(next(iter(self.cache)))
-                        self.cache[job['id']] = result
-                if time.time() < job['expires']:
-                    send(job, result)
-            finally:
-                with self.lock:
-                    self.running.discard(job['id'])
-        threading.Thread(target=work, daemon=True).start()
-        return True
+                    if len(self.cache) >= 32:
+                        self.cache.pop(next(iter(self.cache)))
+                    self.cache[job['id']] = result
+            if time.time() < job['expires']:
+                send(job, result)
+        finally:
+            with self.lock:
+                self.running.discard(job['id'])

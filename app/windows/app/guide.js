@@ -101,6 +101,7 @@
     controller: v => [featurePart("controller"),
       ["Chẩn đoán route", "route-diagnostics", [
         p("Mở **Chẩn đoán route** trên Controller. Chọn máy nguồn rồi bấm **Đo máy nguồn**. Máy đo các đích được cấp quyền trong dải VPN của Controller và hai đích Internet 1.1.1.1, 8.8.8.8. Chỉ agent đã báo hỗ trợ Ping mới nhận việc."),
+        p("Máy nguồn đo tối đa 12 đích song song. Khi **Đang ping**, số ms là phản hồi đầu tiên. Sau 4 lần thử, cạnh hiện trung bình hoặc 100% nếu không nhận được gói nào."),
         p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Có thể bật **Giảm chuyển động**. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
         p("Sơ đồ hiện Ping trung bình hoặc mất gói trên từng cạnh. Xanh là tốt, vàng là chậm hoặc chưa rõ, đỏ là mất gói nhiều. Bấm cạnh để xem đường trực tiếp và đường qua Controller."),
         p("Nút ra Internet được suy ra từ route đã đo trong cùng vòng. Khi thiếu dữ liệu, trang hiện **Chưa xác định**."),

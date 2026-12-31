@@ -86,7 +86,8 @@ def agent_wait(req, **timing):
     elif session:
         route_diagnostics.note_unsupported(session[1], db_readonly)
     def current():
-        if req.get('diag_v') == 1 and session and route_diagnostics.pending(gateway, connect=db_readonly, owner=session[1], ping=req.get('ping_v') == 1):
+        if req.get('diag_v') == 1 and session and route_diagnostics.pending(gateway, connect=db_readonly, owner=session[1],
+                ping=req.get('ping_v') == 1, live=route_diagnostics.live_request(req)):
             return 'route-pending'
         return version(gateway)
     found = hold(known, current, **timing)
