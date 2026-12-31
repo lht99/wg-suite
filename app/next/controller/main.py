@@ -1467,7 +1467,7 @@ def named_scripts(page):
 
 NUMBERS = {'port', 'udp', 'udp_port', 'listen', 'hours', 'days', 'keep', 'id'}
 FLAGS = {'approve', 'failover', 'forward', 'grant_all', 'import', 'on', 'once', 'open', 'pause', 'relay', 'revoke', 'via_vps', 'web_confirm', 'web_public'}
-LISTS = {'gateways', 'only', 'wg_ips'}
+LISTS = {'gateways', 'only', 'wg_ips', 'backup_exits'}
 MUST_SAY = {'/api/approve': 'approve', '/api/pause-peer': 'pause', '/api/interface-relay': 'on', '/api/daily-backup': 'on'}  # Left out, it would mean the opposite.
 
 

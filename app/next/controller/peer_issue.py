@@ -430,7 +430,15 @@ def wanted_settings(data, form, active, before=None):
     listen = settings.port(form['listen'], 'Port UDP của thiết bị') if str(form.get('listen') or '').strip() else 0
     known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
     follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
+    grants = wanted_grants(form, chosen, active)
+    requested = form.get('backup_exits', (before or {}).get('backup_exits', [])) if chosen and form.get('failover') is True else []
+    if not isinstance(requested, list) or any(not isinstance(ip, str) or not grants.get(ip) or ip == chosen for ip in requested):
+        raise Invalid('Gateway dự phòng phải là gateway khác đã được cấp quyền cho thiết bị.')
+    if len(set(requested)) > 8:
+        raise Invalid('Chỉ chọn tối đa 8 gateway dự phòng.')
+    backups = list(dict.fromkeys(requested)) if chosen and form.get('failover') is True else []
     return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known,
+                   'backup_exits': backups,
                    'vps_failover': bool(chosen) and form.get('failover') is True,  # May move the Internet to the VPS when the direct punch to this gateway dies.
                    'internet_via_vps': bool(chosen) and form.get('via_vps') is True}  # Carry all Internet over the VPS instead of the gateway, by hand.
 
@@ -483,7 +491,7 @@ def parts(data, kept, own, active):
     if relay:  # Every other device is reached through the main gateway; only the VPS itself stays direct.
         inside = ipaddress.ip_network(data['network'])
         there = [n for n in kept['allowed'] if ipaddress.ip_network(n).version != 4 or not ipaddress.ip_network(n).subnet_of(inside)]
-        own = [main] + [g for g in own if g['wg_ip'] in extra]  # Its DNS server may still be behind the earlier gateway.
+        own = [main] + [g for g in own if g != main and (g['wg_ip'] in extra or g['wg_ip'] in kept.get('backup_exits', []))]
         kept = dict(kept, allowed=[data['address'] + '/32'] + there, through=kept['through'] + [data['network']])
     peers = [{'wg_ip': data['address'], 'label': 'VPS', 'internet': False, 'live': True, 'public_key': vps['public_key'], 'endpoint': vps['endpoint'], 'allowed_ips': kept['allowed'], 'keepalive': 25}]
     for gateway in sorted(own, key=lambda g: g['wg_ip'] != kept['gateway']):  # The one for the Internet first.
@@ -522,7 +530,8 @@ def for_machine(data, ip, key):
     kept, peers, missing = parts(data, kept, members(ip, key, active), active)
     label = next((r['label'] for r in listed() if r['public_key'] == key), '')
     failover = bool(kept.get('vps_failover')) and any(p.get('internet') for p in peers)  # Only when a gateway carries the Internet.
-    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing, 'failover': failover}
+    backups = [p['wg_ip'] for p in peers if p['wg_ip'] in kept.get('backup_exits', []) and not p.get('internet') and p['wg_ip'] != data['address']] if failover else []
+    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing, 'failover': failover, 'backup_exits': backups}
 
 
 def render(data, ip, label, private, kept, own, active, only=None, home=''):
@@ -553,7 +562,7 @@ def render(data, ip, label, private, kept, own, active, only=None, home=''):
             'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, **({'public_key': public_key(private)} if private else {}),
             'choices': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'needed': g['wg_ip'] in needed, 'taken': g in taken} for g in own], 'settings': {
                 'gateways': [g['wg_ip'] for g in own],
-                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'failover': bool(given.get('vps_failover')), 'via_vps': bool(given.get('internet_via_vps')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
+                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'failover': bool(given.get('vps_failover')), 'backup_exits': given.get('backup_exits', []), 'via_vps': bool(given.get('internet_via_vps')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
                 'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn, 'longest': qr.LONGEST}}
 
 
@@ -648,9 +657,9 @@ def change(data, ip, key, form):
     """Give a peer another address, DNS, NAS or networks. Its keys stay, its configuration has to be read again."""
     private, before = stored(ip, key)
     active = gateways(data)
-    label, kept = wanted_settings(data, form, active, before)
     if not isinstance(form.get('gateways'), list):
         form = dict(form, gateways=[g['wg_ip'] for g in members(ip, key, active)])
+    label, kept = wanted_settings(data, form, active, before)
     grants = wanted_grants(form, kept['gateway'], active)
     label = label or next((r['label'] for r in listed() if r['public_key'] == key), '') or free_name()
     wanted = str(form.get('new_ip') or '').strip() or ip
