@@ -3,14 +3,39 @@ from pathlib import Path
 import base64
 import subprocess
 import sys
+import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'app/common'))
 import route_probe as probe
 
 
 class ProbeTests(unittest.TestCase):
+    def test_ping_worker_runs_at_most_four_distinct_jobs(self):
+        worker, release, finished = probe.Worker(), threading.Event(), threading.Event()
+        sent = []
+        def run(target, *, ping_only):
+            self.assertTrue(ping_only)
+            release.wait(5)
+            return {'ping': {}}
+        def send(job, result):
+            sent.append(job['id'])
+            if len(sent) == 4:
+                finished.set()
+        with patch.object(probe, 'verified', side_effect=lambda k, s, n, envelope: envelope), \
+                patch.object(probe, 'run', side_effect=run):
+            jobs = [{'id': str(i), 'target': '10.8.0.4', 'mode': 'ping', 'expires': 1e12} for i in range(5)]
+            try:
+                for job in jobs[:4]:
+                    self.assertTrue(worker.accept(job, '', '', '', send))
+                self.assertFalse(worker.accept(jobs[0], '', '', '', send))
+                self.assertFalse(worker.accept(jobs[4], '', '', '', send))
+            finally:
+                release.set()
+            self.assertTrue(finished.wait(5))
+
     def test_ping_only_never_runs_trace(self):
         for windows in (False, True):
             commands = []

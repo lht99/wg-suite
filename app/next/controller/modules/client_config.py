@@ -69,14 +69,14 @@ def state(public):
     return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config, **agent_password.policy(data, public), **password}
 
 
-def described(public):
+def described(public, agent_version=None):
     """The answer for this computer, with `version` that changes with it."""
     answer = state(public)
     if answer['state'] == 'ok':
         c = answer['config']
         answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
     answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
-    answer['controller_version'] = sync_version()  # Keep beta builds out of stable agents' automatic updates.
+    answer['controller_version'] = sync_version(agent_version)
     return answer
 
 
@@ -151,7 +151,7 @@ def client_config(req):
     except Exception as exc:  # The next question says it again.
         print('CLIENT PASSWORD ERROR', type(exc).__name__, flush=True)
     try:
-        answer, nonce = described(public), req['nonce']
+        answer, nonce = described(public, req.get('agent_version')), req['nonce']
     except settings.Invalid:
         # A gateway can change while the client asks. Never send a partial configuration.
         return {'status': 'error', 'message': 'Cấu hình đang thay đổi, hãy thử lại.'}

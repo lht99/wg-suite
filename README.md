@@ -220,7 +220,9 @@ Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta138.2` dùng image `beta138.2` và `beta`. Quy trình gắn tag `vbeta138.2` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản thử `beta138.3` dùng image `beta138.3` và `beta`. Quy trình gắn tag `vbeta138.3` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+
+Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 
 Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compose.beta.yml` trên máy thử. Sao lưu dữ liệu và giữ image 137 để quay lui. Agent ổn định không tự cập nhật lên beta. Xem checklist và cách quay lui trong [TESTING.md](TESTING.md).
 

@@ -16,6 +16,7 @@ import nas_manual
 import nas_password
 import pairing_crypto
 import store
+from version import number
 import wg_tunnel
 
 SENT, DONE, KEPT = 'backup_sent', 'restored', 'restored.json'
@@ -55,7 +56,7 @@ def whole(data):
 def tick(agent, now=time.time):
     """After a synchronization."""
     version, name = agent.CONTROLLER['version'], agent.cfg['interface']
-    if not version.isdigit() or int(version) < 114 or not agent.SESSION['id'] or time.monotonic() - _LOOKED.get(name, -EVERY) < EVERY:
+    if number(version) < 114 or not agent.SESSION['id'] or time.monotonic() - _LOOKED.get(name, -EVERY) < EVERY:
         return
     _LOOKED[name] = time.monotonic()
     data = content(name, agent.cfg.get('persistent_keepalive', 25))

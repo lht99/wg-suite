@@ -34,3 +34,12 @@ class VersionTests(unittest.TestCase):
         for value in (75, None, '', 'x' * 17, '7 5', '<b>', '75\n'):
             self.assertIsNone(version.clean(value), value)
         self.assertEqual(version.clean(version.VERSION), version.VERSION)
+
+    def test_sync_version_respects_update_channel(self):
+        with patch.object(version, 'VERSION', 'beta138.3'):
+            self.assertEqual(version.sync_version('beta138.2-win'), 'beta138.3')
+            for installed in ('137-win', 'beta138.2', None, {'invalid': True}):
+                self.assertEqual(version.sync_version(installed), '137')
+        with patch.object(version, 'VERSION', '138'):
+            self.assertEqual(version.sync_version('137-win'), '138')
+            self.assertEqual(version.sync_version('beta138.3-win'), '138')

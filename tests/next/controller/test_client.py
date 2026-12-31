@@ -285,13 +285,21 @@ class ClientTests(unittest.TestCase):
         body = {'cmd': 'agent_register_v2', 'wg_ip': ip, 'public_key': key, 'role': 'gateway', 'timestamp': other['timestamp'], 'nonce': 'b' * 32}
         self.assertEqual(self.call(dict(body, signature=nas_client.signed(body, client.data['key'])), 'h', 1)['status'], 'error')
 
+    def test_signed_config_returns_the_matching_update_channel(self):
+        client, _, _ = self.join()
+        with patch('version.VERSION', 'beta138.3'):
+            with patch.object(nas_client, 'VERSION', 'beta138.2-win'):
+                self.assertEqual(client.ask('h', 1)['controller_version'], 'beta138.3')
+            with patch.object(nas_client, 'VERSION', '137-win'):
+                self.assertEqual(client.ask('h', 1)['controller_version'], '137')
+
     def test_updates_itself_from_the_controller(self):
         import base64
         import hashlib
         from modules import agent_update
         client, ip, key = self.join()
         client.tick()
-        self.assertEqual(client.controller_version, client_config.sync_version())
+        self.assertEqual(client.controller_version, client_config.sync_version(nas_client.VERSION))
         blob = b'the-windows-package' * 4096  # Under one part.
         digest = hashlib.sha256(blob).hexdigest()
         with patch.object(agent_update, 'package', lambda: (blob, digest)), patch.object(client_config, 'VERSION', '999'):

@@ -20,6 +20,58 @@ from modules import route_web, route_analysis
 
 
 class RouteTests(unittest.TestCase):
+    def test_ping_heartbeat_is_written_at_most_every_30_seconds(self):
+        now = int(time.time())
+        with patch.object(diag.time, 'time', return_value=now):
+            diag.note_capable('10.8.0.2', self.public, diag.db_readonly, ping=True)
+        with patch.object(diag, 'db', side_effect=AssertionError('unexpected write')), \
+                patch.object(diag.time, 'time', return_value=now + diag.SEEN_INTERVAL - 1):
+            diag.note_capable('10.8.0.2', self.public, diag.db_readonly, ping=True)
+        with patch.object(diag.time, 'time', return_value=now + diag.SEEN_INTERVAL):
+            diag.note_capable('10.8.0.2', self.public, diag.db_readonly, ping=True)
+        with closing(diag.db_readonly()) as con:
+            self.assertEqual(con.execute('SELECT seen FROM route_ping_capabilities WHERE source=?',
+                                         ('10.8.0.2',)).fetchone()[0], now + diag.SEEN_INTERVAL)
+
+    def test_ping_jobs_are_bounded_per_source(self):
+        source = '10.8.0.2'
+        diag.note_capable(source, self.public, diag.db_readonly, ping=True)
+        targets = {'10.8.0.%d' % n for n in range(3, 9)}
+        diag.create_round(permissions={source: targets}, local=False, ping_only=True)
+        now = int(time.time())
+        jobs = [diag.take(source, now=now, owner=self.public, ping=True) for _ in range(diag.SOURCE_PARALLEL)]
+        self.assertTrue(all(jobs))
+        self.assertIsNone(diag.take(source, now=now, owner=self.public, ping=True))
+        result = {'ping': {'status': 'ok', 'sent': 4, 'received': 4, 'ms': [1] * 4}}
+        for job in jobs:
+            self.assertTrue(diag.record(source, job, result, now=now, owner=self.public))
+        self.assertIsNone(diag.take(source, now=now, owner=self.public, ping=True))
+        self.assertIsNotNone(diag.take(source, now=now + diag.GAP, owner=self.public, ping=True))
+
+    def test_controller_runs_ping_jobs_in_parallel(self):
+        targets = {'10.8.0.%d' % n for n in range(3, 7)}
+        diag.create_round(permissions={'controller': targets}, local=False, ping_only=True)
+        entered, release, lock = threading.Event(), threading.Event(), threading.Lock()
+        calls = []
+        def probe(target, *, ping_only):
+            self.assertTrue(ping_only)
+            with lock:
+                calls.append(target)
+                if len(calls) == len(targets):
+                    entered.set()
+            release.wait(5)
+            return {'ping': {'status': 'ok', 'sent': 4, 'received': 4, 'ms': [1] * 4}}
+        with patch.object(route_probe, 'run', side_effect=probe):
+            thread = threading.Thread(target=diag.run_local)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(5))
+            finally:
+                release.set()
+                thread.join(10)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual({c['state'] for c in diag.matrix()['cells']}, {'done'})
+
     def test_ping_round_requires_ping_capability(self):
         permissions = {'10.8.0.2': {'10.8.0.4'}, '10.8.0.3': {'10.8.0.4'}}
         diag.note_capable('10.8.0.2', self.public, diag.db_readonly, ping=True)
@@ -266,5 +318,5 @@ class RouteTests(unittest.TestCase):
         route_analysis.annotate(cells, '10.8.0.1', 100, 10)
         self.assertIn('Relay qua Controller không tới đích', cells[0]['analysis']['notes'])
         self.assertIn('Agent có thể mất kết nối hoặc chưa trả lời', cells[1]['analysis']['notes'])
-        self.assertIn('Agent chưa hỗ trợ', cells[2]['analysis']['notes'])
+        self.assertIn('Chưa hỗ trợ Ping mới · cần nâng agent', cells[2]['analysis']['notes'])
         self.assertIsNone(cells[0]['analysis']['comparison'])

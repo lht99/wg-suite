@@ -28,7 +28,7 @@ from modules.wg_dump import dump, recent
 import store
 import pairing_crypto
 import route_probe
-from version import VERSION, clean
+from version import VERSION, clean, number
 import wg_tunnel
 
 
@@ -722,7 +722,7 @@ def report_peer_status():
         "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "measured": int(MEASURED * 1000),
         "problems": problems(), "relay": relays(), "udp": udp_report(), "address": address_report(), "wake": wake_report(),
-        **({"manual": manual_report(), **password_report()} if version.isdigit() and int(version) >= 114 else {}),  # 113 leaves it out.
+        **({"manual": manual_report(), **password_report()} if number(version) >= 114 else {}),  # 113 leaves it out.
     }, SESSION["key"])
     answer = request_controller(request, cfg["controller"], cfg["port"])
     WATCHED.set() if answer.get("watched") is True else WATCHED.clear()

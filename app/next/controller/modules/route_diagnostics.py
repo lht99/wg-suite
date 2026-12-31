@@ -1,5 +1,6 @@
 """Route rounds shared by the web process and encrypted sync server."""
 from contextlib import closing
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import secrets
 import sqlite3
@@ -11,6 +12,8 @@ import route_probe
 
 MAX_CELLS = 512
 PARALLEL = 8
+SOURCE_PARALLEL = 4
+SEEN_INTERVAL = 30
 LEASE = 120
 GAP = 2
 SCHEMA = '''
@@ -73,10 +76,18 @@ def note_capable(source, owner, connect=None, ping=False):
     try:
         _note_capable(source, owner, connect)
         if ping:
+            now = int(time.time())
+            with closing((connect or db_readonly)()) as con:
+                exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='route_ping_capabilities'").fetchone()
+                row = con.execute('SELECT owner,seen FROM route_ping_capabilities WHERE source=?',
+                                  (source,)).fetchone() if exists else None
+                if row and row[0] == owner and 0 <= now - row[1] < SEEN_INTERVAL:
+                    return
             with closing(db()) as con, con:
-                con.executescript(SCHEMA)
+                if not exists:
+                    con.executescript(SCHEMA)
                 con.execute('INSERT OR REPLACE INTO route_ping_capabilities VALUES(?,?,?)',
-                            (source, owner, int(time.time())))
+                            (source, owner, now))
         else:
             _forget_ping(owner, connect)
     except sqlite3.Error:
@@ -236,15 +247,19 @@ def eligible(con, source, now, owner, ping=False):
         return None
     if con.execute("SELECT count(*) FROM route_jobs WHERE state='leased' AND dispatched > ?", (now - LEASE,)).fetchone()[0] >= PARALLEL:
         return None
-    if con.execute('SELECT 1 FROM route_jobs WHERE source=? AND dispatched > ?', (source, now - GAP)).fetchone():
-        return None
-    if con.execute("SELECT 1 FROM route_jobs WHERE source=? AND state='leased' AND dispatched > ?", (source, now - LEASE)).fetchone():
-        return None
     legacy = '' if ping or not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_modes'").fetchone() else (
         ' AND round_id NOT IN (SELECT round_id FROM route_round_modes)')
-    return con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
+    row = con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
         WHERE source=? AND owner=? AND expires>? AND (state='queued' OR (state='leased' AND dispatched<=?))
         """ + legacy + ' ORDER BY rowid LIMIT 1', (source, owner, now, now - LEASE)).fetchone()
+    if not row:
+        return None
+    parallel = SOURCE_PARALLEL if _mode(con, row[1]) == 'ping' else 1
+    leased = con.execute("SELECT count(*) FROM route_jobs WHERE source=? AND state='leased' AND dispatched>?",
+                         (source, now - LEASE)).fetchone()[0]
+    recent = con.execute('SELECT count(*) FROM route_jobs WHERE source=? AND dispatched>?',
+                         (source, now - GAP)).fetchone()[0]
+    return row if leased < parallel and recent < parallel else None
 
 
 def pending(source, now=None, connect=None, owner=None, ping=False):
@@ -297,19 +312,32 @@ def record(source, job, result, now=None, owner=None):
         return True
 
 
+def _local_job(job):
+    result = route_probe.run(job['target'], ping_only=True) if job.get('mode') == 'ping' else route_probe.run(job['target'])
+    record('controller', job, result)
+
+
 def run_local():
-    while True:
-        job = take('controller', ping=True)
-        if job:
-            result = route_probe.run(job['target'], ping_only=True) if job.get('mode') == 'ping' else route_probe.run(job['target'])
-            record('controller', job, result)
-        else:
+    with ThreadPoolExecutor(max_workers=SOURCE_PARALLEL) as pool:
+        running = set()
+        while True:
+            done = {f for f in running if f.done()}
+            for future in done:
+                future.result()
+            running -= done
+            job = take('controller', ping=True) if len(running) < SOURCE_PARALLEL else None
+            if job:
+                running.add(pool.submit(_local_job, job))
+                continue
             with closing(db_readonly()) as con:
                 active = con.execute("""SELECT 1 FROM route_jobs WHERE source='controller' AND expires>?
                     AND state IN ('queued','leased','conditional') LIMIT 1""", (int(time.time()),)).fetchone()
-            if not active:
+            if not active and not running:
                 return
-            time.sleep(GAP)
+            if running:
+                wait(running, timeout=.25, return_when=FIRST_COMPLETED)
+            else:
+                time.sleep(.25)
 
 
 def results(rid):

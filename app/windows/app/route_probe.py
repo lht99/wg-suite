@@ -271,10 +271,10 @@ def valid_times(values):
 
 
 class Worker:
-    """One probe per process. Retry a cached result when the same job is offered again."""
+    """Bound ping work and retry cached results without running duplicate jobs."""
     def __init__(self):
         self.lock = threading.Lock()
-        self.busy = False
+        self.running = set()
         self.cache = {}
 
     def accept(self, envelope, key, source, nonce, send):
@@ -282,22 +282,25 @@ class Worker:
         if not job:
             return False
         with self.lock:
-            if self.busy:
+            limit = 4 if job.get('mode') == 'ping' else 1
+            if len(self.running) >= limit or job['id'] in self.running:
                 return False
-            self.busy = True
+            self.running.add(job['id'])
 
         def work():
             try:
-                result = self.cache.get(job['id'])
+                with self.lock:
+                    result = self.cache.get(job['id'])
                 if result is None:
                     result = run(job['target'], ping_only=True) if job.get('mode') == 'ping' else run(job['target'])
-                    if len(self.cache) >= 32:
-                        self.cache.pop(next(iter(self.cache)))
-                    self.cache[job['id']] = result
+                    with self.lock:
+                        if len(self.cache) >= 32:
+                            self.cache.pop(next(iter(self.cache)))
+                        self.cache[job['id']] = result
                 if time.time() < job['expires']:
                     send(job, result)
             finally:
                 with self.lock:
-                    self.busy = False
+                    self.running.discard(job['id'])
         threading.Thread(target=work, daemon=True).start()
         return True

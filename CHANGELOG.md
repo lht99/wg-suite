@@ -1,5 +1,12 @@
 # Thay đổi
 
+## beta138.3
+
+- Chẩn đoán mới chỉ đo Ping. Sơ đồ theo máy nguồn và ma trận hiện độ trễ, mất gói, trạng thái từng cặp và tín hiệu theo lượt đo. Có tùy chọn giảm chuyển động.
+- Giữ đường trực tiếp, ước lượng qua Controller, sync relay và nhật ký kết nối. Máy beta có thể tự lên beta mới; máy chính thức chỉ tự lên bản chính thức.
+- Giới hạn 4 phép đo đồng thời mỗi nguồn, 8 việc toàn hệ thống. Giảm ghi SQLite khi long-poll và báo rõ máy cần nâng agent.
+- **Chưa kiểm chứng trên mạng WireGuard thật.** Xem checklist và cách quay lui trong TESTING.md.
+
 ## beta138.2
 
 - Thêm đường sync dự phòng qua node VPN đủ điều kiện, chuyển khung mã hóa một chặng và ghi lịch sử mất, nối lại, đổi đường.
