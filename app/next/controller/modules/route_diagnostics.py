@@ -11,11 +11,12 @@ import route_probe
 
 MAX_CELLS = 512
 PARALLEL = 8
-LEASE = 45
+LEASE = 90
 GAP = 2
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS route_rounds (id TEXT PRIMARY KEY, created INTEGER, expires INTEGER);
 CREATE TABLE IF NOT EXISTS route_capabilities (source TEXT PRIMARY KEY, owner TEXT);
+CREATE TABLE IF NOT EXISTS route_snapshots (round_id TEXT PRIMARY KEY, body TEXT);
 CREATE TABLE IF NOT EXISTS route_jobs (
  id TEXT PRIMARY KEY, round_id TEXT, source TEXT, target TEXT, expires INTEGER, owner TEXT,
  state TEXT, dispatched INTEGER DEFAULT 0, result TEXT);
@@ -84,6 +85,21 @@ def _note_capable(source, owner, connect):
         con.execute('INSERT OR REPLACE INTO route_capabilities VALUES(?,?)', (source, owner))
 
 
+def note_unsupported(owner, connect=None):
+    """A downgraded agent no longer receives work from earlier rounds."""
+    try:
+        with closing((connect or db_readonly)()) as con:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_capabilities'").fetchone():
+                return
+            if not con.execute('SELECT 1 FROM route_capabilities WHERE owner=?', (owner,)).fetchone():
+                return
+        with closing(db()) as con, con:
+            con.execute('DELETE FROM route_capabilities WHERE owner=?', (owner,))
+            con.execute("UPDATE route_jobs SET state='unsupported' WHERE owner=? AND state IN ('queued','leased')", (owner,))
+    except sqlite3.Error:
+        pass
+
+
 def owner_for(source):
     if source == 'controller':
         return 'controller'
@@ -117,14 +133,48 @@ def create_round(selections=None, *, permissions=None, now=None, local=True):
     rid, expiry = secrets.token_hex(16), now + 900
     with closing(db()) as con, con:
         con.executescript(SCHEMA)
+        caps = dict(con.execute('SELECT source,owner FROM route_capabilities'))
+        supported = {s for s, owner in owners.items() if s == 'controller' or caps.get(s) == owner}
+        snapshot = [{'source': s, 'target': t, 'supported': s in supported} for s, t in sorted(pairs)]
+        con.execute('DELETE FROM route_snapshots WHERE round_id IN (SELECT id FROM route_rounds WHERE expires < ?)', (now - 86400,))
         con.execute('DELETE FROM route_jobs WHERE expires < ?', (now - 86400,))
         con.execute('DELETE FROM route_rounds WHERE expires < ?', (now - 86400,))
         con.execute('INSERT INTO route_rounds VALUES(?,?,?)', (rid, now, expiry))
+        con.execute('INSERT INTO route_snapshots VALUES(?,?)', (rid, json.dumps(snapshot)))
         con.executemany('INSERT INTO route_jobs(id,round_id,source,target,expires,state,owner) VALUES(?,?,?,?,?,?,?)',
-                        [(secrets.token_hex(16), rid, s, t, expiry, 'queued', owners[s]) for s, t in sorted(pairs)])
+                        [(secrets.token_hex(16), rid, s, t, expiry, 'queued', owners[s])
+                         for s, t in sorted(pairs) if s in supported])
     if local and any(s == 'controller' for s, _ in pairs):
         threading.Thread(target=run_local, daemon=True).start()
     return rid
+
+
+def matrix(now=None):
+    """Latest round and the last completed measurement for each permitted pair."""
+    now = int(time.time() if now is None else now)
+    with closing(db_readonly()) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_snapshots'").fetchone():
+            return {'round': None, 'cells': []}
+        row = con.execute('''SELECT r.id,r.created,r.expires,s.body FROM route_rounds r
+            JOIN route_snapshots s ON s.round_id=r.id ORDER BY r.created DESC,r.rowid DESC LIMIT 1''').fetchone()
+        if not row:
+            return {'round': None, 'cells': []}
+        rid, created, expires, body = row
+        jobs = {(s, t): (state, at) for s, t, state, at in con.execute(
+            'SELECT source,target,state,dispatched FROM route_jobs WHERE round_id=?', (rid,))}
+        latest = {}
+        for s, t, result, at, round_id in con.execute('''SELECT source,target,result,dispatched,round_id FROM route_jobs
+                WHERE state='done' ORDER BY dispatched DESC,rowid DESC'''):
+            if (s, t) not in latest:
+                latest[s, t] = {'result': json.loads(result), 'at': at, 'round': round_id}
+        cells = json.loads(body)
+        for cell in cells:
+            pair = cell['source'], cell['target']
+            state = jobs.get(pair, ('queued', 0))[0]
+            cell['state'] = ('unsupported' if not cell['supported'] or state == 'unsupported' else 'expired' if state != 'done' and now >= expires
+                             else 'pending' if state != 'done' else 'done')
+            cell['last'] = latest.get(pair)
+        return {'round': {'id': rid, 'created': created, 'expires': expires}, 'cells': cells}
 
 
 def eligible(con, source, now, owner):
@@ -165,6 +215,8 @@ def record(source, job, result, now=None, owner=None):
     if not route_probe.job_ok(job):
         return False
     if job['source'] != source or not route_probe.result_ok(result):
+        return False
+    if ('exit_peer' in result or 'exit_native' in result) and job['target'] not in route_probe.INTERNET:
         return False
     with closing(db()) as con, con:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():

@@ -94,8 +94,8 @@ function peerName(ip) {
   return label ? `${label} (${ip})` : ip;
 }
 
-// --- Three views, addressable by hash so the browser Back button works.
-const VIEWS = ["overview", "peers", "log"];
+// Views are addressable by hash so the browser Back button works.
+const VIEWS = ["overview", "peers", "routes", "log"];
 function showView() {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const section of document.querySelectorAll("[data-view]")) section.hidden = section.dataset.view !== view;

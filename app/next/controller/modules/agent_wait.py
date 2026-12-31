@@ -83,6 +83,8 @@ def agent_wait(req, **timing):
     session = _SESSIONS.get(req['session_id'])
     if req.get('diag_v') == 1 and session:
         route_diagnostics.note_capable(gateway, session[1], db_readonly)
+    elif session:
+        route_diagnostics.note_unsupported(session[1], db_readonly)
     def current():
         if req.get('diag_v') == 1 and session and route_diagnostics.pending(gateway, connect=db_readonly, owner=session[1]):
             return 'route-pending'

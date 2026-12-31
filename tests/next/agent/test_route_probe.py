@@ -1,5 +1,6 @@
 """Read-only probe command limits and output parsing."""
 from pathlib import Path
+import base64
 import subprocess
 import sys
 import unittest
@@ -10,6 +11,24 @@ import route_probe as probe
 
 
 class ProbeTests(unittest.TestCase):
+    def test_exit_uses_live_route_and_longest_prefix(self):
+        key = base64.b64encode(b'a' * 32).decode()
+        other = base64.b64encode(b'b' * 32).decode()
+        def execute(args, **kwargs):
+            if args[0] == 'ip':
+                out = b'[{"dev":"wg0"}]'
+            elif args[0] == 'powershell':
+                out = b'wg0'
+            elif args[-1] == 'interfaces':
+                out = b'wg0'
+            else:
+                out = ('wg0 %s 0.0.0.0/0\nwg0 %s 1.1.1.1/32\n' % (other, key)).encode()
+            return SimpleNamespace(stdout=out, returncode=0)
+        for windows in (False, True):
+            self.assertEqual(probe.exit_route('1.1.1.1', windows=windows,
+                which=lambda name: name, execute=execute), {'exit_peer': key})
+        self.assertEqual(probe.exit_route('1.1.1.1', windows=False, which=lambda _: None), {})
+        self.assertEqual(probe.exit_route('10.8.0.1', windows=False, which=lambda _: 'ip'), {})
     def test_windows_and_linux_commands(self):
         for windows in (False, True):
             calls = []

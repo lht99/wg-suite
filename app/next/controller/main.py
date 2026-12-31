@@ -41,7 +41,7 @@ import identities
 import latest
 import mover
 import old_state
-from modules import gateway_db
+from modules import gateway_db, route_web
 from modules.agent_registration import sign_request
 import peer_issue
 import peer_removal
@@ -1419,7 +1419,14 @@ def web_action(text):
         print(version.now(), text, flush=True)
 
 
+def route_create(form):
+    result = route_web.create(form)
+    web_action('THÀNH CÔNG: đã tạo vòng đo route')
+    return result
+
+
 INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_leave, '/api/move-wipe': move_wipe, '/api/move-code': move_code, '/api/move-check': move_check, '/api/move-redo': move_redo, '/api/move-approve': move_approve, '/api/move-cancel': move_cancel, '/api/move-finish': move_finish, '/api/move-resume': move_resume, '/api/move-close': move_close, '/api/release-check': lambda form: release_view(True), '/api/settings': change, '/api/approve': approve, '/api/replace-key': replace_key,
+                   '/api/route-create': route_create, '/api/route-view': route_web.view,
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
@@ -1434,7 +1441,7 @@ def script(path):
     return content, gzip.compress(content, 9, mtime=0), hashlib.sha256(content).hexdigest()[:16]
 
 
-SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js', '/machine.js', '/extras.js')
+SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '/guide.js', '/suite.js', '/machine.js', '/extras.js', '/route_matrix.js')
 
 
 def named_scripts(page):

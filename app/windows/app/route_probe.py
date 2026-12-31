@@ -1,6 +1,8 @@
 """Bounded, read-only route probes and authenticated job handling."""
 import hashlib
 import hmac
+import base64
+import binascii
 import ipaddress
 import json
 import os
@@ -12,6 +14,7 @@ import time
 
 MAX_RESULT = 16384
 MAX_HOPS = 15
+INTERNET = ('1.1.1.1', '8.8.8.8')
 IP = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 MS = re.compile(r'([<]?\d+(?:[.,]\d+)?)\s*ms\b', re.I)
 
@@ -122,13 +125,75 @@ def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
         if trace['status'] == 'missing':
             trace = command(['tracepath'], lambda _: ['-n', '-m', '15', target], 25,
                             lambda t: {'hops': parse_trace(t)})
-    return {'ping': ping, 'trace': trace}
+    result = {'ping': ping, 'trace': trace}
+    if target in INTERNET:
+        result.update(exit_route(target, windows=windows, which=which, execute=execute))
+    return result
+
+
+def exit_route(target, *, windows, which=shutil.which, execute=subprocess.run):
+    """Read the selected OS route and WireGuard's live peer table. Never change either."""
+    if target not in INTERNET:
+        return {}
+    def output(args):
+        proc = execute(args, capture_output=True, timeout=5, check=False)
+        if proc.returncode:
+            raise OSError('route unavailable')
+        return proc.stdout[:65536].decode(errors='replace').strip()
+    try:
+        if windows:
+            shell = which('powershell')
+            if not shell:
+                return {}
+            command = "(Find-NetRoute -RemoteIPAddress '%s' | Where-Object { $_.DestinationPrefix } | Select-Object -First 1).InterfaceAlias" % target
+            interface = output([shell, '-NoProfile', '-NonInteractive', '-Command', command])
+        else:
+            ip = which('ip')
+            if not ip:
+                return {}
+            words = output([ip, '-j', 'route', 'get', target])
+            interface = json.loads(words)[0].get('dev', '') if words else ''
+        wg = which('wg')
+        if not wg and windows:
+            candidate = os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'WireGuard', 'wg.exe')
+            wg = candidate if os.path.isfile(candidate) else None
+        if not interface or not wg:
+            return {}
+        interfaces = output([wg, 'show', 'interfaces'])
+        if (' ' + interface.casefold() + ' ') not in (' ' + interfaces.casefold() + ' '):
+            return {'exit_native': True}
+        matches = []
+        for line in output([wg, 'show', 'all', 'allowed-ips']).splitlines():
+            fields = line.split('\t', 2) if '\t' in line else line.split(None, 2)
+            if len(fields) != 3 or fields[0].casefold() != interface.casefold() or not public_key(fields[1]):
+                continue
+            for item in fields[2].replace(',', ' ').split():
+                try:
+                    net = ipaddress.ip_network(item, strict=False)
+                    if ipaddress.ip_address(target) in net:
+                        matches.append((net.prefixlen, fields[1]))
+                except ValueError:
+                    pass
+        return {'exit_peer': max(matches)[1]} if matches else {}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, TypeError):
+        return {}
+
+
+def public_key(value):
+    try:
+        return isinstance(value, str) and len(base64.b64decode(value, validate=True)) == 32
+    except (ValueError, binascii.Error):
+        return False
 
 
 def result_ok(result):
     """Accept only bounded structured data, never command output."""
     try:
-        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) != {'ping', 'trace'}:
+        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'trace', 'exit_peer', 'exit_native'} or not {'ping', 'trace'} <= set(result):
+            return False
+        if 'exit_native' in result and (result['exit_native'] is not True or result.get('exit_peer')):
+            return False
+        if result.get('exit_peer') is not None and not public_key(result['exit_peer']):
             return False
         for name in ('ping', 'trace'):
             part = result[name]

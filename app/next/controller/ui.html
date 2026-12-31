@@ -6,6 +6,17 @@
   <title>WG Controller</title>
   <style>
     *{box-sizing:border-box}body{margin:0;background:#101827;color:#e2e8f0;font:15px system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:28px 18px}h1{margin:0;color:#fff}h2{font-size:19px;margin:0 0 14px}p{color:#aab9ce}.panel{background:#192538;border:1px solid #314158;border-radius:12px;padding:18px;margin:16px 0}button,input,select{font:inherit;border:1px solid #41536c;border-radius:7px;padding:9px;background:#101827;color:inherit}button{cursor:pointer;background:#24466d}button:hover{background:#315b8a}.danger{background:#682e38}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px 6px;border-bottom:1px solid #314158}th{color:#9fb2cb}td button{margin:2px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row input{flex:1;min-width:130px}#notice{min-height:24px;color:#8dd9b5;overflow-wrap:anywhere}.muted{color:#aab9ce;font-size:13px}.scroll{overflow:auto}code{color:#b5d4ff}
+    .routeScroll{overflow:auto;max-width:100%;border:1px solid #314158;border-radius:8px}
+    .routeTable{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0}
+    .routeTable th,.routeTable td{min-width:100px;padding:6px;border-bottom:1px solid #314158;vertical-align:top}
+    .routeTable th:first-child,.routeTable td:first-child{position:sticky;left:0;z-index:1;background:#192538;min-width:110px;max-width:180px;overflow-wrap:anywhere}
+    .routeTable button{width:100%;margin:0;text-align:left;white-space:normal}
+    .routeGood{color:#8dd9b5;border-color:#429b77!important}.routeWarn{color:#ffd18c;border-color:#b58a43!important}.routeBad{color:#ff9c9c;border-color:#b65360!important}
+    .routeFlow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:12px 0;overflow-wrap:anywhere}
+    .routeNode{border:1px solid #41536c;border-radius:8px;padding:7px 10px;max-width:100%;overflow-wrap:anywhere}
+    .routeEdge{font-weight:bold;border-bottom:2px solid currentColor;min-width:20px;text-align:center}
+    .routeDetail{margin-top:14px;overflow-wrap:anywhere}.routeDetail ol{padding-left:24px}.routeDetail li{padding:3px}
+    @media(max-width:600px){#routePanel{padding:10px}.routeTable th,.routeTable td{min-width:88px}.routeTable th:first-child,.routeTable td:first-child{min-width:90px;max-width:110px}.routeFlow{gap:4px}#routeSource{max-width:100%}}
   </style>
   <style>
     main{padding:18px 14px}h2{font-size:16px;margin:0 0 10px}.panel{padding:13px;margin:10px 0;border-radius:10px}
@@ -85,8 +96,17 @@
 <body><main>
   <div class="pageHeader"><h1>WG Controller <small id="appVersion" class="muted" style="font-size:14px;font-weight:400"></small></h1><button id="logout" type="button">Đăng xuất</button></div>
   <div id="notice" role="status" aria-live="polite"></div>
-  <nav class="tabs" aria-label="Mục chính"><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
+  <nav class="tabs" aria-label="Mục chính"><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/#routes">Chẩn đoán route</a><a href="/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
   <a id="enrollBanner" class="enrollBanner" href="/settings#agents" hidden></a>
+  <section class="panel" id="routePanel" data-view="routes" aria-labelledby="routeTitle" hidden>
+    <div class="row"><h2 id="routeTitle">Chẩn đoán route</h2><span class="grow"></span><button id="routeCreate" type="button">Tạo vòng đo</button></div>
+    <p>Đo Ping và Tracert giữa các máy được cấp quyền. Chọn một ô để xem từng chặng.</p>
+    <p id="routeStatus" class="muted" role="status" aria-live="polite"></p>
+    <div class="routeScroll" tabindex="0" aria-label="Ma trận nguồn và đích"><table class="routeTable" id="routeTable"></table></div>
+    <h3>Sơ đồ đường đi</h3>
+    <div class="row"><label for="routeSource">Nguồn</label><select id="routeSource"></select></div>
+    <div id="routeGraph"></div><div id="routeDetail" class="routeDetail"></div>
+  </section>
   <section class="panel" data-view="overview"><div class="row"><h2>Việc cần xử lý</h2>
     <span id="issueSummary" class="issueSummary" role="status">Đang kiểm tra…</span></div><div id="issues"></div>
   </section>
@@ -168,4 +188,4 @@
     <div class="dialogFoot"><span id="peerDialogNotice" role="status"></span><button id="peerSave" type="button" disabled>Lưu</button></div>
   </div></dialog>
 </main><script src="/first.js"></script><script src="/rules.js"></script><script src="/peerconfig.js"></script><script src="/machine.js"></script><script src="/enroll.js" defer></script>
-<script src="/ui.js"></script></body></html>
+<script src="/ui.js"></script><script src="/route_matrix.js"></script></body></html>
