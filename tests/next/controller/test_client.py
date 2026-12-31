@@ -12,6 +12,7 @@ import agent_enroll
 import controller_server
 import modules
 from modules import applied, client_config, gateway_db
+from modules import route_diagnostics
 import mover
 import peer_issue as issue
 import peer_removal
@@ -47,6 +48,9 @@ class ClientTests(unittest.TestCase):
         self.asked = threading.Lock()  # The computer that joins asks from a thread of its own.
         self.connect, self.nas_at = connect, '203.0.113.9:40001'
         self.direction = {'state': 'here'}
+        item = patch.object(route_diagnostics, 'db', connect)
+        item.start()
+        self.addCleanup(item.stop)
         for item in (*(patch.object(m, n, connect) for m in (issue, peer_removal) for n in ('db',)), *(patch.object(m, 'db_readonly', connect) for m in (issue, client_config)),
                      patch.object(issue.host, 'output', self.vps_wg), patch.object(issue.host, 'interfaces', return_value=[{'interface': 'wg0', 'udp_port': 51820, 'public_key': VPS}]),
                      patch.object(client_config.settings, 'read', lambda name: DATA), patch.object(mover, 'direction', lambda: self.direction), patch.object(mover, 'finished', lambda: False),

@@ -33,6 +33,7 @@ from nas_interfaces import READER
 import store
 import suite
 import wg_tunnel
+import route_probe
 from modules.wg_dump import dump
 from version import VERSION, newer
 
@@ -44,6 +45,7 @@ PROOF, NEAR_AGAIN = 15, 600  # Seconds to see that the way inside the LAN works,
 # but the switch is made only on sustained evidence and never oftener than MIN_DWELL, so one lost packet cannot flap it.
 EXIT_EVERY, RX_QUIET, RX_FRESH, HANDSHAKE_OLD, BACK_STABLE, MIN_DWELL = 4, 9, 6, 150, 20, 15
 RUNNING = {}
+route_worker = route_probe.Worker()
 BESIDE = lambda name: {}  # Windows: how to reach the Internet without this tunnel, see win_routes.beside.
 RDP = lambda: {}  # Windows: what the Controller hears about Remote Desktop.
 LET_IN = lambda name, network, on: False  # Windows Firewall: other devices of the VPN may connect to this computer.
@@ -359,10 +361,16 @@ class Client(threading.Thread):
         known, host = self.version, self.data['vps_ip']
         if not known or self.state != 'ok' or not self.wanted() or not host:
             return 1
-        body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known}
+        body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known, 'diag_v': 1}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35, secret=self.data['key'], label=body['public_key'])
         if not isinstance(reply, dict) or reply.get('status') != 'ok' or not isinstance(reply.get('version'), str) or reply.get('busy'):
             return 10  # The usual question goes on.
+        def send(job, result):
+            report = {'cmd': 'client_route_result_v1', 'public_key': body['public_key'],
+                      'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'job': job, 'result': result}
+            self.request(dict(report, signature=signed(report, self.data['key'])), host, self.data['port'], 35,
+                         secret=self.data['key'], label=body['public_key'])
+        route_worker.accept(reply.get('diagnostics'), self.data['key'], self.data['config']['address'], body['nonce'], send)
         if reply['version'] != known:
             self.wake.set()
             return 1  # Until the answer was taken; then the next question names it.

@@ -25,6 +25,7 @@ from modules.wg_apply import ERRORS, apply
 from modules.wg_dump import dump, recent
 import store
 import pairing_crypto
+import route_probe
 from version import VERSION, clean
 import wg_tunnel
 
@@ -32,6 +33,7 @@ import wg_tunnel
 cfg = store.load_config()
 set_debug(cfg.get("debug", False))
 rx_activity = RxActivity()
+route_worker = route_probe.Worker()
 SESSION = {"id": None, "key": None, "expires": 0}
 CONTROLLER = {"version": ""}  # What it said when this agent registered.
 MANAGED_NETWORK = store.managed_network(cfg)
@@ -751,11 +753,17 @@ def wait_for_news(known, request=request_controller):
     question = signed_request({
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-        "full": True,
+        "full": True, "diag_v": 1,
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)
     if answer.get("status") != "ok" or not isinstance(answer.get("version"), str):
         return None, 5  # The normal interval goes on working.
+    def send(job, result):
+        question = signed_request({"cmd": "agent_route_result_v1", "gateway_ip": cfg["wg_ip"],
+            "session_id": session["id"], "timestamp": int(time.time()), "nonce": secrets.token_hex(16),
+            "job": job, "result": result}, session["key"])
+        request(question, cfg["controller"], cfg["port"], 35)
+    route_worker.accept(answer.get("diagnostics"), session["key"], cfg["wg_ip"], question["nonce"], send)
     if answer["version"] != known:
         take_pushed(question, answer.get("export"), session)
         WAKE.set()

@@ -1,0 +1,233 @@
+"""Route rounds shared by the web process and encrypted sync server."""
+from contextlib import closing
+import json
+import secrets
+import sqlite3
+import threading
+import time
+
+from modules.gateway_db import db, db_readonly
+import route_probe
+
+MAX_CELLS = 512
+PARALLEL = 8
+LEASE = 45
+GAP = 2
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS route_rounds (id TEXT PRIMARY KEY, created INTEGER, expires INTEGER);
+CREATE TABLE IF NOT EXISTS route_capabilities (source TEXT PRIMARY KEY, owner TEXT);
+CREATE TABLE IF NOT EXISTS route_jobs (
+ id TEXT PRIMARY KEY, round_id TEXT, source TEXT, target TEXT, expires INTEGER, owner TEXT,
+ state TEXT, dispatched INTEGER DEFAULT 0, result TEXT);
+CREATE INDEX IF NOT EXISTS route_jobs_source ON route_jobs(source,state,expires);
+'''
+
+
+def inventory():
+    """Build permissions from the same exports used to configure each machine."""
+    import peer_issue
+    import settings
+    from modules.gateway_manager import export_gateway
+    from modules.agent_registration import _controller_wg_ip
+    controller = route_probe.address(_controller_wg_ip())
+    with closing(db_readonly()) as con:
+        gateways = con.execute("""SELECT g.wg_ip,g.role,g.public_key FROM gateways g
+            JOIN wg_peer_registry r ON r.wg_ip=g.wg_ip AND r.public_key=g.public_key
+            WHERE r.active=1""").fetchall()
+        caps = dict(con.execute('SELECT source,owner FROM route_capabilities')) if con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='route_capabilities'").fetchone() else {}
+        issued = peer_issue.rows(con)
+        paused = peer_issue.paused(con)
+        clients = peer_issue.client_versions(con)
+    permissions = {'controller': set()}
+    targets = {controller}
+    for row in issued:
+        if row['public_key'] not in paused:
+            targets.add(route_probe.address(row['wg_ip']))
+    for ip, role, public in gateways:
+        if public in paused:
+            continue
+        targets.add(route_probe.address(ip))
+        if role not in ('gateway', 'dual') and caps.get(ip) != public:
+            continue
+        peers = export_gateway(ip)['peers']
+        permissions[ip] = {controller, *(route_probe.address(p['wg_ip']) for p in peers)}
+    data = settings.read('settings.json')
+    for row in issued:
+        if row['kind'] != 'client' or row['public_key'] not in clients or row['public_key'] in paused:
+            continue
+        config = peer_issue.for_machine(data, row['wg_ip'], row['public_key'])
+        permissions[row['wg_ip']] = {controller, *(route_probe.address(p['wg_ip']) for p in config['peers'])}
+    permissions['controller'] = targets
+    for source, allowed in permissions.items():
+        allowed.discard(controller if source == 'controller' else source)
+        allowed.update(('1.1.1.1', '8.8.8.8'))
+    return permissions
+
+
+def note_capable(source, owner, connect=None):
+    """Remember authenticated support without writing on every long poll."""
+    try:
+        _note_capable(source, owner, connect)
+    except sqlite3.Error:
+        pass  # A diagnostic must never interrupt ordinary synchronization.
+
+
+def _note_capable(source, owner, connect):
+    with closing((connect or db_readonly)()) as con:
+        exists = con.execute("SELECT 1 FROM sqlite_master WHERE name='route_capabilities'").fetchone()
+        if exists and con.execute('SELECT 1 FROM route_capabilities WHERE source=? AND owner=?',
+                                  (source, owner)).fetchone():
+            return
+    with closing(db()) as con, con:
+        con.executescript(SCHEMA)
+        con.execute('INSERT OR REPLACE INTO route_capabilities VALUES(?,?)', (source, owner))
+
+
+def owner_for(source):
+    if source == 'controller':
+        return 'controller'
+    import peer_issue
+    with closing(db_readonly()) as con:
+        row = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (source,)).fetchone()
+        if row:
+            return row[0]
+        return next((r['public_key'] for r in peer_issue.rows(con) if r['wg_ip'] == source), None)
+
+
+def create_round(selections=None, *, permissions=None, now=None, local=True):
+    """Snapshot allowed pairs. Selections may narrow the snapshot."""
+    now = int(time.time() if now is None else now)
+    permissions = inventory() if permissions is None else permissions
+    pairs = {(s, t) for s, targets in permissions.items() for t in targets}
+    if selections is not None:
+        selected = set(selections)
+        if not selected <= pairs:
+            raise ValueError('Đích không được cấp quyền.')
+        pairs = selected
+    if not pairs or len(pairs) > MAX_CELLS:
+        raise ValueError('Số phép đo vượt giới hạn hoặc không có đích.')
+    for source, target in pairs:
+        if source != 'controller':
+            route_probe.address(source)
+        route_probe.address(target)
+    owners = {s: owner_for(s) for s, _ in pairs}
+    if not all(owners.values()):
+        raise ValueError('Không tìm thấy máy được cấp quyền.')
+    rid, expiry = secrets.token_hex(16), now + 900
+    with closing(db()) as con, con:
+        con.executescript(SCHEMA)
+        con.execute('DELETE FROM route_jobs WHERE expires < ?', (now - 86400,))
+        con.execute('DELETE FROM route_rounds WHERE expires < ?', (now - 86400,))
+        con.execute('INSERT INTO route_rounds VALUES(?,?,?)', (rid, now, expiry))
+        con.executemany('INSERT INTO route_jobs(id,round_id,source,target,expires,state,owner) VALUES(?,?,?,?,?,?,?)',
+                        [(secrets.token_hex(16), rid, s, t, expiry, 'queued', owners[s]) for s, t in sorted(pairs)])
+    if local and any(s == 'controller' for s, _ in pairs):
+        threading.Thread(target=run_local, daemon=True).start()
+    return rid
+
+
+def eligible(con, source, now, owner):
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():
+        return None
+    if con.execute("SELECT count(*) FROM route_jobs WHERE state='leased' AND dispatched > ?", (now - LEASE,)).fetchone()[0] >= PARALLEL:
+        return None
+    if con.execute('SELECT 1 FROM route_jobs WHERE source=? AND dispatched > ?', (source, now - GAP)).fetchone():
+        return None
+    if con.execute("SELECT 1 FROM route_jobs WHERE source=? AND state='leased' AND dispatched > ?", (source, now - LEASE)).fetchone():
+        return None
+    return con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
+        WHERE source=? AND owner=? AND expires>? AND (state='queued' OR (state='leased' AND dispatched<=?))
+        ORDER BY rowid LIMIT 1""", (source, owner, now, now - LEASE)).fetchone()
+
+
+def pending(source, now=None, connect=None, owner=None):
+    try:
+        with closing((connect or db_readonly)()) as con:
+            return bool(eligible(con, source, int(time.time() if now is None else now), owner or owner_for(source)))
+    except sqlite3.Error:
+        return False
+
+
+def take(source, now=None, owner=None):
+    now = int(time.time() if now is None else now)
+    with closing(db()) as con, con:
+        con.execute('BEGIN IMMEDIATE')
+        row = eligible(con, source, now, owner or owner_for(source))
+        if not row:
+            return None
+        con.execute("UPDATE route_jobs SET state='leased',dispatched=? WHERE id=?", (now, row[0]))
+    return dict(zip(('id', 'round', 'source', 'target', 'expires'), row))
+
+
+def record(source, job, result, now=None, owner=None):
+    now = int(time.time() if now is None else now)
+    if not route_probe.job_ok(job):
+        return False
+    if job['source'] != source or not route_probe.result_ok(result):
+        return False
+    with closing(db()) as con, con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():
+            return False
+        cur = con.execute("""UPDATE route_jobs SET state='done',result=?
+            WHERE id=? AND round_id=? AND source=? AND target=? AND expires=? AND owner=?
+            AND expires>? AND state='leased' AND dispatched>?""",
+            (json.dumps(result), job['id'], job['round'], source, job['target'], job['expires'], owner or owner_for(source), now, now - LEASE))
+        return cur.rowcount == 1
+
+
+def run_local():
+    while True:
+        job = take('controller')
+        if job:
+            record('controller', job, route_probe.run(job['target']))
+        else:
+            with closing(db_readonly()) as con:
+                active = con.execute("""SELECT 1 FROM route_jobs WHERE source='controller' AND expires>?
+                    AND state!='done' LIMIT 1""", (int(time.time()),)).fetchone()
+            if not active:
+                return
+            time.sleep(GAP)
+
+
+def results(rid):
+    with closing(db_readonly()) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_rounds'").fetchone():
+            return []
+        return [{'source': s, 'target': t, 'state': state, 'result': json.loads(r) if r else None, 'at': at}
+                for s, t, state, r, at in con.execute(
+                    'SELECT source,target,state,result,dispatched FROM route_jobs WHERE round_id=? ORDER BY rowid', (rid,))]
+
+
+def response(req, source, key, owner):
+    if req.get('diag_v') != 1 or type(req.get('diag_v')) is not int:
+        return {}
+    try:
+        job = take(source, owner=owner)
+    except sqlite3.Error:
+        return {}
+    return {'diagnostics': route_probe.offer(key, source, req['nonce'], job)} if job else {}
+
+
+def agent_result(req):
+    from modules.agent_registration import session_of
+    if session_of(req, 'route-result') is None:
+        return {'status': 'error'}
+    from modules.agent_registration import _SESSIONS
+    owner = _SESSIONS[req['session_id']][1]
+    ok = record(req['gateway_ip'], req.get('job'), req.get('result'), owner=owner)
+    return {'status': 'ok' if ok else 'error'}
+
+
+def client_source(public, connect=None):
+    import peer_issue
+    with closing((connect or db_readonly)()) as con:
+        row = next((r for r in peer_issue.rows(con) if r['public_key'] == public and r['kind'] == 'client'), None)
+        return row['wg_ip'] if row and public not in peer_issue.paused(con) else None
+
+
+def client_result(req):
+    from modules.client_config import authentic
+    who = authentic(req, 'route-result')
+    source = client_source(who[0]) if who else None
+    return {'status': 'ok' if source and record(source, req.get('job'), req.get('result'), owner=who[0]) else 'error'}

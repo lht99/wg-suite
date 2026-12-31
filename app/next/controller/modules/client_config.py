@@ -15,7 +15,7 @@ import time
 import agent_password
 from gateway_keys import client_key
 import mover
-from modules import agent_wait, agent_update
+from modules import agent_wait, agent_update, route_diagnostics
 from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
@@ -110,13 +110,22 @@ def client_wait(req, **timing):
         return REFUSED
     if not HELD.acquire(blocking=False):
         return {'status': 'ok', 'version': '', 'busy': True}
+    source = route_diagnostics.client_source(who[0], db_readonly) if req.get('diag_v') == 1 else None
+    if source:
+        route_diagnostics.note_capable(source, who[0], db_readonly)
     def current():
+        if source and route_diagnostics.pending(source, connect=db_readonly, owner=who[0]):
+            return 'route-pending'
         try:
             return described(who[0])['version']
         except ValueError:  # The device is being changed or removed right now: look unchanged and re-check next tick.
             return req.get('version') or ''
     try:
-        return {'status': 'ok', 'version': agent_wait.hold(req.get('version'), current, look=5, **timing)}
+        found = agent_wait.hold(req.get('version'), current, look=5, **timing)
+        answer = {'status': 'ok', 'version': described(who[0])['version'] if found == 'route-pending' else found}
+        if found == 'route-pending':
+            answer.update(route_diagnostics.response(req, source, who[1], who[0]))
+        return answer
     finally:
         HELD.release()
 
