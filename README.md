@@ -192,6 +192,7 @@ Trong tab **Cài đặt** của agent, mặc định tắt. Người dùng máy 
 | QR dùng khi ở nhà | **Thiết bị → QR / config → Dùng ở đâu** |
 | Tìm lỗi kết nối của một máy | **Thiết bị → Khác → Chẩn đoán** |
 | Tìm điểm nghẽn giữa nhiều máy | **Chẩn đoán route → Tạo vòng đo**, chọn cạnh hoặc ô để xem từng chặng |
+| Xem mất kết nối và đường sync | **Chẩn đoán route → Đường đồng bộ và nhật ký kết nối**. Relay chỉ dùng node được cấp quyền có trang web sẵn truy cập được qua VPN. |
 | Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
 | Cho một dải mạng nằm sau một máy | **Thiết bị → Quyền**, sửa AllowedIPs |
 | Đăng nhập hai lớp cho Controller | **Cài đặt → Tài khoản** |

@@ -25,6 +25,7 @@ from nas_link_activity import Bidirectional
 import nas_tabs
 import nas_backup
 import nas_chain
+from modules import sync_relay, sync_state
 import nas_database
 import nas_machine
 import nas_manual
@@ -106,6 +107,9 @@ def record_event(event, docker=True):
     JOURNAL.add(event)
     if docker:
         print(nas_telemetry.timestamp(), str(event)[:300], flush=True)
+
+
+sync_state.SINK = lambda *args: record_event(sync_state.describe(*args))
 
 def set_pause(paused):
     with CONTROL_LOCK:
@@ -209,6 +213,7 @@ INSPECTOR = nas_chain.Inspector(lambda: dict(nas_gateway_check.inspect(agent.cfg
 
 def console_data(cli_result=''):
     status, peers, events = console_snapshot()
+    status['sync_paths'] = sync_state.snapshot(agent.cfg['wg_ip'])
     with CONNECTION_LOCK:
         status['server_connection'] = dict(CONNECTION)
     return console_page(status, peers, events, PAUSE_FILE.exists(), MODE, not nas_install.installed(STATE), cli_result, INSPECTOR.get())
@@ -541,6 +546,8 @@ def serve():
     class Handler(BaseHTTPRequestHandler):
         timeout = 20
         def do_POST(self):
+            if self.path == '/api/sync-relay-v1':
+                return sync_relay.serve(self)
             expected = accept(self.headers)
             if self.path == "/settings/controller" and INSTALLED_BY_WIZARD:
                 return nas_switch.post(self, expected, SWITCH)

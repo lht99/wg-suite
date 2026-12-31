@@ -30,6 +30,9 @@
     .routeSignal{pointer-events:none;filter:drop-shadow(0 0 4px #fff)}
     .row[hidden]{display:none}
     .routePulse{animation:routePulse 1s ease-out 1}
+    .syncTrack{display:inline-block;width:70px;height:8px;margin-left:8px;vertical-align:middle;border-bottom:1px solid #63c79b}
+    .syncDot{display:block;width:8px;height:8px;border-radius:50%;background:#63c79b;animation:syncTravel 1s ease-out 1}
+    @keyframes syncTravel{to{transform:translateX(62px);opacity:0}}
     @keyframes routePulse{50%{stroke:#fff;stroke-width:8}}
     @media(prefers-reduced-motion:reduce){.routeSignal{display:none}.routePulse{animation:none}}
   </style>
@@ -147,6 +150,8 @@
     <h3>Sơ đồ đường đi</h3>
     <div class="row"><label for="routeSource">Nguồn</label><select id="routeSource"></select></div>
     <div id="routeGraph"></div><div id="routeDetail" class="routeDetail"></div>
+    <h3>Đường đồng bộ và nhật ký kết nối</h3>
+    <div id="routeSync" class="routeDetail" aria-live="polite"></div>
   </section>
   <section class="panel" data-view="overview"><div class="row"><h2>Việc cần xử lý</h2>
     <span id="issueSummary" class="issueSummary" role="status">Đang kiểm tra…</span></div><div id="issues"></div>

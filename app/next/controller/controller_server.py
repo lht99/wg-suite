@@ -24,7 +24,7 @@ from modules.agent_wait import agent_wait
 from modules.client_config import client_config, client_update, client_wait
 from modules.gateway_db import init_db
 from modules.sync_diagnostics import SyncDiagnostics
-from modules import route_diagnostics
+from modules import route_diagnostics, sync_relay
 
 # 1 MiB so an encrypted request (hex-encoded, so ~2x) with a large backup still fits; a bad value never crashes startup.
 LIMIT, DEADLINE = 1048576, 10
@@ -111,6 +111,11 @@ def handle(request, source):
         return {'status': 'error', 'message': 'unsupported command'}
     try:
         result = COMMANDS[command](request, source) if command == 'move_v1' else COMMANDS[command](request)
+        if command in ('agent_register_v2', 'agent_register_v3') and result.get('status') == 'ok':
+            try:
+                sync_relay.register(request, result)
+            except Exception as exc:
+                log('RELAY REGISTER ERROR', type(exc).__name__)  # Relay is optional for normal sync.
     except Exception as exc:
         log('REQUEST ERROR', command, type(exc).__name__)
         result = {'status': 'error', 'message': 'internal error'}

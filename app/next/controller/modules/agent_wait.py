@@ -97,4 +97,7 @@ def agent_wait(req, **timing):
             answer['export'] = export
     if found == 'route-pending' and session:
         answer.update(route_diagnostics.response(req, gateway, key, session[1]))
+    if req.get('relay_v') == 1:
+        from modules import sync_relay
+        answer.update(sync_relay.answer(req, gateway, req['session_id']))
     return answer

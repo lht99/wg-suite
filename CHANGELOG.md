@@ -1,5 +1,10 @@
 # Thay đổi
 
+## Chưa phát hành
+
+- Thêm đường sync dự phòng qua node VPN đủ điều kiện, chuyển khung mã hóa một chặng và ghi lịch sử mất, nối lại, đổi đường.
+- Hiển thị đường sync và nhật ký trên Controller và agent. Chưa kiểm chứng trên mạng WireGuard thật.
+
 ## beta138.1 — chưa phát hành
 
 - Thêm thẻ độ trễ trung bình, p95, mất gói, cặp chậm nhất, màu cạnh và máy nghi nghẽn. Có thể bấm để lọc ma trận và sơ đồ.

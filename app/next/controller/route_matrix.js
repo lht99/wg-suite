@@ -4,7 +4,7 @@
   const internet = new Set(["1.1.1.1", "8.8.8.8"]);
   const panel = el("routePanel"), table = el("routeTable"), source = el("routeSource");
   let data = {cells: [], names: {}}, chosen = null, fingerprint = "", loading = false, filter = "", activeStat = "";
-  let mode = "source", origin = "controller", pulses = new Set();
+  let mode = "source", origin = "controller", pulses = new Set(), syncSeen = new Map();
   const node = (tag, text, cls) => {
     const n = document.createElement(tag);
     if (text != null) n.textContent = text;
@@ -13,6 +13,38 @@
   };
   const name = id => internet.has(id) ? "Internet " + id : data.names[id] || id;
   const when = t => t ? new Date(t * 1000).toLocaleString("vi-VN") : "—";
+  const syncNames = {"vpn-controller": "Trực tiếp tới Controller", vps: "Qua địa chỉ VPS",
+    "node-relay": "Qua node VPN", ok: "Thành công", connect: "Không kết nối được",
+    timeout: "Hết thời gian", invalid: "Phản hồi không hợp lệ", unavailable: "Chưa có đường",
+    switch: "Chuyển đường", lost: "Mất kết nối", restored: "Đã nối lại", changed: "Đổi đường"};
+  function drawSync() {
+    const box = el("routeSync"), paths = (data.sync?.paths || []).filter(p => mode === "matrix" || p.source === origin);
+    const events = (data.sync?.events || []).filter(p => mode === "matrix" || p.source === origin);
+    box.replaceChildren();
+    for (const p of (data.sync?.presence || []).filter(p => mode === "matrix" || p.source === origin)) {
+      const line = node("p", name(p.source) + " → " + (p.node ? name(p.node) + " → " : "") +
+        "Controller · " + (p.down ? "Mất kết nối từ " + when(p.down) : syncNames[p.path] || "Chưa rõ"));
+      const sample = paths.find(x => x.source === p.source && x.path === p.path);
+      const seen = syncSeen.get(p.source);
+      if (!p.down && sample?.last_ok && seen && sample.last_ok > seen &&
+          !el("routeReduceMotion").checked && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const track = node("span", null, "syncTrack");
+        track.append(node("i", null, "syncDot")); line.append(track);
+      }
+      if (sample?.last_ok) syncSeen.set(p.source, sample.last_ok);
+      box.append(line);
+    }
+    if (data.round?.created) box.append(node("small", "Vòng đo gần nhất · " + when(data.round.created)));
+    for (const p of paths) box.append(node("p", name(p.source) + " · " + (syncNames[p.path] || p.path) +
+      (p.node ? " · " + name(p.node) : "") + " · " + (syncNames[p.reason] || p.reason) +
+      " · " + (p.ms == null ? "Chưa có độ trễ" : p.ms + " ms kết nối") + " · Lần thành công: " + when(p.last_ok)));
+    const list = node("ul");
+    for (const e of events.slice(0, 30)) list.append(node("li", when(e.at) + " · " + name(e.source) + " · " +
+      (syncNames[e.kind] || e.kind) + " · " + (syncNames[e.path] || "Chưa rõ") +
+      (e.node ? " · " + name(e.node) : "") + (e.duration ? " · " + e.duration + " giây" : "")));
+    if (list.childNodes.length) box.append(list);
+    if (!paths.length && !events.length) box.append(node("p", "Chưa có dữ liệu đường đồng bộ."));
+  }
   const states = {pending: "Đang chờ", running: "Đang đo", skipped: "Không cần đo", unsupported: "Chưa hỗ trợ", expired: "Hết hạn", done: "Đã đo"};
   function tone(cell) {
     if (!cell || ["unsupported", "pending", "running"].includes(cell.state)) return "routeWarn";
@@ -233,6 +265,7 @@
     const cells = data.cells || [], sources = [...new Set(cells.map(c => c.source))];
     const origins = data.sources || sources;
     if (!origins.includes(origin)) origin = origins[0] || "controller";
+    drawSync();
     const originBox = el("routeOrigin");
     originBox.replaceChildren();
     for (const id of origins) { const opt = node("option", name(id)); opt.value = id; originBox.append(opt); }

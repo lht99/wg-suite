@@ -105,6 +105,8 @@
         p("Chọn cạnh để xem độ trễ tích lũy và chênh lệch từng chặng VPN. Các chặng ngoài VPN được gộp thành Internet."),
         p("Ma trận và sơ đồ dùng xanh cho đường tốt, vàng cho đường chậm hoặc chưa rõ, đỏ cho mất gói nhiều hoặc rất chậm. Bấm một ô hay cạnh để xem từng chặng và so với vòng trước."),
         p("Nút ra Internet được suy ra từ route đã đo trong cùng vòng. Khi thiếu dữ liệu, trang hiện **Chưa xác định**."),
+        p("Phần **Đường đồng bộ và nhật ký kết nối** cho biết đường tới Controller, lần thành công và lúc mất hoặc nối lại. Độ trễ sync là thời gian mở kết nối tới chặng đầu."),
+        p("Khi cả hai đường tới Controller lỗi, agent có thể chuyển khung đã mã hóa qua node VPN được cấp quyền. Node cần có khóa riêng và trang web sẵn có truy cập được qua VPN. Trang chỉ nghe localhost không làm relay."),
         note("Tracert có thể bị chặn ICMP. Một chặng không trả lời chưa chứng minh chặng đó làm mất gói. Nhãn đường trực tiếp và đường về lệch là dấu hiệu để kiểm tra thêm.")]],
       ["1. Lấy mã cài đặt", "code", [
         p("Lần đầu mở web, trang hỏi mã 8 số. Mã nằm trong log của container, để chứng minh bạn là chủ máy."),

@@ -4,6 +4,20 @@ import threading
 import time
 
 LABELS = {'ok': 'Tốt', 'warn': 'Cần xem', 'bad': 'Lỗi', 'unknown': 'Chưa rõ'}
+
+
+def sync_rows(data):
+    from modules.sync_state import NAMES, describe
+    paths = (data or {}).get('paths', [])
+    events = (data or {}).get('events', [])
+    rows = ''.join('<li><b>%s</b> · %s · %s</li>' % (
+        escape(NAMES.get(p['path'], p['path'])), escape(NAMES.get(p['reason'], p['reason'])),
+        escape(('%s ms' % p['ms']) if p.get('ms') is not None else 'Chưa có độ trễ'))
+        for p in paths)
+    rows += ''.join('<li>%s · %s</li>' % (time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['at'])),
+        escape(describe(e['kind'], e.get('path'), e.get('node'), e['reason'], e['duration'])))
+        for e in reversed(events[-20:]))
+    return '<ul>' + rows + '</ul>' if rows else '<p>Chưa có dữ liệu đường đồng bộ.</p>'
 CSS = """
 .chain{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:0;padding:0}
 .chain li{background:#0e192a;border:1px solid #28384e;border-radius:10px;padding:10px 12px;overflow-wrap:anywhere}

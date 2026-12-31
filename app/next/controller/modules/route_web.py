@@ -68,6 +68,8 @@ def names(needed=()):
 
 def view(_form):
     data = diag.matrix()
+    from modules import sync_relay
+    data['sync'] = sync_relay.history()
     data['sources'] = source_options(int(time.time()) // 15)
     needed = {key for c in data['cells'] if c.get('last')
               for key in (c['last']['result'].get('exit_peer'), c['last']['result'].get('route_peer')) if key}

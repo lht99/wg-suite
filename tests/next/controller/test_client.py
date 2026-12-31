@@ -32,6 +32,16 @@ VPS = 'V' * 43 + '='
 
 
 class ClientTests(unittest.TestCase):
+    def test_changing_configuration_is_not_sent_partially(self):
+        import settings
+        with patch.object(client_config, 'authentic', return_value=('public', 'key')), \
+             patch.object(client_config.peer_issue, 'remember_version'), \
+             patch.object(client_config.agent_password, 'heard'), \
+             patch.object(client_config, 'described', side_effect=settings.Invalid('changing')):
+            result = client_config.client_config({'nonce': 'nonce'})
+        self.assertEqual(result['status'], 'error')
+        self.assertNotIn('answer', result)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)

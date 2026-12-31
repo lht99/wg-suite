@@ -8,6 +8,7 @@ import base64
 import binascii
 import ipaddress
 import json
+import os
 import time
 import hashlib
 import hmac
@@ -16,6 +17,7 @@ import subprocess
 import threading
 
 from modules.controller import request_controller
+from modules import sync_relay, sync_state
 from modules.endpoint_history import load_endpoint_history, save_endpoint_history
 from modules.logger import log, set_debug
 from modules.peer_health import RxActivity
@@ -85,7 +87,10 @@ signed_in = None
 
 def register():
     options = registration_options()
+    sync_relay.configure()
     ae_private, ae_public = pairing_crypto.new_key()
+    relay_port = sync_relay.advertised_port(os.environ.get('NAS_WEB_BIND', '127.0.0.1'),
+                                            os.environ.get('NAS_WEB_PORT', '44344'), cfg['wg_ip'])
 
     def signed(cmd, **extra):
         return signed_request({
@@ -93,6 +98,7 @@ def register():
             "public_key": local_public_key(), "role": options["role"],
             "peers": registration_peers(), "timestamp": int(time.time()),
             "nonce": secrets.token_hex(16), "agent_version": VERSION,
+            **({"relay_v": 1, "relay_port": relay_port} if relay_port else {}),
             **extra, **({"want_own_key": True} if signed_in else {}),
         }, options["key"])
 
@@ -145,6 +151,8 @@ def register():
     tunnel_ip = result.get("controller_wg_ip")
     if isinstance(tunnel_ip, str) and tunnel_ip:
         controller_tcp.TUNNEL.update(ip=tunnel_ip)  # Prefer the tunnel for later sync; falls back to the public host.
+    sync_relay.configure(options['key'] if result.get('relay_node') == 1 else None,
+                         cfg['wg_ip'], cfg['controller'], cfg['port'], tunnel_ip)
     if signed_in:
         signed_in(result, payload["nonce"])
         if not SESSION["id"]:  # It got a key of its own: sign in with that one at once.
@@ -754,6 +762,7 @@ def wait_for_news(known, request=request_controller):
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
         "full": True, "diag_v": 1,
+        "relay_v": 1, "sync_report": sync_state.report(cfg["wg_ip"]),
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)
     if answer.get("status") != "ok" or not isinstance(answer.get("version"), str):

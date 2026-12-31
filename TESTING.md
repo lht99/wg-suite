@@ -37,6 +37,14 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 
 ## Chẩn đoán route
 
+### Sync relay và nhật ký kết nối
+
+- `tests/next/agent/test_sync_relay.py` thử chuyển sang node khi hai đường tới Controller lỗi, khung mã hóa, vé hết hạn, sai node và phát lại.
+- `tests/next/controller/test_sync_relay.py` thử lưu sự kiện, loại bản lặp, nhận biết máy im lặng và nối lại. Agent cũ không gửi `relay_v` vẫn dùng luồng sync cũ.
+- Trên mạng thật, kiểm tra một gateway có khóa riêng và trang web sẵn có truy cập được qua VPN. Chỉ node được cấp quyền mới nhận khung. Nếu trang chỉ nghe trên localhost thì node không được chọn làm relay. Không mở cổng hay đổi firewall để thử.
+- Vé relay có hiệu lực tối đa 120 giây. Sau khi thu hồi quyền, Controller ngừng cấp vé mới. Khung bên trong vẫn cần xác thực riêng tại Controller.
+- Đối chiếu đường và thời gian ở Controller với trang agent. Độ trễ sync hiển thị là thời gian mở kết nối TCP tới chặng đầu. Kiểm tra mất cả hai đường, chuyển relay, nối lại và màn hình 375 px. Chưa kiểm chứng trên WireGuard thật.
+
 - `tests/next/controller/test_route_diagnostics.py` thử giao việc hai chiều, quyền, chữ ký, máy cũ, hết hạn, đường relay, đường về lệch và so sánh vòng.
 - `tests/next/agent/test_route_probe.py` thử lệnh Windows/Linux, thiếu lệnh, đọc route và bắt tay. `tests/next/agent/test_client_failover.py` thử chuyển Internet qua Controller.
 - Mở **Chẩn đoán route** ở màn hình 375 px. Kiểm tra menu, cuộn ma trận và sơ đồ, chọn cạnh và xem dấu chặng chậm hoặc thiếu phản hồi.

@@ -127,6 +127,11 @@ def client_wait(req, **timing):
         answer = {'status': 'ok', 'version': described(who[0])['version'] if found == 'route-pending' else found}
         if found == 'route-pending':
             answer.update(route_diagnostics.response(req, source, who[1], who[0]))
+        if req.get('relay_v') == 1 and source is None:
+            source = route_diagnostics.client_source(who[0], db_readonly)
+        if req.get('relay_v') == 1 and source:
+            from modules import sync_relay
+            answer.update(sync_relay.answer(req, source, who[0]))
         return answer
     finally:
         HELD.release()
@@ -145,7 +150,11 @@ def client_config(req):
         agent_password.heard(public, req.get('page'))
     except Exception as exc:  # The next question says it again.
         print('CLIENT PASSWORD ERROR', type(exc).__name__, flush=True)
-    answer, nonce = described(public), req['nonce']
+    try:
+        answer, nonce = described(public), req['nonce']
+    except settings.Invalid:
+        # A gateway can change while the client asks. Never send a partial configuration.
+        return {'status': 'error', 'message': 'Cấu hình đang thay đổi, hãy thử lại.'}
     try:
         tell(public, answer, req)
     except Exception as exc:  # A line in the log must never stop the answer.
