@@ -74,7 +74,7 @@ def parse_ping(text):
     return {'received': len(times), 'sent': 4, 'ms': times}
 
 
-def parse_trace(text):
+def parse_trace(text, probes=1):
     hops = []
     for line in text.splitlines():
         if '[LOCALHOST]' in line or 'pmtu' in line:
@@ -92,7 +92,7 @@ def parse_trace(text):
             except ValueError:
                 pass
         times = [float(v.lstrip('<').replace(',', '.')) for v in MS.findall(line)][:3]
-        hops.append({'hop': number, 'ip': ips[0] if ips else None, 'ms': times})
+        hops.append({'hop': number, 'ip': ips[0] if ips else None, 'ms': times, 'sent': probes})
     return sorted(hops, key=lambda h: h['hop'])[:MAX_HOPS]
 
 
@@ -118,7 +118,7 @@ def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
     ping = command(['ping'], ping_args, 8, parse_ping)
     if windows:
         trace = command(['tracert'], lambda _: ['-d', '-h', '15', '-w', '1000', target], 25,
-                        lambda t: {'hops': parse_trace(t)})
+                        lambda t: {'hops': parse_trace(t, 3)})
     else:
         trace = command(['traceroute'], lambda _: ['-n', '-m', '15', '-q', '1', '-w', '1', target], 25,
                         lambda t: {'hops': parse_trace(t)})
@@ -126,15 +126,27 @@ def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
             trace = command(['tracepath'], lambda _: ['-n', '-m', '15', target], 25,
                             lambda t: {'hops': parse_trace(t)})
     result = {'ping': ping, 'trace': trace}
+    path = path_route(target, windows=windows, which=which, execute=execute)
+    result.update(path)
     if target in INTERNET:
-        result.update(exit_route(target, windows=windows, which=which, execute=execute))
+        result.update(as_exit(path))
     return result
 
 
 def exit_route(target, *, windows, which=shutil.which, execute=subprocess.run):
-    """Read the selected OS route and WireGuard's live peer table. Never change either."""
+    """Compatibility view of the route used for Internet exit detection."""
     if target not in INTERNET:
         return {}
+    return as_exit(path_route(target, windows=windows, which=which, execute=execute))
+
+
+def as_exit(path):
+    return {k: path[v] for k, v in (('exit_peer', 'route_peer'), ('exit_native', 'route_native')) if v in path}
+
+
+def path_route(target, *, windows, which=shutil.which, execute=subprocess.run):
+    """Read the selected OS route and live WireGuard peer without changing either."""
+    target = address(target)
     def output(args):
         proc = execute(args, capture_output=True, timeout=5, check=False)
         if proc.returncode:
@@ -161,7 +173,7 @@ def exit_route(target, *, windows, which=shutil.which, execute=subprocess.run):
             return {}
         interfaces = output([wg, 'show', 'interfaces'])
         if (' ' + interface.casefold() + ' ') not in (' ' + interfaces.casefold() + ' '):
-            return {'exit_native': True}
+            return {'route_native': True}
         matches = []
         for line in output([wg, 'show', 'all', 'allowed-ips']).splitlines():
             fields = line.split('\t', 2) if '\t' in line else line.split(None, 2)
@@ -174,7 +186,20 @@ def exit_route(target, *, windows, which=shutil.which, execute=subprocess.run):
                         matches.append((net.prefixlen, fields[1]))
                 except ValueError:
                     pass
-        return {'exit_peer': max(matches)[1]} if matches else {}
+        if not matches:
+            return {}
+        peer = max(matches)[1]
+        result = {'route_peer': peer}
+        try:
+            for line in output([wg, 'show', interface, 'latest-handshakes']).splitlines():
+                key, stamp = line.split()
+                if key == peer and stamp.isdigit():
+                    age = int(time.time()) - int(stamp) if int(stamp) else -1
+                    if -1 <= age <= 315360000:
+                        result['handshake_age'] = age
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        return result
     except (OSError, subprocess.SubprocessError, ValueError, IndexError, TypeError):
         return {}
 
@@ -189,7 +214,13 @@ def public_key(value):
 def result_ok(result):
     """Accept only bounded structured data, never command output."""
     try:
-        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'trace', 'exit_peer', 'exit_native'} or not {'ping', 'trace'} <= set(result):
+        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'trace', 'exit_peer', 'exit_native', 'route_peer', 'route_native', 'handshake_age'} or not {'ping', 'trace'} <= set(result):
+            return False
+        if 'route_native' in result and (result['route_native'] is not True or result.get('route_peer')):
+            return False
+        if result.get('route_peer') is not None and not public_key(result['route_peer']):
+            return False
+        if 'handshake_age' in result and (type(result['handshake_age']) is not int or not -1 <= result['handshake_age'] <= 315360000):
             return False
         if 'exit_native' in result and (result['exit_native'] is not True or result.get('exit_peer')):
             return False
@@ -212,7 +243,9 @@ def result_ok(result):
                 return False
             seen = set()
             for hop in trace['hops']:
-                if set(hop) != {'hop', 'ip', 'ms'} or type(hop['hop']) is not int or not 1 <= hop['hop'] <= MAX_HOPS:
+                if set(hop) - {'hop', 'ip', 'ms', 'sent'} or not {'hop', 'ip', 'ms'} <= set(hop) or type(hop['hop']) is not int or not 1 <= hop['hop'] <= MAX_HOPS:
+                    return False
+                if 'sent' in hop and (type(hop['sent']) is not int or not 1 <= hop['sent'] <= 3 or len(hop['ms']) > hop['sent']):
                     return False
                 if hop['hop'] in seen or not isinstance(hop['ms'], list) or len(hop['ms']) > 3 or not valid_times(hop['ms']):
                     return False

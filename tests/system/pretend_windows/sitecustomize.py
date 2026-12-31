@@ -12,6 +12,8 @@ sys.path.insert(1, os.path.dirname(HERE))
 import pretend
 import process
 
+pretend.probe_tools()
+
 process.sign(os.environ['PIDS'])
 pretend.busy_files(('read_text', 'read_bytes'), ('.json', '.conf', '.dpapi'))
 
@@ -44,9 +46,14 @@ def service(words):
 def run(command, **options):
     words = [str(w) for w in command]
     name = os.path.basename(words[0]).lower()
+    if name in ('ping', 'tracert', 'traceroute', 'tracepath'):
+        return pretend.run([name, *words[1:]], **options)
     if name == 'wg.exe':
         options.pop('creationflags', None)
-        return pretend.run(['wg'] + words[1:], **options)
+        result = pretend.run(['wg'] + words[1:], **options)
+        if options.get('check') is False and isinstance(result.stdout, str):
+            result.stdout = result.stdout.encode()
+        return result
     if name == 'wireguard.exe':
         return tunnel(words[1], words[2])
     if name == 'sc.exe' and words[-1] == 'TermService':
@@ -63,6 +70,8 @@ def run(command, **options):
             pretend.write({**rules, **({rule: words} if 'add' in words else {})} if 'show' not in words else pretend.read(pretend.FILE + '.rules', {}), pretend.FILE + '.rules')
         return pretend.answer()
     if name == 'powershell.exe':
+        if 'Find-NetRoute' in words[-1]:
+            return subprocess.CompletedProcess(command, 0, b'Ethernet', b'')
         nat = pretend.FILE + '.nat'
         if 'Schedule.Service' in words[-1]:  # No agent of an earlier time.
             return pretend.answer('[]\n')

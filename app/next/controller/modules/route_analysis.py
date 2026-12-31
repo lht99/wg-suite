@@ -1,0 +1,88 @@
+"""Interpret measured paths without treating silent routers as proven packet loss."""
+from statistics import mean
+
+from route_probe import INTERNET
+
+SLOW = 150
+VERY_SLOW = 250
+
+
+def metrics(result):
+    ping = (result or {}).get('ping') or {}
+    if 'sent' not in ping or 'received' not in ping or not ping['sent']:
+        return {'quality': 'unknown', 'loss': None, 'avg': None}
+    loss = round(100 * (ping['sent'] - ping['received']) / ping['sent'])
+    times = ping.get('ms') or []
+    avg = round(mean(times), 1) if times else None
+    quality = ('bad' if loss >= 50 or avg is not None and avg >= VERY_SLOW
+               else 'warn' if loss or avg is None or avg >= 80 else 'good')
+    return {'quality': quality, 'loss': loss, 'avg': avg}
+
+
+def hop_marks(result):
+    marks = []
+    for hop in ((result or {}).get('trace') or {}).get('hops', []):
+        times, sent = hop.get('ms') or [], hop.get('sent')
+        avg = round(mean(times), 1) if times else None
+        loss = round(100 * (sent - len(times)) / sent) if sent else None
+        note = ('Không trả lời ICMP' if not hop.get('ip') or not times else
+                'Chậm' if avg >= SLOW else 'Thiếu phản hồi' if loss else '')
+        quality = ('unknown' if not hop.get('ip') or not times else 'bad' if avg >= VERY_SLOW
+                   else 'warn' if avg >= SLOW or loss else 'good')
+        marks.append({'hop': hop['hop'], 'quality': quality, 'avg': avg, 'loss': loss, 'note': note})
+    return marks
+
+
+def comparison(current, previous):
+    if not current or not previous:
+        return None
+    a, b = metrics(current), metrics(previous)
+    if a['loss'] is None or b['loss'] is None:
+        return None
+    loss = a['loss'] - b['loss']
+    delay = round(a['avg'] - b['avg'], 1) if a['avg'] is not None and b['avg'] is not None else None
+    worse = loss > 0 or loss == 0 and delay is not None and delay >= 20
+    better = loss < 0 or loss == 0 and delay is not None and delay <= -20
+    return {'loss_delta': loss, 'ms_delta': delay, 'trend': 'worse' if worse else 'better' if better else 'same'}
+
+
+def annotate(cells, controller, now, created):
+    pairs = {(c['source'], c['target']): c for c in cells}
+    def source_id(ip):
+        return 'controller' if ip == controller else ip
+    def target_id(source):
+        return controller if source == 'controller' else source
+    for cell in cells:
+        last = cell.get('last') or {}
+        result = last.get('result') if cell.get('state') == 'done' else None
+        m = metrics(result)
+        notes = []
+        state, src, dst = cell.get('state'), cell['source'], cell['target']
+        if state == 'unsupported':
+            notes.append('Agent chưa hỗ trợ')
+        elif state in ('pending', 'expired'):
+            if state == 'expired' or now - created >= 60:
+                notes.append('Agent có thể mất kết nối hoặc chưa trả lời')
+        if result:
+            via = result.get('route_node')
+            direct = source_id(dst)
+            if dst not in INTERNET and src != 'controller' and direct != 'controller' and via == 'controller':
+                notes.append('Relay qua Controller không tới đích' if m['loss'] == 100 else
+                             'Relay qua Controller chậm' if m['quality'] in ('warn', 'bad') else 'Qua Controller')
+            if (via == direct and m['loss'] == 100 and
+                    (result.get('handshake_age') == -1 or result.get('handshake_age', 0) > 180)):
+                notes.append('Punch trực tiếp có thể hỏng')
+            reverse = pairs.get((direct, target_id(src)))
+            back = ((reverse or {}).get('last') or {})
+            if (reverse and reverse.get('state') == 'done' and back.get('round') == last.get('round')
+                    and via and (back.get('result') or {}).get('route_node')
+                    and src != 'controller' and direct != 'controller'):
+                reverse_via = back['result']['route_node']
+                if (via == 'controller' and reverse_via == src) or (via == direct and reverse_via == 'controller'):
+                    notes.append('Có dấu hiệu đường về lệch')
+            if dst in INTERNET and not last.get('exit'):
+                notes.append('Chưa xác định nút ra')
+        cell['analysis'] = dict(m, notes=notes, hops=hop_marks(result),
+                                comparison=comparison(result, cell.get('previous')))
+        cell.pop('previous', None)
+    return cells

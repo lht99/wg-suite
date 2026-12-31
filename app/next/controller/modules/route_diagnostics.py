@@ -11,7 +11,7 @@ import route_probe
 
 MAX_CELLS = 512
 PARALLEL = 8
-LEASE = 90
+LEASE = 120
 GAP = 2
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS route_rounds (id TEXT PRIMARY KEY, created INTEGER, expires INTEGER);
@@ -160,21 +160,32 @@ def matrix(now=None):
         if not row:
             return {'round': None, 'cells': []}
         rid, created, expires, body = row
+        before = con.execute('''SELECT r.id,r.created FROM route_rounds r JOIN route_snapshots s ON s.round_id=r.id
+            WHERE r.id<>? ORDER BY r.created DESC,r.rowid DESC LIMIT 1''', (rid,)).fetchone()
+        previous = {}
+        if before:
+            previous = {(s, t): json.loads(result) for s, t, result in con.execute(
+                "SELECT source,target,result FROM route_jobs WHERE round_id=? AND state='done'", (before[0],))}
         jobs = {(s, t): (state, at) for s, t, state, at in con.execute(
             'SELECT source,target,state,dispatched FROM route_jobs WHERE round_id=?', (rid,))}
-        latest = {}
+        latest, current = {}, {}
         for s, t, result, at, round_id in con.execute('''SELECT source,target,result,dispatched,round_id FROM route_jobs
                 WHERE state='done' ORDER BY dispatched DESC,rowid DESC'''):
-            if (s, t) not in latest:
-                latest[s, t] = {'result': json.loads(result), 'at': at, 'round': round_id}
+            if (s, t) not in latest or round_id == rid:
+                item = {'result': json.loads(result), 'at': at, 'round': round_id}
+                latest.setdefault((s, t), item)
+                if round_id == rid:
+                    current[s, t] = item
         cells = json.loads(body)
         for cell in cells:
             pair = cell['source'], cell['target']
             state = jobs.get(pair, ('queued', 0))[0]
             cell['state'] = ('unsupported' if not cell['supported'] or state == 'unsupported' else 'expired' if state != 'done' and now >= expires
                              else 'pending' if state != 'done' else 'done')
-            cell['last'] = latest.get(pair)
-        return {'round': {'id': rid, 'created': created, 'expires': expires}, 'cells': cells}
+            cell['last'] = current.get(pair) or latest.get(pair)
+            cell['previous'] = previous.get(pair) if cell['state'] == 'done' else None
+        return {'round': {'id': rid, 'created': created, 'expires': expires},
+                'previous_round': {'id': before[0], 'created': before[1]} if before else None, 'cells': cells}
 
 
 def eligible(con, source, now, owner):

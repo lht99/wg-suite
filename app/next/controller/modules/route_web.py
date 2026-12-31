@@ -4,7 +4,7 @@ from functools import lru_cache
 import time
 import subprocess
 
-from modules import route_diagnostics as diag
+from modules import route_diagnostics as diag, route_analysis
 from modules.gateway_db import db_readonly
 from route_probe import INTERNET
 from settings import Invalid
@@ -52,11 +52,12 @@ def names(needed=()):
 
 def view(_form):
     data = diag.matrix()
-    needed = {c['last']['result']['exit_peer'] for c in data['cells']
-              if c.get('last') and c['last']['result'].get('exit_peer')}
+    needed = {key for c in data['cells'] if c.get('last')
+              for key in (c['last']['result'].get('exit_peer'), c['last']['result'].get('route_peer')) if key}
     labels, keys = names(needed)
     from modules.agent_registration import _controller_wg_ip
     controller = _controller_wg_ip()
+    data['controller'] = controller
     by_pair = {(c['source'], c['target']): c.get('last') for c in data['cells']}
     exits = [exit_node(c, by_pair, keys, labels, controller) for c in data['cells']]
     for cell, exit_info in zip(data['cells'], exits):
@@ -65,7 +66,11 @@ def view(_form):
             continue
         result = last['result']
         result.pop('exit_peer', None)
+        peer = keys.get(result.pop('route_peer', None))
+        if peer:
+            result['route_node'] = 'controller' if peer == controller else peer
         last['exit'] = exit_info
+    route_analysis.annotate(data['cells'], controller, int(time.time()), (data.get('round') or {}).get('created', 0))
     data['names'] = labels
     return data
 

@@ -1,5 +1,11 @@
 # Thay đổi
 
+## Chưa phát hành
+
+- Thêm mục **Chẩn đoán route** trên Controller với ma trận, sơ đồ toàn mạng, chi tiết Ping và Tracert, so sánh hai vòng gần nhất.
+- Agent hỗ trợ tự nhận việc qua kênh đồng bộ mã hóa. Peer WireGuard thuần chỉ làm đích. Máy chưa hỗ trợ không được xếp việc.
+- Đánh dấu mất gói, độ trễ cao và các dấu hiệu đường trực tiếp hỏng hoặc đường về lệch. Khi thiếu dữ liệu, trang báo chưa xác định.
+
 ## 137
 
 > **Tương thích với 136** — chỉ đổi hiển thị trên Controller, không đổi giao thức đồng bộ. Chạy được với agent bản cũ.

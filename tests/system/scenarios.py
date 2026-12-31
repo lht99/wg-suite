@@ -1,13 +1,15 @@
 """What people do with the suite, one function for each part. All run on a NAS and on Windows, and need nothing of each other."""
 import http.client
 import json
+from contextlib import closing
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import threading
 import time
 
-from harness import NETWORK, PASSWORD, Gateway, Phone, Refused, System, free_port, ready, wait
+from harness import NETWORK, PASSWORD, Browser, Gateway, Phone, Refused, System, free_port, ready, wait
 
 ONE, RANGE = '11.11.11.11/32', '12.12.12.0/24'
 
@@ -779,4 +781,40 @@ def home(folder, windows):
         s.close()
 
 
-ALL = [routes, sign_in, copies, client, daily, odd, compat, buttons, moving, wake, home]
+def route_diagnostics(folder, windows):
+    """Signed jobs travel through real sync with simulated probe commands."""
+    s, gateway, lan, store = ready(folder, windows)
+    try:
+        anonymous = Browser(s.vps.port)
+        anonymous.refused('/api/route-create', {})
+        anonymous.refused('/api/route-view', {})
+
+        def supported():
+            with closing(sqlite3.connect(database(s))) as con:
+                if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_capabilities'").fetchone():
+                    return False
+                return con.execute('SELECT 1 FROM route_capabilities WHERE source=?', (gateway.ip,)).fetchone()
+
+        wait(supported, what='gateway khai hỗ trợ chẩn đoán')
+        rid = s.vps('/api/route-create', {})['round']
+
+        def measured():
+            view = s.vps('/api/route-view', {})
+            assert view['round']['id'] == rid
+            cells = {(c['source'], c['target']): c for c in view['cells']}
+            controller = NETWORK + '.1'
+            for pair in (('controller', gateway.ip), (gateway.ip, controller)):
+                cell = cells[pair]
+                assert cell['state'] == 'done', cell['state']
+                assert cell['analysis']['loss'] == 0 and cell['analysis']['hops'], cell['analysis']
+            assert not any(source in (lan['wg_ip'], store['wg_ip']) for source, _ in cells)
+            return True
+
+        wait(measured, 90, 'đo hai chiều qua đồng bộ có chữ ký')
+        assert 'Chẩn đoán route' in s.vps('/')
+        s.said('chẩn đoán: hai chiều có kết quả, thiết bị thuần chỉ là đích, yêu cầu chưa đăng nhập bị từ chối')
+    finally:
+        s.close()
+
+
+ALL = [routes, sign_in, copies, client, daily, odd, compat, buttons, moving, wake, home, route_diagnostics]

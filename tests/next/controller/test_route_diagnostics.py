@@ -16,7 +16,7 @@ folder = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(folder / 'app/next/controller'), str(folder / 'app/common')]
 import route_probe
 from modules import agent_registration, agent_wait, client_config, route_diagnostics as diag
-from modules import route_web
+from modules import route_web, route_analysis
 
 
 class RouteTests(unittest.TestCase):
@@ -138,6 +138,19 @@ class RouteTests(unittest.TestCase):
         self.assertFalse(diag.pending('10.8.0.2'))
         self.assertNotEqual(diag.matrix(now=job['expires'])['round']['id'], None)
 
+    def test_names_reads_controller_and_gateway_labels(self):
+        def connect():
+            con = sqlite3.connect(':memory:')
+            con.execute('CREATE TABLE gateways(wg_ip TEXT, public_key TEXT)')
+            con.execute('INSERT INTO gateways VALUES(?,?)', ('10.8.0.2', self.public))
+            return con
+        with patch.object(route_web, 'db_readonly', connect), patch.object(
+                agent_registration, '_controller_wg_ip', return_value='10.8.0.1'), patch(
+                'peer_issue.rows', return_value=[]):
+            labels, keys = route_web.names()
+        self.assertEqual(labels['10.8.0.1'], 'Controller')
+        self.assertEqual(keys[self.public], '10.8.0.2')
+
     def test_view_resolves_exit_without_exposing_key(self):
         data = {'cells': [
             {'source': '10.8.0.3', 'target': '1.1.1.1', 'last': {'round': 'r', 'result': {
@@ -159,3 +172,33 @@ class RouteTests(unittest.TestCase):
         self.assertIsNone(route_web.exit_node(cell, pairs, {self.public: '10.8.0.2'}, {}, ''))
         second['round'] = 'r'
         self.assertEqual(route_web.exit_node(cell, pairs, {self.public: '10.8.0.2'}, {}, '')['id'], '10.8.0.2')
+
+    def test_topology_diagnoses_relay_direct_and_reverse(self):
+        def measured(source, target, via, times, age=0):
+            return {'source': source, 'target': target, 'state': 'done', 'last': {'round': 'r',
+                'result': {'route_node': via, 'handshake_age': age,
+                    'ping': {'sent': 4, 'received': len(times), 'ms': times},
+                    'trace': {'hops': [{'hop': 1, 'ip': None, 'ms': [], 'sent': 3}]}}}}
+        a = measured('10.8.0.2', '10.8.0.3', 'controller', [220, 240])
+        b = measured('10.8.0.3', '10.8.0.2', '10.8.0.2', [], -1)
+        a['previous'] = measured('', '', '', [10, 10, 10, 10])['last']['result']
+        route_analysis.annotate([a, b], '10.8.0.1', 100, 90)
+        self.assertIn('Relay qua Controller chậm', a['analysis']['notes'])
+        self.assertIn('Có dấu hiệu đường về lệch', a['analysis']['notes'])
+        self.assertIn('Punch trực tiếp có thể hỏng', b['analysis']['notes'])
+        self.assertEqual(a['analysis']['quality'], 'bad')
+        self.assertEqual(a['analysis']['comparison']['trend'], 'worse')
+        self.assertEqual(a['analysis']['hops'][0]['note'], 'Không trả lời ICMP')
+
+    def test_offline_missing_commands_and_incomplete_relay(self):
+        cells = [
+            {'source': '10.8.0.2', 'target': '10.8.0.3', 'state': 'done', 'last': {'round': 'r',
+             'result': {'route_node': 'controller', 'ping': {'sent': 4, 'received': 0, 'ms': []},
+                        'trace': {'status': 'missing'}}}},
+            {'source': '10.8.0.3', 'target': '1.1.1.1', 'state': 'pending', 'last': None},
+            {'source': '10.8.0.4', 'target': '1.1.1.1', 'state': 'unsupported', 'last': None}]
+        route_analysis.annotate(cells, '10.8.0.1', 100, 10)
+        self.assertIn('Relay qua Controller không tới đích', cells[0]['analysis']['notes'])
+        self.assertIn('Agent có thể mất kết nối hoặc chưa trả lời', cells[1]['analysis']['notes'])
+        self.assertIn('Agent chưa hỗ trợ', cells[2]['analysis']['notes'])
+        self.assertIsNone(cells[0]['analysis']['comparison'])

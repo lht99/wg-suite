@@ -23,6 +23,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | Hàm | Tính năng được thử |
 |---|---|
 | `routes` | Route thủ công: thêm, xóa, nhập sai, Controller giao cùng dải, giao cho máy khác, lấy lại, khởi động lại agent, mất VPS, thời gian đồng bộ hai chiều |
+| `route_diagnostics` | Giao việc và nhận kết quả hai chiều qua đồng bộ có chữ ký, từ chối người chưa đăng nhập, thiết bị thuần chỉ là đích |
 | `sign_in` | OTP của agent: bật, bắt buộc, đặt lại, tắt cho mọi máy; yêu cầu hỗ trợ bị từ chối và được duyệt; mật khẩu mới; không lộ mật khẩu trong log |
 | `copies` | Sao lưu agent: đã mã hóa, khôi phục cho agent đang chạy, máy mới thay máy cũ, chọn sai bản, máy cũ còn chạy |
 | `client` | Laptop Windows chỉ làm client: vào VPN, đổi dải, tạm khóa, tắt bật, tường lửa, OTP, đặt lại mật khẩu, mất VPS, khởi động lại, đổi IP, bị xóa |
@@ -33,6 +34,13 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 | `home` | DDNS của gateway: ghi vào QR, lệch thì dùng IP public, nhập sai, không lọt sang agent; QR trong nhà; laptop về nhà, ra ngoài, mạng lạ trùng số |
 | `odd` | Mọi API của trang Controller và trang agent với dữ liệu thiếu hoặc sai kiểu: phải bị từ chối kèm lý do, không được lỗi 500 |
 | `mixed` | Bản liền trước ở một phía, bản này ở phía kia |
+
+## Chẩn đoán route
+
+- `tests/next/controller/test_route_diagnostics.py` thử giao việc hai chiều, quyền, chữ ký, máy cũ, hết hạn, đường relay, đường về lệch và so sánh vòng.
+- `tests/next/agent/test_route_probe.py` thử lệnh Windows/Linux, thiếu lệnh, đọc route và bắt tay. `tests/next/agent/test_client_failover.py` thử chuyển Internet qua Controller.
+- Mở **Chẩn đoán route** ở màn hình 375 px. Kiểm tra menu, cuộn ma trận và sơ đồ, chọn cạnh và xem dấu chặng chậm hoặc thiếu phản hồi.
+- Tracert có thể bị chặn ICMP. Thiếu phản hồi ở một chặng chưa chứng minh mất gói chuyển tiếp. Cần thử riêng trên mạng WireGuard thật, gồm đường trực tiếp, relay và chuyển Internet qua VPS.
 
 Failover Internet qua VPS (bản 129) không có kịch bản cả-hệ-thống vì WireGuard giả không dựng được punch thật. Logic quyết định (chuyển khi mất đường trực tiếp, quay lại khi có handshake mới, gateway offline hẳn không nhảy vòng, chỉ khi được cấp quyền, đổi exit thủ công lúc đang failover) thử ở `tests/next/agent/test_client_failover.py`; cờ quyền trong cấu hình client ở `tests/next/controller/test_peer_issue.py`. **Chưa kiểm trên CGNAT/symmetric NAT thật.**
 

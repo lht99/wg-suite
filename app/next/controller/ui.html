@@ -16,6 +16,12 @@
     .routeNode{border:1px solid #41536c;border-radius:8px;padding:7px 10px;max-width:100%;overflow-wrap:anywhere}
     .routeEdge{font-weight:bold;border-bottom:2px solid currentColor;min-width:20px;text-align:center}
     .routeDetail{margin-top:14px;overflow-wrap:anywhere}.routeDetail ol{padding-left:24px}.routeDetail li{padding:3px}
+    .routeTopoScroll{overflow:auto;border:1px solid #314158;border-radius:8px;max-width:100%}
+    #routeTopology svg{display:block;width:100%;min-width:620px;height:auto;background:#101827}
+    #routeTopology [role=button]{cursor:pointer;outline:none}
+    #routeTopology [role=button]:focus .topoVisible,#routeTopology [role=button]:hover .topoVisible{stroke-width:5}
+    #routeTopology text{fill:#e2e8f0;font:14px system-ui,sans-serif;paint-order:stroke;stroke:#101827;stroke-width:3px;stroke-linejoin:round}
+    .routeLegend{display:flex;flex-wrap:wrap;gap:10px;font-size:13px}.routeDetail .routeBad,.routeDetail .routeWarn{font-weight:600}
     @media(max-width:600px){#routePanel{padding:10px}.routeTable th,.routeTable td{min-width:88px}.routeTable th:first-child,.routeTable td:first-child{min-width:90px;max-width:110px}.routeFlow{gap:4px}#routeSource{max-width:100%}}
   </style>
   <style>
@@ -103,6 +109,10 @@
     <p>Đo Ping và Tracert giữa các máy được cấp quyền. Chọn một ô để xem từng chặng.</p>
     <p id="routeStatus" class="muted" role="status" aria-live="polite"></p>
     <div class="routeScroll" tabindex="0" aria-label="Ma trận nguồn và đích"><table class="routeTable" id="routeTable"></table></div>
+    <h3>Topo toàn mạng</h3>
+    <div class="routeLegend"><span class="routeGood">● Tốt</span><span class="routeWarn">● Chậm / chưa rõ</span><span class="routeBad">● Mất gói / rất chậm</span></div>
+    <label><input id="routeFocus" type="checkbox"> Chỉ cạnh của nguồn đang chọn</label>
+    <div class="routeTopoScroll" tabindex="0" aria-label="Sơ đồ các cạnh có thể chọn"><div id="routeTopology"></div></div>
     <h3>Sơ đồ đường đi</h3>
     <div class="row"><label for="routeSource">Nguồn</label><select id="routeSource"></select></div>
     <div id="routeGraph"></div><div id="routeDetail" class="routeDetail"></div>
