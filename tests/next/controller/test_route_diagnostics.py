@@ -138,6 +138,22 @@ class RouteTests(unittest.TestCase):
         self.assertFalse(diag.pending('10.8.0.2'))
         self.assertNotEqual(diag.matrix(now=job['expires'])['round']['id'], None)
 
+    def test_summary_uses_current_pairs_and_marks_suspects(self):
+        def cell(source, target, state, loss=None, avg=None, quality='unknown'):
+            return {'source': source, 'target': target, 'state': state,
+                    'analysis': {'loss': loss, 'avg': avg, 'quality': quality}}
+        cells = [cell('controller', '10.8.0.2', 'done', 0, 10, 'good'),
+                 cell('10.8.0.2', '1.1.1.1', 'done', 25, 200, 'warn'),
+                 cell('10.8.0.3', '8.8.8.8', 'expired'),
+                 cell('10.8.0.4', '8.8.8.8', 'unsupported')]
+        s = route_analysis.summary(cells, '10.8.0.1')
+        self.assertEqual((s['avg'], s['p95'], s['loss']), (105, 200, 12.5))
+        self.assertEqual(s['counts'], {'good': 1, 'warn': 2, 'bad': 1})
+        self.assertEqual(s['slowest']['source'], '10.8.0.2')
+        self.assertEqual(s['bottleneck'], '10.8.0.2')
+        self.assertIsNone(route_analysis.summary(cells[:1], '10.8.0.1')['bottleneck'])
+        self.assertIsNone(route_analysis.summary([], '10.8.0.1')['p95'])
+
     def test_names_reads_controller_and_gateway_labels(self):
         def connect():
             con = sqlite3.connect(':memory:')
@@ -153,9 +169,9 @@ class RouteTests(unittest.TestCase):
 
     def test_view_resolves_exit_without_exposing_key(self):
         data = {'cells': [
-            {'source': '10.8.0.3', 'target': '1.1.1.1', 'last': {'round': 'r', 'result': {
+            {'source': '10.8.0.3', 'target': '1.1.1.1', 'state': 'done', 'last': {'round': 'r', 'result': {
                 'exit_peer': self.public, 'ping': {'received': 4}, 'trace': {}}}},
-            {'source': '10.8.0.2', 'target': '1.1.1.1', 'last': {'round': 'r', 'result': {
+            {'source': '10.8.0.2', 'target': '1.1.1.1', 'state': 'done', 'last': {'round': 'r', 'result': {
                 'exit_native': True, 'ping': {'received': 4}, 'trace': {}}}}]}
         with patch.object(route_web.diag, 'matrix', return_value=data), patch.object(
                 route_web, 'names', return_value=({'10.8.0.2': 'Gateway'}, {self.public: '10.8.0.2'})):

@@ -23,7 +23,8 @@ NEXT = str(NOW + 1)
 
 class ReleaseTests(unittest.TestCase):
     def test_what_the_page_offers(self):
-        for github, docker, offer, waiting in ((NOW, NOW, '', ''), (NOW + 1, NOW + 1, str(NOW + 1), ''), (NOW + 1, NOW, '', str(NOW + 1)),
+        current_stable = str(NOW) if version.prerelease(version.VERSION) else ''
+        for github, docker, offer, waiting in ((NOW, NOW, current_stable, ''), (NOW + 1, NOW + 1, str(NOW + 1), ''), (NOW + 1, NOW, current_stable, str(NOW + 1)),
                                                ('', NOW + 1, str(NOW + 1), ''), ('', '', '', ''), (NOW + 1, '', '', str(NOW + 1)), (NOW - 1, NOW - 1, '', '')):
             with patch.object(main.latest, 'look', lambda fresh: {'github': str(github), 'docker': str(docker), 'problem': ''}):
                 view = main.release_view()

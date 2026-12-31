@@ -3,7 +3,7 @@
   const el = id => document.getElementById(id);
   const internet = new Set(["1.1.1.1", "8.8.8.8"]);
   const panel = el("routePanel"), table = el("routeTable"), source = el("routeSource");
-  let data = {cells: [], names: {}}, chosen = null, fingerprint = "", loading = false;
+  let data = {cells: [], names: {}}, chosen = null, fingerprint = "", loading = false, filter = "", activeStat = "";
   const node = (tag, text, cls) => {
     const n = document.createElement(tag);
     if (text != null) n.textContent = text;
@@ -40,6 +40,37 @@
   }
   const color = c => ({"routeGood": "#63c79b", "routeBad": "#f17e89", "routeWarn": "#e5b65f"})[tone(c)];
   const canonical = id => id && id === data.controller ? "controller" : id;
+  const quality = c => c.state === "expired" ? "bad" : c.state !== "done" ? "warn" :
+    c.analysis?.quality === "unknown" ? "warn" : c.analysis?.quality;
+  function visible(c) {
+    if (!filter) return true;
+    if (filter === "measured") return c.state === "done" && c.analysis?.loss != null;
+    if (filter === "slowest") return cellKey(c) === (data.summary?.slowest?.source + "|" + data.summary?.slowest?.target);
+    if (filter === "bottleneck") {
+      const id = data.summary?.bottleneck;
+      return !!id && (canonical(c.source) === id || canonical(c.target) === id);
+    }
+    return quality(c) === filter;
+  }
+  function renderStats() {
+    const s = data.summary || {}, slow = s.slowest;
+    const ms = n => n == null ? "—" : n + " ms";
+    const values = {avg: ms(s.avg), p95: ms(s.p95), loss: s.loss == null ? "—" : s.loss + "%",
+      slowest: slow ? name(slow.source) + " → " + name(slow.target) + " · " + ms(slow.ms) : "—",
+      good: s.counts?.good ?? 0, warn: s.counts?.warn ?? 0, bad: s.counts?.bad ?? 0,
+      bottleneck: s.bottleneck ? name(s.bottleneck) : "Chưa xác định"};
+    for (const b of el("routeStats").querySelectorAll("button")) {
+      b.querySelector("strong").textContent = values[b.dataset.stat];
+      b.setAttribute("aria-pressed", String(b.dataset.stat === activeStat));
+    }
+    el("routeClearFilter").hidden = !filter;
+  }
+  for (const b of el("routeStats").querySelectorAll("button")) b.onclick = () => {
+    activeStat = activeStat === b.dataset.stat ? "" : b.dataset.stat;
+    filter = activeStat ? b.dataset.routeFilter : "";
+    render();
+  };
+  el("routeClearFilter").onclick = () => { filter = ""; activeStat = ""; render(); };
   function activate(n, fn) {
     n.setAttribute("tabindex", "0"); n.setAttribute("role", "button");
     n.addEventListener("click", fn);
@@ -48,7 +79,7 @@
     });
   }
   function drawTopology() {
-    const box = el("routeTopology"), cells = data.cells || [];
+    const box = el("routeTopology"), cells = (data.cells || []).filter(visible);
     box.replaceChildren();
     if (!cells.length) return;
     const ids = [...new Set(cells.flatMap(c => [canonical(c.source), canonical(c.target)]))];
@@ -146,12 +177,13 @@
   }
   function render() {
     const cells = data.cells || [], sources = [...new Set(cells.map(c => c.source))];
+    renderStats();
     const targets = [...new Set(cells.map(c => c.target))].sort((a, b) => Number(internet.has(a)) - Number(internet.has(b)) || a.localeCompare(b));
     const lookup = new Map(cells.map(c => [cellKey(c), c]));
     table.replaceChildren(); source.replaceChildren();
     el("routeStatus").textContent = data.round ? "Vòng gần nhất · " + when(data.round.created) +
       (data.previous_round ? " · Vòng trước " + when(data.previous_round.created) : "") : "Chưa có vòng đo.";
-    if (!cells.length) { drawDetail(null); return; }
+    if (!cells.length) { drawDetail(null); drawTopology(); return; }
     const head = node("thead"), header = node("tr");
     header.append(node("th", "Nguồn / Đích"));
     for (const t of targets) header.append(node("th", name(t)));
@@ -162,7 +194,7 @@
       const row = node("tr"); row.append(node("th", name(s)));
       for (const t of targets) {
         const td = node("td"), c = lookup.get(s + "|" + t);
-        if (!c) td.textContent = "—";
+        if (!c || !visible(c)) td.textContent = "—";
         else {
           const b = node("button", states[c.state], tone(c)); b.type = "button"; b.dataset.cell = cellKey(c);
           b.setAttribute("aria-label", name(s) + " đến " + name(t) + ": " + states[c.state]);
@@ -177,10 +209,13 @@
       body.append(row);
     }
     table.append(body);
-    select(lookup.get(chosen) || cells[0]);
+    const current = lookup.get(chosen);
+    const selected = current && visible(current) ? current : cells.find(visible);
+    if (selected) select(selected);
+    else { chosen = null; drawDetail(null); drawTopology(); }
   }
   source.onchange = () => {
-    const c = data.cells.find(x => x.source === source.value);
+    const c = data.cells.find(x => x.source === source.value && visible(x));
     if (c) select(c);
   };
   async function load() {

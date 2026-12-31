@@ -42,6 +42,17 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - Mở **Chẩn đoán route** ở màn hình 375 px. Kiểm tra menu, cuộn ma trận và sơ đồ, chọn cạnh và xem dấu chặng chậm hoặc thiếu phản hồi.
 - Tracert có thể bị chặn ICMP. Thiếu phản hồi ở một chặng chưa chứng minh mất gói chuyển tiếp. Cần thử riêng trên mạng WireGuard thật, gồm đường trực tiếp, relay và chuyển Internet qua VPS.
 
+### Checklist beta138.1 trên mạng thật
+
+Thống kê lấy trung bình theo từng cặp đã đo. p95 dùng thứ hạng gần nhất của độ trễ trung bình từng cặp. Máy nghi nghẽn được ước tính từ các cạnh liên quan, cần đối chiếu trên mạng thật.
+
+- [ ] Dùng máy thử riêng. Sao lưu dữ liệu Controller, cấu hình và dữ liệu từng agent bằng cách có sẵn. Giữ image và bộ cài 137, bảo vệ bản sao lưu như dữ liệu bí mật.
+- [ ] Nâng Controller trước, giữ một agent 137 và một agent beta. Kiểm tra đồng bộ cũ, quyền và trạng thái chưa hỗ trợ.
+- [ ] Đo hai chiều qua đường trực tiếp, qua Controller và hai đích Internet. Đối chiếu hop, nút ra thực tế và số liệu với phép đo độc lập.
+- [ ] Thử đường trực tiếp bị gián đoạn, relay chậm, đường về lệch, agent offline và đích ngoài quyền. Kiểm tra không đổi route hay tường lửa do phép đo.
+- [ ] Kiểm tra p95, mất gói, màu cạnh, bộ lọc, so sánh hai vòng, menu và màn hình 375 px. Ghi rõ chặng không trả lời ICMP.
+- [ ] Nếu có lỗi, dừng tạo vòng đo. Quay agent thử về 137 bằng bộ cài/image 137 đã giữ, rồi quay Controller về image 137 với thư mục dữ liệu cũ. Kiểm tra đồng bộ và quyền. Các bảng chẩn đoán được thêm riêng. Chỉ phục hồi bản sao lưu nếu cần, sau khi giữ bản dữ liệu hiện tại và xem xét thay đổi phát sinh.
+
 Failover Internet qua VPS (bản 129) không có kịch bản cả-hệ-thống vì WireGuard giả không dựng được punch thật. Logic quyết định (chuyển khi mất đường trực tiếp, quay lại khi có handshake mới, gateway offline hẳn không nhảy vòng, chỉ khi được cấp quyền, đổi exit thủ công lúc đang failover) thử ở `tests/next/agent/test_client_failover.py`; cờ quyền trong cấu hình client ở `tests/next/controller/test_peer_issue.py`. **Chưa kiểm trên CGNAT/symmetric NAT thật.**
 
 ## Lỗi đã gặp và chỗ bắt được

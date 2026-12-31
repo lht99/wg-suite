@@ -71,6 +71,7 @@ def view(_form):
             result['route_node'] = 'controller' if peer == controller else peer
         last['exit'] = exit_info
     route_analysis.annotate(data['cells'], controller, int(time.time()), (data.get('round') or {}).get('created', 0))
+    data['summary'] = route_analysis.summary(data['cells'], controller)
     data['names'] = labels
     return data
 

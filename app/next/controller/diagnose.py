@@ -71,7 +71,7 @@ def as_gateway(data, ip, key, health, kept, step, reached):
         step('Agent', False, ('Agent chưa báo về lần nào.' if age is None else 'Agent ngừng báo từ %s trước.' % ago(age)) + (' Tunnel vẫn chạy, nên hãy xem agent hoặc container trên máy đó, và TCP %d.' % data['port'] if reached else ' Sẽ tự báo lại khi máy đó kết nối được.'))
     else:
         step('Agent', True, 'Đang báo về, bản %s' % (number or 'chưa rõ'))
-    if number and version.newer(version.VERSION, number):
+    if number and version.newer(version.sync_version(), number):
         step('Phiên bản', None, 'Agent bản %s, VPS bản %s. Nên nâng agent.' % (number.replace('-win', ''), version.VERSION))
     wrong = [m for m in health['route_mismatches'] if m['gateway'] == ip]
     if wrong:

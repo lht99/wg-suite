@@ -1,4 +1,6 @@
 """Interpret measured paths without treating silent routers as proven packet loss."""
+from collections import Counter, defaultdict
+from math import ceil
 from statistics import mean
 
 from route_probe import INTERNET
@@ -44,6 +46,37 @@ def comparison(current, previous):
     worse = loss > 0 or loss == 0 and delay is not None and delay >= 20
     better = loss < 0 or loss == 0 and delay is not None and delay <= -20
     return {'loss_delta': loss, 'ms_delta': delay, 'trend': 'worse' if worse else 'better' if better else 'same'}
+
+
+def summary(cells, controller):
+    """Summarize completed pairs equally; incident scores only suggest a bottleneck."""
+    counts = Counter({'good': 0, 'warn': 0, 'bad': 0})
+    delays, losses, scores, suspects = [], [], defaultdict(list), set()
+    slowest = None
+    for cell in cells:
+        m = cell['analysis']
+        state = cell['state']
+        quality = 'bad' if state == 'expired' else m['quality'] if state == 'done' else 'warn'
+        counts[quality if quality in counts and quality != 'unknown' else 'warn'] += 1
+        if state != 'done' or m['loss'] is None:
+            continue
+        losses.append(m['loss'])
+        if m['avg'] is not None:
+            delays.append(m['avg'])
+            if slowest is None or m['avg'] > slowest['ms']:
+                slowest = {'source': cell['source'], 'target': cell['target'], 'ms': m['avg']}
+        score = max(m['loss'], min((m['avg'] or 0) / VERY_SLOW * 100, 100))
+        for machine in {cell['source'], cell['target']} - set(INTERNET):
+            machine = 'controller' if machine == controller else machine
+            scores[machine].append(score)
+            if quality in ('warn', 'bad'):
+                suspects.add(machine)
+    delays.sort()
+    worst = max(suspects, key=lambda k: (mean(scores[k]), len(scores[k]), k)) if suspects else None
+    return {'avg': round(mean(delays), 1) if delays else None,
+            'p95': delays[ceil(.95 * len(delays)) - 1] if delays else None,
+            'loss': round(mean(losses), 1) if losses else None, 'slowest': slowest,
+            'counts': dict(counts), 'bottleneck': worst if worst and mean(scores[worst]) > 0 else None}
 
 
 def annotate(cells, controller, now, created):

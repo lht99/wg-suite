@@ -281,7 +281,7 @@ class ClientTests(unittest.TestCase):
         from modules import agent_update
         client, ip, key = self.join()
         client.tick()
-        self.assertEqual(client.controller_version, client_config.VERSION)  # It learns the Controller's own software version.
+        self.assertEqual(client.controller_version, client_config.sync_version())
         blob = b'the-windows-package' * 4096  # Under one part.
         digest = hashlib.sha256(blob).hexdigest()
         with patch.object(agent_update, 'package', lambda: (blob, digest)), patch.object(client_config, 'VERSION', '999'):

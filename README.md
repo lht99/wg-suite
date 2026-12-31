@@ -215,7 +215,13 @@ sudo docker build --network host -t wg-suite:dev .
 
 Phần Windows trong `windows/app/agent` và `app/windows` được tạo từ `app/next/agent`; hãy sửa ở đó rồi chạy `tools/build_windows.py`.
 
-Phát hành: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
+Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
+
+### Bản thử chẩn đoán route
+
+Phiên bản đang chuẩn bị là `beta138.1`. Chỉ khi chủ dự án cho phép gắn tag `vbeta138.1`, quy trình beta mới chạy kiểm thử, tạo bản phát hành thử và đẩy image `beta138.1` cùng `beta`. Quy trình này không đổi `latest`. Image beta chưa có cho tới khi phát hành.
+
+Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compose.beta.yml` trên máy thử. Sao lưu dữ liệu và giữ image 137 để quay lui. Agent ổn định không tự cập nhật lên beta. Xem checklist và cách quay lui trong [TESTING.md](TESTING.md).
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 

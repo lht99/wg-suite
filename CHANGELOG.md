@@ -1,6 +1,10 @@
 # Thay đổi
 
-## Chưa phát hành
+## beta138.1 — chưa phát hành
+
+- Thêm thẻ độ trễ trung bình, p95, mất gói, cặp chậm nhất, màu cạnh và máy nghi nghẽn. Có thể bấm để lọc ma trận và sơ đồ.
+- Bản thử dùng image `beta138.1` và tag `beta` riêng khi được phép phát hành. Không cập nhật `latest`. Agent ổn định tiếp tục thấy phiên bản đồng bộ 137.
+- **Chưa kiểm chứng trên mạng WireGuard thật.** Cần hoàn thành checklist trong TESTING.md trước khi mở rộng sử dụng.
 
 - Thêm mục **Chẩn đoán route** trên Controller với ma trận, sơ đồ toàn mạng, chi tiết Ping và Tracert, so sánh hai vòng gần nhất.
 - Agent hỗ trợ tự nhận việc qua kênh đồng bộ mã hóa. Peer WireGuard thuần chỉ làm đích. Máy chưa hỗ trợ không được xếp việc.

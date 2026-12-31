@@ -21,7 +21,7 @@ REPO = HERE.parents[1]
 
 def before(folder):
     """The source of the version before this one."""
-    number = int(re.search(r"^VERSION = '(\d+)'", (REPO / 'app/common/version.py').read_text(encoding='utf-8'), re.M)[1]) - 1
+    number = int(re.search(r"^VERSION = '(?:beta)?(\d+)", (REPO / 'app/common/version.py').read_text(encoding='utf-8'), re.M)[1]) - 1
     packed = subprocess.run(['git', '-C', str(REPO), 'archive', 'v%d' % number, 'app', 'windows'], capture_output=True, check=True).stdout
     tarfile.open(fileobj=io.BytesIO(packed)).extractall(folder, filter='data')
     return folder

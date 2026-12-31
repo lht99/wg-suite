@@ -23,6 +23,10 @@
     #routeTopology text{fill:#e2e8f0;font:14px system-ui,sans-serif;paint-order:stroke;stroke:#101827;stroke-width:3px;stroke-linejoin:round}
     .routeLegend{display:flex;flex-wrap:wrap;gap:10px;font-size:13px}.routeDetail .routeBad,.routeDetail .routeWarn{font-weight:600}
     @media(max-width:600px){#routePanel{padding:10px}.routeTable th,.routeTable td{min-width:88px}.routeTable th:first-child,.routeTable td:first-child{min-width:90px;max-width:110px}.routeFlow{gap:4px}#routeSource{max-width:100%}}
+    .routeStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin:12px 0}
+    .routeStats button{text-align:left;overflow-wrap:anywhere;background:#101827}
+    .routeStats button[aria-pressed=true]{outline:2px solid #8abaff}
+    .routeStats strong,.routeStats small{display:block}.routeStats small{color:#aab9ce}
   </style>
   <style>
     main{padding:18px 14px}h2{font-size:16px;margin:0 0 10px}.panel{padding:13px;margin:10px 0;border-radius:10px}
@@ -108,6 +112,18 @@
     <div class="row"><h2 id="routeTitle">Chẩn đoán route</h2><span class="grow"></span><button id="routeCreate" type="button">Tạo vòng đo</button></div>
     <p>Đo Ping và Tracert giữa các máy được cấp quyền. Chọn một ô để xem từng chặng.</p>
     <p id="routeStatus" class="muted" role="status" aria-live="polite"></p>
+    <h3>Thống kê tổng quan</h3>
+    <div id="routeStats" class="routeStats" aria-label="Lọc theo thống kê">
+      <button type="button" data-route-filter="measured" data-stat="avg" aria-pressed="false"><small>Độ trễ trung bình</small><strong>—</strong></button>
+      <button type="button" data-route-filter="measured" data-stat="p95" aria-pressed="false"><small>Độ trễ p95</small><strong>—</strong></button>
+      <button type="button" data-route-filter="measured" data-stat="loss" aria-pressed="false"><small>Mất gói trung bình</small><strong>—</strong></button>
+      <button type="button" data-route-filter="slowest" data-stat="slowest" aria-pressed="false"><small>Cặp chậm nhất</small><strong>—</strong></button>
+      <button type="button" data-route-filter="good" data-stat="good" aria-pressed="false"><small>Cạnh xanh</small><strong>—</strong></button>
+      <button type="button" data-route-filter="warn" data-stat="warn" aria-pressed="false"><small>Cạnh vàng</small><strong>—</strong></button>
+      <button type="button" data-route-filter="bad" data-stat="bad" aria-pressed="false"><small>Cạnh đỏ</small><strong>—</strong></button>
+      <button type="button" data-route-filter="bottleneck" data-stat="bottleneck" aria-pressed="false"><small>Máy nghi nghẽn nhất</small><strong>—</strong></button>
+    </div>
+    <button id="routeClearFilter" type="button" hidden>Bỏ lọc</button>
     <div class="routeScroll" tabindex="0" aria-label="Ma trận nguồn và đích"><table class="routeTable" id="routeTable"></table></div>
     <h3>Topo toàn mạng</h3>
     <div class="routeLegend"><span class="routeGood">● Tốt</span><span class="routeWarn">● Chậm / chưa rõ</span><span class="routeBad">● Mất gói / rất chậm</span></div>

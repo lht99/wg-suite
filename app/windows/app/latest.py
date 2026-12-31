@@ -9,7 +9,7 @@ import threading
 import time
 import urllib.request
 
-from version import VERSION, newer, number
+from version import VERSION, newer, prerelease
 
 NAME = 'lht99/wg-suite'
 GITHUB = 'https://api.github.com/repos/%s/releases/latest' % NAME
@@ -64,7 +64,8 @@ def image(version):
 def offer(controller, found=None):
     """For an agent: a newer version that its Controller runs or that has an image, or None."""
     found = found or known()
-    version = str(max(number(controller), number(found['docker'])))
+    stable_controller = '' if prerelease(controller) else controller
+    version = max((stable_controller or '', found['docker'] or ''), key=lambda v: int(v) if v.isdigit() else 0)
     if not newer(version):
         return None
-    return {'version': version, 'image': image(version), 'windows': VERSION.endswith('-win'), 'vps_first': number(controller) < int(version)}
+    return {'version': version, 'image': image(version), 'windows': VERSION.endswith('-win'), 'vps_first': newer(version, controller)}

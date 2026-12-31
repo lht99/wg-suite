@@ -20,7 +20,7 @@ from modules.agent_registration import _claim_nonce, _valid_key, sign_request
 from modules.gateway_db import db_readonly
 import peer_issue
 import settings
-from version import VERSION
+from version import VERSION, sync_version
 
 
 _INTERNET = {}  # public key -> what that computer said about its way to the Internet
@@ -76,7 +76,7 @@ def described(public):
         c = answer['config']
         answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
     answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
-    answer['controller_version'] = VERSION  # The Controller's own software version, so a client knows when to update. Added after the hash so the hash does not churn on a version bump.
+    answer['controller_version'] = sync_version()  # Keep beta builds out of stable agents' automatic updates.
     return answer
 
 

@@ -39,7 +39,7 @@ common = {p.name for p in (SUITE / 'common').iterdir() if p.is_file()} - {'wg_fo
 missing = {n for n in common if n.endswith('.py') and not (OUT / n).exists()}
 assert not missing, missing
 
-NUMBER = re.search(r"^VERSION = '(\d+)'", (SUITE / 'common' / 'version.py').read_text(encoding='utf-8'), re.M)[1]
+NUMBER = re.search(r"^VERSION = '([A-Za-z0-9._-]+)'", (SUITE / 'common' / 'version.py').read_text(encoding='utf-8'), re.M)[1]
 sub(OUT / 'version.py', ("VERSION = '%s'" % NUMBER, "VERSION = '%s-win'" % NUMBER))
 sub(OUT / 'wg_tunnel.py', ('    """Windows opens its firewall here."""\n', '    """Windows opens its firewall for the new port here (the reserve happens earlier, in claim_port)."""\n    import win\n    try:\n        win.open_port(name, port)\n    except (OSError, subprocess.SubprocessError) as exc:\n        print("LỖI: không mở được Windows Firewall: " + type(exc).__name__, flush=True)\n'),
     ('    """Platform hook: reserve a UDP port for WireGuard before it binds (Windows). Elsewhere nothing to do."""\n',
