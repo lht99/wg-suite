@@ -1,0 +1,93 @@
+// Browser check for the Controller route page. Set EDGE_PATH on other platforms.
+const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
+const {spawn} = require("child_process");
+const html = fs.readFileSync("app/next/controller/ui.html", "utf8");
+const style = html.match(/<style>[\s\S]*?<\/style>/)[0];
+const nav = html.match(/<nav class="tabs"[\s\S]*?<\/nav>/)[0];
+const panel = html.match(/<section class="panel" id="routePanel"[\s\S]*?<\/section>/)[0].replace(" hidden>", ">");
+const mock = `
+const source = "10.8.0.2";
+const targets = ["10.8.0.1","10.8.0.3","10.8.0.4","10.8.0.5","1.1.1.1","8.8.8.8"];
+const names = {[source]:"upc","10.8.0.1":"Controller","10.8.0.3":"Gateway nhà",
+  "10.8.0.4":"Laptop","10.8.0.5":"Máy kho"};
+const cell = (target,i) => ({source,target,state:"done",last:{at:Date.now()/1000,
+  result:{ping:{status:"ok",sent:4,received:i===3?0:4}}},
+  analysis:{avg:[18,24,86,null,32,41][i],loss:i===3?100:0,quality:i===3?"bad":i===2?"warn":"good",
+    paths:i===3?{direct:{ms:null,loss:100,kind:"measured"},via:{ms:64,loss:0,kind:"estimated"}}:{}}});
+const fixture={source,sources:[source],names,cells:targets.map(cell),round:{id:"r1",created:Date.now()/1000},
+  summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},sync:{}};
+async function vps(action, body) {
+  if(action==="route-create") return {round:fixture.round.id};
+  return structuredClone(fixture);
+}
+`;
+const server = http.createServer((req, res) => {
+  if (req.url === "/route_matrix.js") {
+    res.setHeader("Content-Type", "text/javascript");
+    return res.end(fs.readFileSync("app/next/controller/route_matrix.js"));
+  }
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end(`<!doctype html><html lang="vi"><head><meta name="viewport" content="width=device-width, initial-scale=1">${style}</head>
+    <body><main>${nav}${panel}</main><script>${mock}</script><script src="/route_matrix.js"></script></body></html>`);
+});
+const delay = ms => new Promise(r => setTimeout(r, ms));
+async function main() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "wg-route-ui-"));
+  let browser, ws;
+  try {
+    await new Promise(r => server.listen(0, "127.0.0.1", r));
+    const exe = process.env.EDGE_PATH || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+    browser = spawn(exe, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+      "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {windowsHide:true,stdio:"ignore"});
+    let error; browser.on("error", e => { error=e; });
+    const portFile = path.join(profile, "DevToolsActivePort");
+    for (let i=0; i<150 && !fs.existsSync(portFile) && !error; i++) await delay(100);
+    if (error) throw error;
+    const port = fs.readFileSync(portFile, "utf8").split("\n")[0];
+    const tab = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {method:"PUT"})).json();
+    ws = new WebSocket(tab.webSocketDebuggerUrl);
+    await new Promise((r,j) => { ws.onopen=r; ws.onerror=j; });
+    let id=0; const pending=new Map();
+    ws.onmessage=e=>{const v=JSON.parse(e.data); if(pending.has(v.id)) {
+      const [r,j]=pending.get(v.id); pending.delete(v.id); v.error?j(v.error):r(v.result);
+    }};
+    const send=(method,params={})=>new Promise((r,j)=>{const n=++id;pending.set(n,[r,j]);ws.send(JSON.stringify({id:n,method,params}));});
+    const evaluate=async expression=>(await send("Runtime.evaluate",{expression,returnByValue:true})).result.value;
+    for (const width of [375, 1100]) {
+      await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width===375});
+      await send("Page.navigate",{url:`http://127.0.0.1:${server.address().port}/`});
+      await delay(900);
+      const result=await evaluate(`(()=>{
+        const e=id=>document.getElementById(id), g=e("routeTopology");
+        const before=[...g.querySelectorAll("circle[cx]")].map(n=>[n.getAttribute("cx"),n.getAttribute("cy")]);
+        fixture.cells[0].analysis.avg=19;
+        e("routeReduceMotion").checked=true; e("routeReduceMotion").dispatchEvent(new Event("change"));
+        [...e("routeResults").querySelectorAll("button")].find(b=>b.textContent.includes("Máy kho")).click();
+        const after=[...g.querySelectorAll("circle[cx]")].map(n=>[n.getAttribute("cx"),n.getAttribute("cy")]);
+        return {width:innerWidth,scroll:document.documentElement.scrollWidth, nodes:before.length,
+          stable:JSON.stringify(before)===JSON.stringify(after), labels:g.textContent,
+          detail:e("routeDetail").textContent, noMatrix:!document.getElementById("routeModeMatrix"),
+          menu:!!document.querySelector('nav a[href="/#routes"]')};
+      })()`);
+      if (result.width!==width || result.scroll>width || result.nodes!==7 || !result.stable ||
+          !result.labels.includes("18 ms") || !result.detail.includes("Trực tiếp") || !result.noMatrix || !result.menu)
+        throw Error("Route UI failed at "+width+" "+JSON.stringify(result));
+      console.log(width+"px OK, 7 nodes, stable positions");
+      if (width===1100 && process.argv[2]) {
+        await evaluate(`document.getElementById("routeReduceMotion").checked=false;
+          [...document.getElementById("routeResults").querySelectorAll("button")].find(b=>b.textContent.includes("Máy kho")).click(); true`);
+        const metrics=await send("Page.getLayoutMetrics");
+        const height=Math.min(2200,Math.ceil(metrics.cssContentSize.height));
+        const shot=await send("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
+          clip:{x:0,y:0,width,height,scale:1}});
+        fs.writeFileSync(process.argv[2],Buffer.from(shot.data,"base64"));
+      }
+    }
+  } finally {
+    if(ws) ws.close(); if(browser) browser.kill(); server.close(); await delay(600);
+    if(path.dirname(profile)===os.tmpdir() && path.basename(profile).startsWith("wg-route-ui-")) {
+      try { fs.rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}); } catch {}
+    }
+  }
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1;});

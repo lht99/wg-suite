@@ -1,6 +1,5 @@
 """Interpret measured paths without treating silent routers as proven packet loss."""
 from collections import Counter, defaultdict
-import ipaddress
 from math import ceil
 from statistics import mean
 
@@ -20,20 +19,6 @@ def metrics(result):
     quality = ('bad' if loss >= 50 or avg is not None and avg >= VERY_SLOW
                else 'warn' if loss or avg is None or avg >= 80 else 'good')
     return {'quality': quality, 'loss': loss, 'avg': avg}
-
-
-def hop_marks(result):
-    marks = []
-    for hop in ((result or {}).get('trace') or {}).get('hops', []):
-        times, sent = hop.get('ms') or [], hop.get('sent')
-        avg = round(mean(times), 1) if times else None
-        loss = round(100 * (sent - len(times)) / sent) if sent else None
-        note = ('Không trả lời ICMP' if not hop.get('ip') or not times else
-                'Chậm' if avg >= SLOW else 'Thiếu phản hồi' if loss else '')
-        quality = ('unknown' if not hop.get('ip') or not times else 'bad' if avg >= VERY_SLOW
-                   else 'warn' if avg >= SLOW or loss else 'good')
-        marks.append({'hop': hop['hop'], 'quality': quality, 'avg': avg, 'loss': loss, 'note': note})
-    return marks
 
 
 def comparison(current, previous):
@@ -120,36 +105,6 @@ def paths(cells, controller):
         m['paths'] = paths
 
 
-def private_hops(cells, network):
-    """Expose VPN hops and one Internet node; never return public hop addresses."""
-    for c in cells:
-        result = (c.get('last') or {}).get('result') or {}
-        trace = result.get('trace') or {}
-        shown, previous = [], None
-        for hop in trace.get('hops', []):
-            ip, times = hop.get('ip'), hop.get('ms') or []
-            try:
-                vpn = bool(ip and network and ipaddress.ip_address(ip) in network)
-            except ValueError:
-                vpn = False
-            avg = round(mean(times), 1) if times else None
-            delta = round(avg - previous[1], 1) if avg is not None and previous and previous[0] + 1 == hop['hop'] else None
-            entry = dict(hop, ip=ip if vpn else None, internet=bool(ip and not vpn), avg_ms=avg, delta_ms=delta)
-            if entry['internet'] and shown and shown[-1]['internet']:
-                shown[-1]['avg_ms'] = avg
-                shown[-1]['delta_ms'] = None
-            else:
-                shown.append(entry)
-            previous = (hop['hop'], avg) if avg is not None else None
-        if 'hops' in trace:
-            trace['hops'] = shown
-            ping = result.get('ping') or {}
-            if ping.get('sent') and not ping.get('received'):
-                last = next((h for h in reversed(shown) if h['ip'] and h['avg_ms'] is not None), None)
-                if last:
-                    last['last_reply'] = True
-
-
 def annotate(cells, controller, now, created):
     pairs = {(c['source'], c['target']): c for c in cells}
     def source_id(ip):
@@ -186,7 +141,7 @@ def annotate(cells, controller, now, created):
                     notes.append('Có dấu hiệu đường về lệch')
             if dst in INTERNET and not last.get('exit'):
                 notes.append('Chưa xác định nút ra')
-        cell['analysis'] = dict(m, notes=notes, hops=hop_marks(result),
+        cell['analysis'] = dict(m, notes=notes,
                                 comparison=comparison(result, cell.get('previous')))
         cell.pop('previous', None)
     return cells

@@ -13,9 +13,7 @@ import threading
 import time
 
 MAX_RESULT = 16384
-MAX_HOPS = 15
 INTERNET = ('1.1.1.1', '8.8.8.8')
-IP = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 MS = re.compile(r'([<]?\d+(?:[.,]\d+)?)\s*ms\b', re.I)
 
 
@@ -53,9 +51,9 @@ def verified(key, source, nonce, envelope, now=None):
 
 def job_ok(job):
     try:
-        if not isinstance(job, dict) or set(job) - {'mode'} != {'id', 'round', 'source', 'target', 'expires'}:
+        if not isinstance(job, dict) or set(job) != {'id', 'round', 'source', 'target', 'expires', 'mode'}:
             return False
-        if 'mode' in job and job['mode'] != 'ping':
+        if job['mode'] != 'ping':
             return False
         if not all(isinstance(job[k], str) and re.fullmatch(r'[a-f0-9]{32}', job[k]) for k in ('id', 'round')):
             return False
@@ -76,29 +74,7 @@ def parse_ping(text):
     return {'received': len(times), 'sent': 4, 'ms': times}
 
 
-def parse_trace(text, probes=1):
-    hops = []
-    for line in text.splitlines():
-        if '[LOCALHOST]' in line or 'pmtu' in line:
-            continue
-        match = re.match(r'^\s*(\d+)\s*(?:\??:|\s)', line)
-        if not match:
-            continue
-        number = int(match[1])
-        if not 1 <= number <= MAX_HOPS or any(h['hop'] == number for h in hops):
-            continue
-        ips = []
-        for candidate in IP.findall(line):
-            try:
-                ips.append(str(ipaddress.IPv4Address(candidate)))
-            except ValueError:
-                pass
-        times = [float(v.lstrip('<').replace(',', '.')) for v in MS.findall(line)][:3]
-        hops.append({'hop': number, 'ip': ips[0] if ips else None, 'ms': times, 'sent': probes})
-    return sorted(hops, key=lambda h: h['hop'])[:MAX_HOPS]
-
-
-def run(target, *, windows=None, which=shutil.which, execute=subprocess.run, ping_only=False):
+def run(target, *, windows=None, which=shutil.which, execute=subprocess.run):
     target = address(target)
     windows = os.name == 'nt' if windows is None else windows
 
@@ -118,23 +94,7 @@ def run(target, *, windows=None, which=shutil.which, execute=subprocess.run, pin
 
     ping_args = lambda _: ['-n', '4', '-w', '1000', target] if windows else ['-n', '-c', '4', '-W', '1', target]
     ping = command(['ping'], ping_args, 8, parse_ping)
-    if ping_only:
-        result = {'ping': ping}
-        path = path_route(target, windows=windows, which=which, execute=execute)
-        result.update(path)
-        if target in INTERNET:
-            result.update(as_exit(path))
-        return result
-    if windows:
-        trace = command(['tracert'], lambda _: ['-d', '-h', '15', '-w', '1000', target], 25,
-                        lambda t: {'hops': parse_trace(t, 3)})
-    else:
-        trace = command(['traceroute'], lambda _: ['-n', '-m', '15', '-q', '1', '-w', '1', target], 25,
-                        lambda t: {'hops': parse_trace(t)})
-        if trace['status'] == 'missing':
-            trace = command(['tracepath'], lambda _: ['-n', '-m', '15', target], 25,
-                            lambda t: {'hops': parse_trace(t)})
-    result = {'ping': ping, 'trace': trace}
+    result = {'ping': ping}
     path = path_route(target, windows=windows, which=which, execute=execute)
     result.update(path)
     if target in INTERNET:
@@ -223,7 +183,7 @@ def public_key(value):
 def result_ok(result):
     """Accept only bounded structured data, never command output."""
     try:
-        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'trace', 'exit_peer', 'exit_native', 'route_peer', 'route_native', 'handshake_age'} or 'ping' not in result:
+        if len(json.dumps(result, allow_nan=False).encode()) > MAX_RESULT or set(result) - {'ping', 'exit_peer', 'exit_native', 'route_peer', 'route_native', 'handshake_age'} or 'ping' not in result:
             return False
         if 'route_native' in result and (result['route_native'] is not True or result.get('route_peer')):
             return False
@@ -235,32 +195,16 @@ def result_ok(result):
             return False
         if result.get('exit_peer') is not None and not public_key(result['exit_peer']):
             return False
-        for name in ('ping', 'trace') if 'trace' in result else ('ping',):
-            part = result[name]
-            if part['status'] not in ('ok', 'failed', 'missing', 'timeout', 'error'):
-                return False
-            if set(part) - ({'status', 'received', 'sent', 'ms'} if name == 'ping' else {'status', 'hops'}):
-                return False
-        ping, trace = result['ping'], result.get('trace', {})
+        ping = result['ping']
+        if ping['status'] not in ('ok', 'failed', 'missing', 'timeout', 'error'):
+            return False
+        if set(ping) - {'status', 'received', 'sent', 'ms'}:
+            return False
         if 'ms' in ping:
             if ping['sent'] != 4 or type(ping['received']) is not int or ping['received'] != len(ping['ms']):
                 return False
             if not isinstance(ping['ms'], list) or len(ping['ms']) > 4 or not valid_times(ping['ms']):
                 return False
-        if 'hops' in trace:
-            if not isinstance(trace['hops'], list) or len(trace['hops']) > MAX_HOPS:
-                return False
-            seen = set()
-            for hop in trace['hops']:
-                if set(hop) - {'hop', 'ip', 'ms', 'sent'} or not {'hop', 'ip', 'ms'} <= set(hop) or type(hop['hop']) is not int or not 1 <= hop['hop'] <= MAX_HOPS:
-                    return False
-                if 'sent' in hop and (type(hop['sent']) is not int or not 1 <= hop['sent'] <= 3 or len(hop['ms']) > hop['sent']):
-                    return False
-                if hop['hop'] in seen or not isinstance(hop['ms'], list) or len(hop['ms']) > 3 or not valid_times(hop['ms']):
-                    return False
-                seen.add(hop['hop'])
-                if hop['ip'] is not None:
-                    ipaddress.IPv4Address(hop['ip'])
         return True
     except (ValueError, TypeError, KeyError, OverflowError):
         return False
@@ -282,8 +226,7 @@ class Worker:
         if not job:
             return False
         with self.lock:
-            limit = 4 if job.get('mode') == 'ping' else 1
-            if len(self.running) >= limit or job['id'] in self.running:
+            if len(self.running) >= 4 or job['id'] in self.running:
                 return False
             self.running.add(job['id'])
 
@@ -292,7 +235,7 @@ class Worker:
                 with self.lock:
                     result = self.cache.get(job['id'])
                 if result is None:
-                    result = run(job['target'], ping_only=True) if job.get('mode') == 'ping' else run(job['target'])
+                    result = run(job['target'])
                     with self.lock:
                         if len(self.cache) >= 32:
                             self.cache.pop(next(iter(self.cache)))

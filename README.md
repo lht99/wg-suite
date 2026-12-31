@@ -11,7 +11,7 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 ## Tính năng
 
 - **Thiết bị**: thêm bằng QR, file hoặc link có hạn; tạm khóa, hạn dùng, đổi IP, chẩn đoán.
-- **Chẩn đoán route**: đo Ping giữa các máy được cấp quyền, xem ma trận, sơ đồ theo máy nguồn và so sánh hai vòng gần nhất.
+- **Chẩn đoán route**: chọn máy nguồn để đo Ping các đích được cấp quyền và hai đích Internet trên sơ đồ.
 - **Nhiều gateway**: NAS và máy Windows đưa thiết bị vào mạng nhà và ra Internet, nối thẳng khi mạng cho phép.
 - **Quyền theo từng gateway**: sửa AllowedIPs và thấy ngay agent đang dùng gì.
 - **Tốc độ và lưu lượng trực tiếp**, kèm biểu đồ 30 ngày.
@@ -191,7 +191,7 @@ Trong tab **Cài đặt** của agent, mặc định tắt. Người dùng máy 
 | Đặt DDNS cho nhà | **Gateway → Đặt DDNS** |
 | QR dùng khi ở nhà | **Thiết bị → QR / config → Dùng ở đâu** |
 | Tìm lỗi kết nối của một máy | **Thiết bị → Khác → Chẩn đoán** |
-| Tìm điểm nghẽn giữa nhiều máy | **Chẩn đoán route → Tạo vòng đo toàn mạng**, hoặc chọn máy nguồn rồi bấm **Đo máy nguồn** |
+| Tìm điểm nghẽn | **Chẩn đoán route** → chọn máy nguồn → **Đo máy nguồn** |
 | Xem mất kết nối và đường sync | **Chẩn đoán route → Đường đồng bộ và nhật ký kết nối**. Relay chỉ dùng node được cấp quyền có trang web sẵn truy cập được qua VPN. |
 | Bật máy tính đang tắt (Wake-on-LAN) | **Thiết bị → Bật máy (WoL)** ở dòng của gateway |
 | Cho một dải mạng nằm sau một máy | **Thiết bị → Quyền**, sửa AllowedIPs |
@@ -220,7 +220,7 @@ Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta138.3` dùng image `beta138.3` và `beta`. Quy trình gắn tag `vbeta138.3` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản thử `beta138.4` dùng image `beta138.4` và `beta`. Quy trình gắn tag `vbeta138.4` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 

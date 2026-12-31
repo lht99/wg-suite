@@ -12,25 +12,14 @@ from settings import Invalid
 
 def create(form):
     try:
-        source = form.get('source', 'all')
-        if source == 'all':
-            return {'round': diag.create_round(ping_only=True)}
-        permissions = diag.inventory()
-        if source not in permissions:
-            raise ValueError('Máy nguồn không được cấp quyền.')
-        targets = permissions[source]
-        pairs = {(source, target) for target in targets}
-        # Measure both legs independently when a direct path is unhealthy.
-        if source != 'controller':
-            pairs.update(('controller', target) for target in targets if target in permissions['controller'])
-        return {'round': diag.create_round(pairs, permissions=permissions, fallback_source=source, ping_only=True)}
+        return {'round': diag.create_round(form.get('source'))}
     except ValueError as exc:
         raise Invalid(str(exc)) from None
 
 
 @lru_cache(maxsize=1)
 def source_options(bucket):
-    return sorted(diag.inventory(), key=lambda s: (s != 'controller', s))
+    return sorted(s for s in diag.inventory() if s != 'controller')
 
 
 @lru_cache(maxsize=4)
@@ -66,11 +55,16 @@ def names(needed=()):
     return labels, keys
 
 
-def view(_form):
-    data = diag.matrix()
+def view(form):
+    sources = source_options(int(time.time()) // 15)
+    source = form.get('source') or (sources[0] if sources else None)
+    if source is not None and source not in sources:
+        raise Invalid('Máy nguồn không được cấp quyền.')
+    data = diag.round_view(source) if source else {'round': None, 'cells': []}
     from modules import sync_relay
     data['sync'] = sync_relay.history()
-    data['sources'] = source_options(int(time.time()) // 15)
+    data['sources'] = sources
+    data['source'] = source
     needed = {key for c in data['cells'] if c.get('last')
               for key in (c['last']['result'].get('exit_peer'), c['last']['result'].get('route_peer')) if key}
     labels, keys = names(needed)
@@ -91,16 +85,8 @@ def view(_form):
         last['exit'] = exit_info
     route_analysis.annotate(data['cells'], controller, int(time.time()), (data.get('round') or {}).get('created', 0))
     route_analysis.paths(data['cells'], controller)
-    import ipaddress
-    import settings
-    try:
-        network = ipaddress.ip_interface(settings.read('settings.json')['address']).network
-    except (KeyError, TypeError, ValueError, OSError):
-        network = None
-    route_analysis.private_hops(data['cells'], network)
-    data['source_summaries'] = {s: route_analysis.summary([c for c in data['cells'] if c['source'] == s], controller)
-                                for s in data['sources']}
-    data['summary'] = route_analysis.summary(data['cells'], controller)
+    data['summary'] = route_analysis.summary([c for c in data['cells'] if c['source'] == source], controller)
+    data['cells'] = [c for c in data['cells'] if c['source'] == source]
     data['names'] = labels
     return data
 

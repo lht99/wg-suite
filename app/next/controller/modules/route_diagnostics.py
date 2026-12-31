@@ -2,6 +2,7 @@
 from contextlib import closing
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
+import ipaddress
 import secrets
 import sqlite3
 import threading
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS route_rounds (id TEXT PRIMARY KEY, created INTEGER, e
 CREATE TABLE IF NOT EXISTS route_capabilities (source TEXT PRIMARY KEY, owner TEXT);
 CREATE TABLE IF NOT EXISTS route_ping_capabilities (source TEXT PRIMARY KEY, owner TEXT, seen INTEGER);
 CREATE TABLE IF NOT EXISTS route_round_modes (round_id TEXT PRIMARY KEY, mode TEXT);
+CREATE TABLE IF NOT EXISTS route_round_sources (round_id TEXT PRIMARY KEY, source TEXT);
 CREATE TABLE IF NOT EXISTS route_snapshots (round_id TEXT PRIMARY KEY, body TEXT);
 CREATE TABLE IF NOT EXISTS route_jobs (
  id TEXT PRIMARY KEY, round_id TEXT, source TEXT, target TEXT, expires INTEGER, owner TEXT,
@@ -29,13 +31,26 @@ CREATE INDEX IF NOT EXISTS route_jobs_source ON route_jobs(source,state,expires)
 '''
 
 
+def vpn_address(value, network):
+    """Return a tunnel address only when it belongs to the Controller's current subnet."""
+    try:
+        address = route_probe.address(value)
+        return address if ipaddress.ip_address(address) in network else None
+    except (ValueError, TypeError):
+        return None
+
+
 def inventory():
     """Build permissions from the same exports used to configure each machine."""
     import peer_issue
     import settings
     from modules.gateway_manager import export_gateway
     from modules.agent_registration import _controller_wg_ip
-    controller = route_probe.address(_controller_wg_ip())
+    data = settings.read('settings.json')
+    network = ipaddress.ip_network(data['network'])
+    controller = vpn_address(_controller_wg_ip(), network)
+    if not controller:
+        raise ValueError('Địa chỉ Controller không thuộc dải VPN hiện tại.')
     with closing(db_readonly()) as con:
         gateways = con.execute("""SELECT g.wg_ip,g.role,g.public_key FROM gateways g
             JOIN wg_peer_registry r ON r.wg_ip=g.wg_ip AND r.public_key=g.public_key
@@ -48,22 +63,24 @@ def inventory():
     permissions = {'controller': set()}
     targets = {controller}
     for row in issued:
-        if row['public_key'] not in paused:
-            targets.add(route_probe.address(row['wg_ip']))
+        ip = vpn_address(row['wg_ip'], network)
+        if ip and row['public_key'] not in paused:
+            targets.add(ip)
     for ip, role, public in gateways:
-        if public in paused:
+        if public in paused or not vpn_address(ip, network):
             continue
         targets.add(route_probe.address(ip))
         if role not in ('gateway', 'dual') and caps.get(ip) != public:
             continue
         peers = export_gateway(ip)['peers']
-        permissions[ip] = {controller, *(route_probe.address(p['wg_ip']) for p in peers)}
-    data = settings.read('settings.json')
+        permissions[ip] = {controller, *(target for p in peers if (target := vpn_address(p['wg_ip'], network)))}
     for row in issued:
-        if row['kind'] != 'client' or row['public_key'] not in clients or row['public_key'] in paused:
+        if (row['kind'] != 'client' or row['public_key'] not in clients or row['public_key'] in paused
+                or not vpn_address(row['wg_ip'], network)):
             continue
         config = peer_issue.for_machine(data, row['wg_ip'], row['public_key'])
-        permissions[row['wg_ip']] = {controller, *(route_probe.address(p['wg_ip']) for p in config['peers'])}
+        permissions[row['wg_ip']] = {controller, *(target for p in config['peers']
+                                                   if (target := vpn_address(p['wg_ip'], network)))}
     permissions['controller'] = targets
     for source, allowed in permissions.items():
         allowed.discard(controller if source == 'controller' else source)
@@ -142,95 +159,79 @@ def owner_for(source):
         return next((r['public_key'] for r in peer_issue.rows(con) if r['wg_ip'] == source), None)
 
 
-def create_round(selections=None, *, permissions=None, now=None, local=True, fallback_source=None, ping_only=False):
-    """Snapshot allowed pairs. Selections may narrow the snapshot."""
+def create_round(source, *, permissions=None, now=None, local=True):
+    """Snapshot one peer's authorized destinations and conditional Controller checks."""
     now = int(time.time() if now is None else now)
     permissions = inventory() if permissions is None else permissions
-    pairs = {(s, t) for s, targets in permissions.items() for t in targets}
-    if selections is not None:
-        selected = set(selections)
-        if not selected <= pairs:
-            raise ValueError('Đích không được cấp quyền.')
-        pairs = selected
-    if not pairs or len(pairs) > MAX_CELLS:
+    if source == 'controller' or source not in permissions:
+        raise ValueError('Máy nguồn không được cấp quyền.')
+    targets = set(permissions[source])
+    if not targets or len(targets) * 2 > MAX_CELLS:
         raise ValueError('Số phép đo vượt giới hạn hoặc không có đích.')
-    for source, target in pairs:
-        if source != 'controller':
-            route_probe.address(source)
+    route_probe.address(source)
+    for target in targets:
         route_probe.address(target)
-    owners = {s: owner_for(s) for s, _ in pairs}
-    if not all(owners.values()):
+    fallback = targets & set(permissions.get('controller', ()))
+    owner = owner_for(source)
+    if not owner:
         raise ValueError('Không tìm thấy máy được cấp quyền.')
     rid, expiry = secrets.token_hex(16), now + 900
     with closing(db()) as con, con:
         con.executescript(SCHEMA)
-        caps = dict(con.execute('SELECT source,owner FROM route_capabilities'))
-        if ping_only:
-            caps = dict(con.execute('SELECT source,owner FROM route_ping_capabilities'))
-        supported = {s for s, owner in owners.items() if s == 'controller' or caps.get(s) == owner}
-        snapshot = [{'source': s, 'target': t, 'supported': s in supported} for s, t in sorted(pairs)]
+        caps = dict(con.execute('SELECT source,owner FROM route_ping_capabilities'))
+        supported = caps.get(source) == owner
+        pairs = [(source, target, supported) for target in sorted(targets)]
+        pairs += [('controller', target, True) for target in sorted(fallback)] if supported else []
+        snapshot = [{'source': s, 'target': t, 'supported': ok} for s, t, ok in pairs]
         con.execute('DELETE FROM route_snapshots WHERE round_id IN (SELECT id FROM route_rounds WHERE expires < ?)', (now - 86400,))
         con.execute('DELETE FROM route_jobs WHERE expires < ?', (now - 86400,))
         con.execute('DELETE FROM route_rounds WHERE expires < ?', (now - 86400,))
         con.execute('DELETE FROM route_round_modes WHERE round_id NOT IN (SELECT id FROM route_rounds)')
+        con.execute('DELETE FROM route_round_sources WHERE round_id NOT IN (SELECT id FROM route_rounds)')
+        con.execute("UPDATE route_jobs SET state='skipped' WHERE round_id IN (SELECT round_id FROM route_round_sources WHERE source=?) AND state IN ('queued','leased','conditional')", (source,))
         con.execute('INSERT INTO route_rounds VALUES(?,?,?)', (rid, now, expiry))
-        if ping_only:
-            con.execute('INSERT INTO route_round_modes VALUES(?,?)', (rid, 'ping'))
-            con.execute("UPDATE route_jobs SET state='skipped' WHERE round_id<>? AND state IN ('queued','leased','conditional')", (rid,))
+        con.execute('INSERT INTO route_round_modes VALUES(?,?)', (rid, 'ping'))
+        con.execute('INSERT INTO route_round_sources VALUES(?,?)', (rid, source))
         con.execute('INSERT INTO route_snapshots VALUES(?,?)', (rid, json.dumps(snapshot)))
-        con.executemany('INSERT INTO route_jobs(id,round_id,source,target,expires,state,owner) VALUES(?,?,?,?,?,?,?)',
-                        [(secrets.token_hex(16), rid, s, t, expiry, 'queued', owners[s])
-                         for s, t in sorted(pairs) if s in supported])
-        if fallback_source and fallback_source != 'controller' and fallback_source in supported:
-            con.execute("""UPDATE route_jobs SET state='conditional' WHERE round_id=? AND source='controller'
-                AND target IN (SELECT target FROM route_jobs WHERE round_id=? AND source=?)""",
-                        (rid, rid, fallback_source))
-    if local and any(s == 'controller' for s, _ in pairs):
+        jobs = [(secrets.token_hex(16), rid, source, t, expiry, 'queued', owner) for t in sorted(targets)] if supported else []
+        jobs += [(secrets.token_hex(16), rid, 'controller', t, expiry, 'conditional', 'controller') for t in sorted(fallback)] if supported else []
+        con.executemany('INSERT INTO route_jobs(id,round_id,source,target,expires,state,owner) VALUES(?,?,?,?,?,?,?)', jobs)
+    if local and supported and fallback:
         threading.Thread(target=run_local, daemon=True).start()
     return rid
 
 
-def matrix(now=None):
-    """Latest round and the last completed measurement for each permitted pair."""
+def round_view(source, now=None):
+    """Return only the selected peer's latest round and its fallback measurements."""
     now = int(time.time() if now is None else now)
+    empty = {'round': None, 'cells': []}
     with closing(db_readonly()) as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_snapshots'").fetchone():
-            return {'round': None, 'cells': []}
-        row = con.execute('''SELECT r.id,r.created,r.expires,s.body FROM route_rounds r
-            JOIN route_snapshots s ON s.round_id=r.id ORDER BY r.created DESC,r.rowid DESC LIMIT 1''').fetchone()
-        if not row:
-            return {'round': None, 'cells': []}
-        rid, created, expires, body = row
-        before = con.execute('''SELECT r.id,r.created FROM route_rounds r JOIN route_snapshots s ON s.round_id=r.id
-            WHERE r.id<>? ORDER BY r.created DESC,r.rowid DESC LIMIT 1''', (rid,)).fetchone()
-        previous = {}
-        if before:
-            previous = {(s, t): json.loads(result) for s, t, result in con.execute(
-                "SELECT source,target,result FROM route_jobs WHERE round_id=? AND state='done'", (before[0],))}
-        jobs = {(s, t): (state, at) for s, t, state, at in con.execute(
-            'SELECT source,target,state,dispatched FROM route_jobs WHERE round_id=?', (rid,))}
-        ping_round = _mode(con, rid) == 'ping'
-        seen = dict(con.execute('SELECT source,seen FROM route_ping_capabilities')) if ping_round else {}
-        latest, current = {}, {}
-        for s, t, result, at, round_id in con.execute('''SELECT source,target,result,dispatched,round_id FROM route_jobs
-                WHERE state='done' ORDER BY dispatched DESC,rowid DESC'''):
-            if (s, t) not in latest or round_id == rid:
-                item = {'result': json.loads(result), 'at': at, 'round': round_id}
-                latest.setdefault((s, t), item)
-                if round_id == rid:
-                    current[s, t] = item
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_sources'").fetchone():
+            return empty
+        rows = con.execute('''SELECT r.id,r.created,r.expires,s.body FROM route_rounds r
+            JOIN route_snapshots s ON s.round_id=r.id JOIN route_round_sources p ON p.round_id=r.id
+            WHERE p.source=? ORDER BY r.created DESC,r.rowid DESC LIMIT 2''', (source,)).fetchall()
+        if not rows:
+            return empty
+        rid, created, expires, body = rows[0]
+        before = rows[1] if len(rows) > 1 else None
+        previous = {(s, t): json.loads(r) for s, t, r in con.execute(
+            "SELECT source,target,result FROM route_jobs WHERE round_id=? AND state='done'", (before[0],))} if before else {}
+        jobs = {(s, t): (state, at, result) for s, t, state, at, result in con.execute(
+            'SELECT source,target,state,dispatched,result FROM route_jobs WHERE round_id=?', (rid,))}
+        seen = con.execute('SELECT seen FROM route_ping_capabilities WHERE source=?', (source,)).fetchone()
         cells = json.loads(body)
         for cell in cells:
             pair = cell['source'], cell['target']
-            state = jobs.get(pair, ('queued', 0))[0]
-            cell['state'] = ('unsupported' if not cell['supported'] or state == 'unsupported' else 'skipped' if state == 'skipped'
+            state, at, result = jobs.get(pair, ('queued', 0, None))
+            cell['state'] = ('unsupported' if not cell['supported'] or pair[0] == source and not seen else 'skipped' if state == 'skipped'
                              else 'expired' if state != 'done' and now >= expires
-                             else 'offline' if ping_round and state != 'done' and pair[0] != 'controller' and seen.get(pair[0], 0) < now - 90
-                             else 'running' if state == 'leased' and now - jobs[pair][1] < LEASE
+                             else 'offline' if pair[0] == source and state != 'done' and (not seen or seen[0] < now - 90)
+                             else 'running' if state == 'leased' and now - at < LEASE
                              else 'pending' if state != 'done' else 'done')
-            cell['started'] = jobs.get(pair, ('', 0))[1]
-            cell['last'] = current.get(pair) or latest.get(pair)
-            cell['previous'] = previous.get(pair) if cell['state'] == 'done' else None
+            cell['started'] = at
+            cell['last'] = {'result': json.loads(result), 'at': at, 'round': rid} if result and state == 'done' else None
+            cell['previous'] = previous.get(pair) if state == 'done' else None
         return {'round': {'id': rid, 'created': created, 'expires': expires},
                 'previous_round': {'id': before[0], 'created': before[1]} if before else None, 'cells': cells}
 
@@ -243,23 +244,19 @@ def _mode(con, rid):
 
 
 def eligible(con, source, now, owner, ping=False):
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():
+    if not ping or not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_sources'").fetchone():
         return None
-    if con.execute("SELECT count(*) FROM route_jobs WHERE state='leased' AND dispatched > ?", (now - LEASE,)).fetchone()[0] >= PARALLEL:
+    if con.execute("SELECT count(*) FROM route_jobs WHERE state='leased' AND dispatched>? AND round_id IN (SELECT round_id FROM route_round_sources)", (now - LEASE,)).fetchone()[0] >= PARALLEL:
         return None
-    legacy = '' if ping or not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_round_modes'").fetchone() else (
-        ' AND round_id NOT IN (SELECT round_id FROM route_round_modes)')
     row = con.execute("""SELECT id,round_id,source,target,expires FROM route_jobs
         WHERE source=? AND owner=? AND expires>? AND (state='queued' OR (state='leased' AND dispatched<=?))
-        """ + legacy + ' ORDER BY rowid LIMIT 1', (source, owner, now, now - LEASE)).fetchone()
+        AND round_id IN (SELECT round_id FROM route_round_sources) ORDER BY rowid LIMIT 1""",
+                      (source, owner, now, now - LEASE)).fetchone()
     if not row:
         return None
-    parallel = SOURCE_PARALLEL if _mode(con, row[1]) == 'ping' else 1
-    leased = con.execute("SELECT count(*) FROM route_jobs WHERE source=? AND state='leased' AND dispatched>?",
-                         (source, now - LEASE)).fetchone()[0]
-    recent = con.execute('SELECT count(*) FROM route_jobs WHERE source=? AND dispatched>?',
-                         (source, now - GAP)).fetchone()[0]
-    return row if leased < parallel and recent < parallel else None
+    leased = con.execute("SELECT count(*) FROM route_jobs WHERE source=? AND state='leased' AND dispatched>? AND round_id IN (SELECT round_id FROM route_round_sources)", (source, now - LEASE)).fetchone()[0]
+    recent = con.execute('SELECT count(*) FROM route_jobs WHERE source=? AND dispatched>? AND round_id IN (SELECT round_id FROM route_round_sources)', (source, now - GAP)).fetchone()[0]
+    return row if leased < SOURCE_PARALLEL and recent < SOURCE_PARALLEL else None
 
 
 def pending(source, now=None, connect=None, owner=None, ping=False):
@@ -297,7 +294,7 @@ def record(source, job, result, now=None, owner=None):
         if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_jobs'").fetchone():
             return False
         mode = _mode(con, job['round'])
-        if job.get('mode') != mode or (mode == 'ping' and 'trace' in result) or (not mode and 'trace' not in result):
+        if mode != 'ping' or job.get('mode') != mode:
             return False
         cur = con.execute("""UPDATE route_jobs SET state='done',result=?
             WHERE id=? AND round_id=? AND source=? AND target=? AND expires=? AND owner=?
@@ -313,7 +310,7 @@ def record(source, job, result, now=None, owner=None):
 
 
 def _local_job(job):
-    result = route_probe.run(job['target'], ping_only=True) if job.get('mode') == 'ping' else route_probe.run(job['target'])
+    result = route_probe.run(job['target'])
     record('controller', job, result)
 
 
@@ -337,7 +334,7 @@ def run_local():
             if running:
                 wait(running, timeout=.25, return_when=FIRST_COMPLETED)
             else:
-                time.sleep(.25)
+                time.sleep(1)
 
 
 def results(rid):

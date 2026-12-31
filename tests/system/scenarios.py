@@ -791,29 +791,29 @@ def route_diagnostics(folder, windows):
 
         def supported():
             with closing(sqlite3.connect(database(s))) as con:
-                if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_capabilities'").fetchone():
+                if not con.execute("SELECT 1 FROM sqlite_master WHERE name='route_ping_capabilities'").fetchone():
                     return False
-                return con.execute('SELECT 1 FROM route_capabilities WHERE source=?', (gateway.ip,)).fetchone()
+                return con.execute('SELECT 1 FROM route_ping_capabilities WHERE source=?', (gateway.ip,)).fetchone()
 
         wait(supported, what='gateway khai hỗ trợ chẩn đoán')
-        rid = s.vps('/api/route-create', {})['round']
+        rid = s.vps('/api/route-create', {'source': gateway.ip})['round']
 
         def measured():
-            view = s.vps('/api/route-view', {})
+            view = s.vps('/api/route-view', {'source': gateway.ip})
             assert view['round']['id'] == rid
             cells = {(c['source'], c['target']): c for c in view['cells']}
             controller = NETWORK + '.1'
-            for pair in (('controller', gateway.ip), (gateway.ip, controller)):
-                cell = cells[pair]
+            for target in (controller, '1.1.1.1', '8.8.8.8'):
+                cell = cells[(gateway.ip, target)]
                 assert cell['state'] == 'done', cell['state']
                 assert cell['analysis']['loss'] == 0, cell['analysis']
-                assert 'trace' not in cell['last']['result'], 'Vòng mới chỉ đo ping'
-            assert not any(source in (lan['wg_ip'], store['wg_ip']) for source, _ in cells)
+            assert all(source == gateway.ip for source, _ in cells)
+            assert lan['wg_ip'] not in view['sources'] and store['wg_ip'] not in view['sources']
             return True
 
-        wait(measured, 90, 'đo hai chiều qua đồng bộ có chữ ký')
+        wait(measured, 90, 'đo từ gateway qua đồng bộ có chữ ký')
         assert 'Chẩn đoán route' in s.vps('/')
-        s.said('chẩn đoán: hai chiều có kết quả, thiết bị thuần chỉ là đích, yêu cầu chưa đăng nhập bị từ chối')
+        s.said('chẩn đoán: một nguồn có kết quả, hai đích Internet, yêu cầu chưa đăng nhập bị từ chối')
     finally:
         s.close()
 

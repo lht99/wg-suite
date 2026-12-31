@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta138.4
+
+- Chỉ đo Ping từ máy nguồn được chọn tới các đích được cấp quyền trong dải VPN hiện tại và hai đích Internet. Bỏ đo toàn mạng và Tracert.
+- Sơ đồ giữ vị trí nút trong vòng đo, hiện độ trễ hoặc mất gói trên cạnh. Chi tiết đường đi chỉ hiện khi bấm cạnh. Giữ tín hiệu theo lượt đo và tùy chọn giảm chuyển động.
+- **Chưa kiểm chứng trên mạng WireGuard thật.** Xem checklist và cách quay lui trong TESTING.md.
+
 ## beta138.3
 
 - Chẩn đoán mới chỉ đo Ping. Sơ đồ theo máy nguồn và ma trận hiện độ trễ, mất gói, trạng thái từng cặp và tín hiệu theo lượt đo. Có tùy chọn giảm chuyển động.

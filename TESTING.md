@@ -45,24 +45,24 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - Vé relay có hiệu lực tối đa 120 giây. Sau khi thu hồi quyền, Controller ngừng cấp vé mới. Khung bên trong vẫn cần xác thực riêng tại Controller.
 - Đối chiếu đường và thời gian ở Controller với trang agent. Độ trễ sync hiển thị là thời gian mở kết nối TCP tới chặng đầu. Kiểm tra mất cả hai đường, chuyển relay, nối lại và màn hình 375 px. Chưa kiểm chứng trên WireGuard thật.
 
-- `tests/next/controller/test_route_diagnostics.py` thử giao việc hai chiều, quyền, chữ ký, máy cũ, hết hạn, đường relay, đường về lệch và so sánh vòng.
+- `tests/next/controller/test_route_diagnostics.py` thử giao việc theo máy nguồn, quyền, chữ ký, máy cũ, hết hạn và đường qua Controller.
 - `tests/next/agent/test_route_probe.py` thử lệnh Windows/Linux, thiếu lệnh, đọc route và bắt tay. `tests/next/agent/test_client_failover.py` thử chuyển Internet qua Controller.
-- Mở **Chẩn đoán route** ở màn hình 375 px. Kiểm tra menu, cuộn ma trận và sơ đồ, chọn cạnh và xem độ trễ, mất gói.
-- Bấm **Tạo vòng đo toàn mạng**, rồi chọn máy nguồn và bấm **Đo máy nguồn**. Kiểm tra chấm sáng theo lượt đo thật, dấu đỏ khi mất gói và tùy chọn giảm chuyển động.
+- Mở **Chẩn đoán route** ở màn hình 375 px và desktop. Kiểm tra menu, sơ đồ, chọn cạnh và xem độ trễ, mất gói.
+- Chọn máy nguồn rồi bấm **Đo máy nguồn**. Kiểm tra vị trí nút ổn định, chấm sáng theo lượt đo thật, dấu đỏ khi mất gói và tùy chọn giảm chuyển động.
 - Vòng mới chỉ chạy Ping. Thử agent cũ, máy mất kết nối, đường trực tiếp và ước lượng qua Controller. Cần thử riêng trên mạng WireGuard thật, gồm relay và chuyển Internet qua VPS.
 - Mỗi nguồn đo tối đa 4 đích cùng lúc, toàn hệ thống tối đa 8 việc. Test kiểm tra giới hạn và chỉ ghi thời điểm hỗ trợ lại sau 30 giây. Agent beta138.2 cần nâng để nhận vòng Ping mới.
 
-### Checklist beta138.3 trên mạng thật
+### Checklist beta138.4 trên mạng thật
 
 - Kiểm tra `tests/next/agent/test_auto_update.py` cho beta → beta, chính thức → chính thức và chặn chính thức tự lên beta.
 
-Thống kê lấy trung bình theo từng cặp đã đo. p95 dùng thứ hạng gần nhất của độ trễ trung bình từng cặp. Máy nghi nghẽn được ước tính từ các cạnh liên quan, cần đối chiếu trên mạng thật.
+Thống kê lấy trung bình theo các đích của máy nguồn. p95 dùng thứ hạng gần nhất của độ trễ trung bình từng đích.
 
 - [ ] Dùng máy thử riêng. Sao lưu dữ liệu Controller, cấu hình và dữ liệu từng agent bằng cách có sẵn. Giữ image và bộ cài 137, bảo vệ bản sao lưu như dữ liệu bí mật.
 - [ ] Nâng Controller trước, giữ một agent 137 và một agent beta. Kiểm tra đồng bộ cũ, quyền và trạng thái chưa hỗ trợ.
 - [ ] Đo hai chiều qua đường trực tiếp, qua Controller và hai đích Internet. Đối chiếu nút ra thực tế và số liệu Ping với phép đo độc lập. Phân biệt số đo và ước lượng.
 - [ ] Thử đường trực tiếp bị gián đoạn, relay chậm, đường về lệch, agent offline và đích ngoài quyền. Kiểm tra không đổi route hay tường lửa do phép đo.
-- [ ] Kiểm tra p95, mất gói, màu cạnh, bộ lọc, so sánh hai vòng, menu và màn hình 375 px. Kiểm tra tín hiệu theo lượt đo và tùy chọn giảm chuyển động.
+- [ ] Kiểm tra p95, mất gói, màu cạnh, menu và màn hình 375 px. Kiểm tra tín hiệu theo lượt đo và tùy chọn giảm chuyển động.
 - [ ] Nếu có lỗi, dừng tạo vòng đo. Quay agent thử về 137 bằng bộ cài/image 137 đã giữ, rồi quay Controller về image 137 với thư mục dữ liệu cũ. Kiểm tra đồng bộ và quyền. Các bảng chẩn đoán được thêm riêng. Chỉ phục hồi bản sao lưu nếu cần, sau khi giữ bản dữ liệu hiện tại và xem xét thay đổi phát sinh.
 
 Failover Internet qua VPS (bản 129) không có kịch bản cả-hệ-thống vì WireGuard giả không dựng được punch thật. Logic quyết định (chuyển khi mất đường trực tiếp, quay lại khi có handshake mới, gateway offline hẳn không nhảy vòng, chỉ khi được cấp quyền, đổi exit thủ công lúc đang failover) thử ở `tests/next/agent/test_client_failover.py`; cờ quyền trong cấu hình client ở `tests/next/controller/test_peer_issue.py`. **Chưa kiểm trên CGNAT/symmetric NAT thật.**

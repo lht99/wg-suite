@@ -13,11 +13,30 @@ import route_probe as probe
 
 
 class ProbeTests(unittest.TestCase):
+    def test_slow_target_does_not_block_other_results(self):
+        worker = probe.Worker()
+        release, quick = threading.Event(), threading.Event()
+        def run(target):
+            if target == '10.8.0.2':
+                release.wait(5)
+            return {'ping': {}}
+        def send(job, result):
+            if job['id'] == 'fast':
+                quick.set()
+        with patch.object(probe, 'verified', side_effect=lambda k, s, n, envelope: envelope), \
+                patch.object(probe, 'run', side_effect=run):
+            try:
+                for name, target in (('slow', '10.8.0.2'), ('fast', '10.8.0.3')):
+                    job = {'id': name, 'target': target, 'mode': 'ping', 'expires': 1e12}
+                    self.assertTrue(worker.accept(job, '', '', '', send))
+                self.assertTrue(quick.wait(2))
+            finally:
+                release.set()
+
     def test_ping_worker_runs_at_most_four_distinct_jobs(self):
         worker, release, finished = probe.Worker(), threading.Event(), threading.Event()
         sent = []
-        def run(target, *, ping_only):
-            self.assertTrue(ping_only)
+        def run(target):
             release.wait(5)
             return {'ping': {}}
         def send(job, result):
@@ -36,16 +55,16 @@ class ProbeTests(unittest.TestCase):
                 release.set()
             self.assertTrue(finished.wait(5))
 
-    def test_ping_only_never_runs_trace(self):
+    def test_ping_commands_only(self):
         for windows in (False, True):
             commands = []
             def execute(args, **kwargs):
                 commands.append(args[0])
                 return SimpleNamespace(stdout=b'Reply time=12ms TTL=64', returncode=0)
-            result = probe.run('10.8.0.4', windows=windows, ping_only=True,
+            result = probe.run('10.8.0.4', windows=windows,
                                which=lambda name: name if name == 'ping' else None, execute=execute)
             self.assertEqual(commands, ['ping'])
-            self.assertNotIn('trace', result)
+            self.assertEqual(set(result), {'ping'})
             self.assertTrue(probe.result_ok(result))
     def test_exit_uses_live_route_and_longest_prefix(self):
         key = base64.b64encode(b'a' * 32).decode()
@@ -70,32 +89,26 @@ class ProbeTests(unittest.TestCase):
             calls = []
             def execute(args, **kwargs):
                 calls.append((args, kwargs))
-                text = b'Reply time=12ms TTL=64' if len(calls) == 1 else b'  1  12 ms  10.8.0.1'
+                text = b'Reply time=12ms TTL=64' if len(calls) == 1 else b''
                 return SimpleNamespace(stdout=text, returncode=0)
             result = probe.run('10.8.0.4', windows=windows, which=lambda name: name, execute=execute)
             self.assertEqual(result['ping']['received'], 1)
-            self.assertEqual(result['trace']['hops'][0]['ip'], '10.8.0.1')
             self.assertIn('4', calls[0][0])
-            self.assertIn('15', calls[1][0])
+            self.assertEqual(calls[0][0][0], 'ping')
             self.assertTrue(all(not kw.get('shell') for _, kw in calls))
             self.assertTrue(probe.result_ok(result))
 
-    def test_missing_timeout_and_tracepath(self):
+    def test_missing_and_timeout(self):
         result = probe.run('10.8.0.4', windows=False, which=lambda _: None)
         self.assertEqual(result['ping']['status'], 'missing')
-        self.assertEqual(result['trace']['status'], 'missing')
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired('probe', 1)
         result = probe.run('10.8.0.4', windows=True, which=lambda name: name, execute=timeout)
-        self.assertEqual(result['trace']['status'], 'timeout')
-        result = probe.run('10.8.0.4', windows=False,
-            which=lambda name: name if name == 'tracepath' else None,
-            execute=lambda *a, **kw: SimpleNamespace(stdout=b' 1: 10.8.0.1 0.3ms', returncode=0))
-        self.assertEqual(result['trace']['hops'][0]['hop'], 1)
+        self.assertEqual(result['ping']['status'], 'timeout')
 
     def test_rejects_commands_and_oversized_results(self):
         with self.assertRaises(ValueError):
             probe.run('10.8.0.4; anything')
-        result = {'ping': {'status': 'ok', 'sent': 4, 'received': 5, 'ms': [1] * 5},
-                  'trace': {'status': 'missing'}}
+        result = {'ping': {'status': 'ok', 'sent': 4, 'received': 5, 'ms': [1] * 5}}
         self.assertFalse(probe.result_ok(result))
+        self.assertFalse(probe.result_ok({'ping': {'status': 'ok'}, 'extra': {}}))

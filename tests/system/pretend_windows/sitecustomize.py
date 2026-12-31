@@ -46,7 +46,7 @@ def service(words):
 def run(command, **options):
     words = [str(w) for w in command]
     name = os.path.basename(words[0]).lower()
-    if name in ('ping', 'tracert', 'traceroute', 'tracepath'):
+    if name == 'ping':
         return pretend.run([name, *words[1:]], **options)
     if name == 'wg.exe':
         options.pop('creationflags', None)
