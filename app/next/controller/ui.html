@@ -26,7 +26,7 @@
     .routeStats strong,.routeStats small{display:block}.routeStats small{color:#aab9ce}
     .routeResults{display:flex;flex-wrap:wrap;gap:6px}.routeResults button{overflow-wrap:anywhere;max-width:100%}
     .routeSignal{pointer-events:none;filter:drop-shadow(0 0 4px #fff)}
-    @media(prefers-reduced-motion:no-preference){#routeTopology .topoVisible{transition:stroke .25s ease}}
+    #routeTopology .topoVisible{transition:stroke .25s ease}
     .row[hidden]{display:none}
     .routePulse{animation:routePulse 1s ease-out 1}
     .routeArrived{animation:routeArrived 1s ease-out 1}
@@ -35,7 +35,6 @@
     .syncDot{display:block;width:8px;height:8px;border-radius:50%;background:#63c79b;animation:syncTravel 1s ease-out 1}
     @keyframes syncTravel{to{transform:translateX(62px);opacity:0}}
     @keyframes routePulse{50%{stroke:#fff;stroke-width:8}}
-    @media(prefers-reduced-motion:reduce){.routeSignal{display:none}.routePulse{animation:none}}
   </style>
   <style>
     main{padding:18px 14px}h2{font-size:16px;margin:0 0 10px}.panel{padding:13px;margin:10px 0;border-radius:10px}
@@ -70,7 +69,6 @@
     .presenceTraffic{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 0;background:#64748b}
     .presenceTraffic.active{background:#38bdf8;box-shadow:0 0 8px #38bdf8;filter:brightness(var(--traffic-light,1));animation:presencePulse var(--traffic-period,2s) ease-in-out infinite}
     @keyframes presencePulse{0%,100%{opacity:.55}50%{opacity:1}}
-    @media(prefers-reduced-motion:reduce){.presenceTraffic.active{animation:none}}
     .tabs{display:flex;gap:4px;border-bottom:1px solid #314158;margin-top:12px;overflow-x:auto}
     .tabs a{color:#aab9ce;text-decoration:none;padding:9px 12px;white-space:nowrap;border-bottom:2px solid transparent}
     .tabs a[aria-current]{color:#fff;border-color:#60a5fa}.enrollBanner{display:block;background:#5c4215;color:#ffe2b3;border-radius:9px;padding:11px 14px;margin:12px 0 0}#navEnroll:not(:empty),#navIssues:not(:empty){background:#7a4d12;color:#ffe2b3;border-radius:9px;padding:1px 7px;font-size:12px}
@@ -122,7 +120,6 @@
     <p>Chọn máy nguồn để đo các đích được cấp quyền và hai đích Internet.</p>
     <div class="row"><label for="routeOrigin">Máy nguồn</label><select id="routeOrigin"></select>
       <button id="routeSourceCreate" type="button" disabled>Đo máy nguồn</button></div>
-    <label><input type="checkbox" id="routeReduceMotion"> Giảm chuyển động</label>
     <p id="routeStatus" class="muted" role="status" aria-live="polite"></p>
     <div id="routeStats" class="routeStats" aria-label="Thống kê máy nguồn"></div>
     <h3>Sơ đồ máy nguồn</h3>

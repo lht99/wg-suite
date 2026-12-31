@@ -104,7 +104,7 @@
         p("Chọn máy nguồn, nhập IP VPN được phép hoặc IP công khai rồi bấm **Trace**. Dấu * là chặng không trả lời. Trace chạy riêng tối đa 20 chặng."),
         p("Mở **Thiết bị** để xem IP công khai mới nhất và thời gian bắt tay. Gateway đo Ping từng thiết bị mỗi 10 giây. Khi rời tab, trang ngừng yêu cầu đo mới."),
         p("Máy nguồn đo tối đa 12 đích song song. Khi **Đang ping**, số ms là phản hồi đầu tiên. Sau 4 lần thử, cạnh hiện trung bình hoặc 100% nếu không nhận được gói nào."),
-        p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Có thể bật **Giảm chuyển động**. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
+        p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
         p("Sơ đồ hiện Ping trung bình hoặc mất gói trên từng cạnh. Xanh là tốt, vàng là chậm hoặc chưa rõ, đỏ là mất gói nhiều. Bấm cạnh để xem đường trực tiếp và đường qua Controller."),
         p("Nút ra Internet được suy ra từ route đã đo trong cùng vòng. Khi thiếu dữ liệu, trang hiện **Chưa xác định**."),
         p("Phần **Đường đồng bộ và nhật ký kết nối** cho biết đường tới Controller, lần thành công và lúc mất hoặc nối lại. Độ trễ sync là thời gian mở kết nối tới chặng đầu."),
@@ -143,7 +143,7 @@
         p("Router không thêm được bản ghi DNS: ở cửa sổ QR, chọn **Dùng ở đâu** → **Trong nhà** rồi quét thành một tunnel thứ hai. Laptop Windows có agent thì tự đổi đường, không cần làm gì."),
         p("Có nhiều gateway thì mã QR dày, khó quét. Ở cửa sổ QR, mở **Chọn gateway cho mã QR này**, chỉ đánh dấu vài gateway cần dùng rồi bấm **Tạo lại mã QR**. Quyền của thiết bị không đổi."),
         h("Laptop Windows tự nhận thay đổi"), p("Muốn khỏi quét lại mỗi khi sửa, cài laptop ở chế độ client:"),
-        steps("Mục **Gateway** → chọn loại gói chỉ làm client → **Tạo gói Windows**.", "Chạy `Install.cmd` trên laptop bằng quyền Administrator, mở trang agent, chọn **Chỉ làm client** rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt. Từ đó laptop tự đổi theo mỗi khi bạn sửa."), p("Khi laptop đi Internet qua một gateway sau NAT, bật **Tự chuyển Internet qua VPS** trong phần sửa thiết bị (nên bật): mất punch trực tiếp thì laptop tự đưa Internet tạm qua VPS rồi tự quay lại khi kết nối hồi phục. Để biết đường còn sống, client tự mở thử kết nối ra **1.1.1.1** và **8.8.8.8**. Thiết bị QR tĩnh không tự chuyển.")]],
+        steps("Mục **Gateway** → chọn loại gói chỉ làm client → **Tạo gói Windows**.", "Chạy `Install.cmd` trên laptop bằng quyền Administrator, mở trang agent, chọn **Chỉ làm client** rồi gửi yêu cầu.", "Trên web VPS so mã, chọn gateway và DNS rồi duyệt. Từ đó laptop tự đổi theo mỗi khi bạn sửa."), p("Bật **Tự chuyển Internet khi gateway chính không dùng được** và chọn các gateway dự phòng được phép. Client luôn ưu tiên gateway chính. Khi đường chính hỏng liên tiếp, client thử gateway dự phòng theo ping thấp nhất và kiểm tra Internet qua 1.1.1.1 hoặc 8.8.8.8. Nếu tất cả đều hỏng, client dùng VPS. Khi đường chính ổn định, client tự quay về. Thiết bị QR tĩnh không tự chuyển.")]],
       addressPart(7), relayPart(8), accountPart(9, "Cài đặt → Tài khoản"),
       ["10. Theo dõi và chăm sóc thiết bị", "watch", [
         p("Ở mục **Thiết bị**, bấm **Khác** trên dòng của máy:"),

@@ -60,6 +60,24 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(sync_state.snapshot(source)['active'], ('node-relay', '10.8.0.2'))
         self.assertEqual(sync_state.snapshot(source)['paths'][0]['reason'], 'connect')
 
+    def test_failed_relay_tries_next_node_without_exposing_frame(self):
+        secret, label, source = 's' * 64, 'session', '10.8.0.3'
+        controller.ENC.update(id=label, secret=secret, on=True, frame=True)
+        controller.TUNNEL.update(ip='10.8.0.1')
+        controller.ROUTES[source] = (label, [
+            {'ip': '10.8.0.2', 'port': 44344, 'ticket': 'first'},
+            {'ip': '10.8.0.4', 'port': 44344, 'ticket': 'second'}])
+        def relay(route, frame, timeout):
+            self.assertNotIn(b'gateway_ip', frame)
+            if route['ticket'] == 'first':
+                raise OSError()
+            return pairing_crypto.seal_frame(secret, label, {'status': 'ok'}), 15
+        with patch.object(controller, '_exchange', side_effect=OSError), patch.object(sync_relay, 'send', relay):
+            answer = controller.request_controller({'cmd': 'agent_wait_v1', 'gateway_ip': source,
+                'session_id': label}, 'host', 9555)
+        self.assertEqual(answer['status'], 'ok')
+        self.assertEqual(sync_state.snapshot(source)['active'], ('node-relay', '10.8.0.4'))
+
     def test_loss_and_recovery_duration(self):
         with patch.object(sync_state.time, 'time', return_value=100):
             sync_state.finish('source', 'vpn-controller')

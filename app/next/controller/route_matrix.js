@@ -6,7 +6,7 @@
   const states = {pending: "Đang chờ", running: "Đang đo", unsupported: "Chưa hỗ trợ",
     offline: "Offline", expired: "Hết hạn", skipped: "Không cần đo", done: "Đã đo"};
   let data = {cells: [], names: {}, sources: []}, origin = "", selected = "", signature = "";
-  let loading = false, generation = 0, createdHere = "", graphKey = "", timer;
+  let loading = false, generation = 0, createdHere = "", graphKey = "", syncKey = "", timer;
   const dots = new Map(), paths = new Map(), nodes = new Map();
   const node = (tag, text, cls) => {
     const n = document.createElement(tag);
@@ -22,7 +22,6 @@
   };
   const name = id => internet.has(id) ? "Internet " + id : data.names?.[id] || id || "Chưa chọn";
   const when = t => t ? new Date(t * 1000).toLocaleString("vi-VN") : "—";
-  const reduced = () => el("routeReduceMotion").checked || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cells = () => (data.cells || []).filter(c => c.source === origin);
   function tone(c) {
     if (c.state === "offline" || c.state === "expired") return "routeBad";
@@ -139,7 +138,7 @@
       path.setAttribute("stroke",color(c));
       path.setAttribute("stroke-dasharray",c.state==="done"?"none":"5 5");
       circle.setAttribute("stroke",color(c));
-      if(reduced() || !createdHere || createdHere!==data.round?.id) continue;
+      if(!createdHere || createdHere!==data.round?.id) continue;
       let dot=dots.get(c.target);
       if(!["running","done"].includes(c.state) || c.state==="done" && c.analysis?.loss==null) {
         dot?.remove(); continue;
@@ -161,7 +160,7 @@
     const len=path.getTotalLength();
     let began=0, progress=0;
     function tick(now) {
-      if(!dot.isConnected || reduced()) { dot.remove(); return; }
+      if(!dot.isConnected) { dot.remove(); return; }
       if(now<start || !dot.dataset.end) return requestAnimationFrame(tick);
       const lost=dot.dataset.end==="lost", ms=Number(dot.dataset.ms);
       if(!began) began=now;
@@ -185,6 +184,10 @@
   }
   function syncView() {
     const box = el("routeSync"), sync = data.sync || {};
+    const key=JSON.stringify([origin,sync,data.names]);
+    if(key===syncKey) return;
+    syncKey=key;
+    const open=box.querySelector("details")?.open;
     box.replaceChildren();
     const paths = (sync.paths || []).filter(p => p.source === origin);
     const events = (sync.events || []).filter(p => p.source === origin);
@@ -199,6 +202,38 @@
       " · " + (labels[e.path] || e.path || "Chưa rõ") + (e.duration ? " · " + e.duration + " giây" : "")));
     if (list.childNodes.length) box.append(list);
     if (!paths.length && !events.length) box.append(node("p", "Chưa có dữ liệu đường đồng bộ."));
+    const topology=node("details"), title=node("summary","Quan hệ P2P dùng cho đường đồng bộ");
+    topology.open=!!open;
+    topology.append(title);
+    const allNodes=node("ul"), links=node("ul");
+    for (const n of sync.nodes || []) allNodes.append(node("li", name(n.source) + " · " +
+      (!n.supported ? "Chưa hỗ trợ" : n.online ? "Online" : "Offline") + " · " + when(n.seen)));
+    for (const edge of sync.edges || []) {
+      if (edge.a !== origin && edge.b !== origin) continue;
+      links.append(node("li", name(edge.a) + " ↔ " + name(edge.b) + " · " + edge.ms + " ms · " + when(edge.seen)));
+    }
+    const nearby=(sync.edges || []).filter(e=>e.a===origin || e.b===origin);
+    if(nearby.length) {
+      const graph=svg("svg",{viewBox:"0 0 600 600","aria-label":"Liên kết P2P của máy đang chọn"});
+      graph.style.cssText="width:100%;max-width:600px;display:block";
+      const positions=nearby.map((e,i)=>{
+        const a=2*Math.PI*i/nearby.length-Math.PI/2;
+        return [300+235*Math.cos(a),300+235*Math.sin(a)];
+      });
+      nearby.forEach((e,i)=>{
+        const [x,y]=positions[i], other=e.a===origin?e.b:e.a;
+        const line=svg("line",{x1:300,y1:300,x2:x,y2:y,stroke:e.ms<80?"#63c79b":e.ms<200?"#e5b65f":"#f17e89","stroke-width":3});
+        line.append(svg("title",{},name(other)+" · "+e.ms+" ms · "+when(e.seen)));
+        graph.append(line,svg("circle",{cx:x,cy:y,r:8,fill:"#60a5fa"}));
+        const label=svg("text",{x,y:y-12,"text-anchor":"middle","font-size":12,fill:"currentColor"},name(other).slice(0,16));
+        graph.append(label);
+        if(nearby.length<=12) graph.append(svg("text",{x:(x+300)/2,y:(y+300)/2,"font-size":13,fill:"currentColor"},e.ms+" ms"));
+      });
+      graph.append(svg("circle",{cx:300,cy:300,r:12,fill:"#63c79b"}),svg("text",{x:300,y:285,"text-anchor":"middle",fill:"currentColor"},name(origin)));
+      topology.append(graph);
+    }
+    topology.append(node("p","Máy trong mạng"), allNodes, node("p","Cạnh của máy đang chọn"), links);
+    box.append(topology);
   }
   function render() {
     originBox.replaceChildren();
@@ -253,8 +288,6 @@
     generation++; stopSignals(); origin = originBox.value; selected = ""; signature = ""; createdHere = "";
     data = {...data, cells: [], round: null, summary: {}}; render(); load();
   };
-  el("routeReduceMotion").checked = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el("routeReduceMotion").onchange = () => { stopSignals(); createdHere=""; };
   el("routeSourceCreate").onclick = async e => {
     const button = e.currentTarget, source = origin, gen = generation;
     if (!source) return;

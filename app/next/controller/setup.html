@@ -94,7 +94,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 <label id="nasBox">Đi Internet qua gateway nào?<select id="peer_gateway" style="display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4"></select><small id="gatewayHint"></small></label>
 <label id="modeBox">Thiết bị đi đâu qua VPN?<select id="peer_mode" style="display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4"><option value="all">Toàn bộ Internet qua VPS</option><option value="vpn">Chỉ tới các máy trong VPN</option><option value="custom">Tự nhập dải mạng</option></select><small id="modeHint"></small></label>
 <div id="viaBox" hidden><label class="check"><input type="checkbox" id="peer_relay"><span>Tới các máy khác trong VPN cũng qua gateway này<small id="viaHint"></small></span></label></div>
-<div id="failoverBox" hidden><label class="check"><input type="checkbox" id="peer_failover"><span>Tự chuyển Internet qua VPS khi mất kết nối trực tiếp tới gateway<small>Gateway sau NAT có lúc không punch được; khi đó máy (có agent) tạm đưa Internet qua VPS rồi tự quay lại khi kết nối trực tiếp hồi phục. Nên bật. Chỉ áp dụng cho máy cài agent; thiết bị QR tĩnh không tự chuyển.</small></span></label></div>
+<div id="failoverBox" hidden><label class="check"><input type="checkbox" id="peer_failover"><span>Tự chuyển Internet khi gateway chính không dùng được<small>Ưu tiên gateway dự phòng được cấp dưới đây, sau đó qua VPS. Máy có agent tự quay về gateway chính khi ổn định. QR tĩnh không tự chuyển.</small></span></label><div id="backupBox"><p>Cho phép làm gateway dự phòng</p><div id="backupExits"></div></div></div>
 <div id="viaVpsBox" hidden><label class="check"><input type="checkbox" id="peer_via_vps"><span>Luôn đưa Internet qua VPS, không qua gateway<small>Bật tay: toàn bộ Internet (0.0.0.0/0) đi qua VPS thay vì gateway, kể cả khi gateway vẫn có Internet. Dải mạng nhà sau gateway vẫn đi qua gateway. Khác mục trên: mục trên chỉ tự chuyển khi mất kết nối.</small></span></label></div>
 <div id="othersBox"><label style="margin-bottom:6px">Các gateway khác thiết bị được kết nối</label><div id="others" class="stack" style="gap:6px"></div><p class="hint" style="margin-bottom:14px">Config có đủ các gateway này, chỉ với IP nội bộ của chúng. Muốn đổi đường ra Internet trên điện thoại thì chuyển 0.0.0.0/0 sang peer khác.</p></div>
 <div id="throughBox"><label>Dải mạng đi qua gateway này<input id="peer_through" value="0.0.0.0/0" spellcheck="false"><small>0.0.0.0/0 là mọi truy cập Internet. Chỉ cần vào mạng nhà thì nhập dải LAN, ví dụ 192.168.1.0/24. Đây là AllowedIPs ghi trong config của thiết bị; gateway được báo để hiển thị.</small></label></div>
@@ -382,6 +382,7 @@ async function startEdit() {
   $("addTitle").textContent = `Sửa ${editing.label || "thiết bị"} · ${ip}`; $("addText").textContent = editing.managed ? "Máy này tự nhận thay đổi sau vài giây, không cần QR." : "Lưu xong phải quét lại QR hoặc tải lại config trên thiết bị. Nếu đổi IP, thiết bị mất kết nối cho tới khi dùng config mới.";
   $("ipHint").textContent = "Nhập IP còn trống để đổi. Quyền được giữ, các gateway tự nhận IP mới. " + (editing.managed ? "Máy này cũng tự đổi theo." : "Trên thiết bị phải quét lại QR hoặc tải lại config."); $("peer_create").hidden = !!editing.managed; $("peer_create").textContent = "Lưu và tạo QR mới"; $("peer_save").classList.toggle("main", !!editing.managed);
   skipped.clear(); for (const g of nas) if (!s.gateways.includes(g.wg_ip)) skipped.add(g.wg_ip);
+  backups.clear(); for (const ip of s.backup_exits || []) backups.add(ip);
   $("peer_label").value = editing.label; $("peer_gateway").value = s.gateway; $("peer_through").value = s.through || "0.0.0.0/0"; $("peer_allowed").value = s.allowed; $("peer_relay").checked = !!s.relay; $("peer_listen").value = s.listen || ""; $("listenBox").hidden = !!editing.managed; if (!s.gateway) $("peer_mode").value = s.allowed === "0.0.0.0/0" ? "all" : s.allowed === network ? "vpn" : "custom"; $("peer_failover").checked = !!s.failover; $("peer_via_vps").checked = !!s.via_vps; gatewayChanged(); $("peer_dns").value = s.dns;
 }
 let defaultGateway = "";
@@ -392,11 +393,22 @@ let nas = [], dnsTyped = false, internet = false, network = "", modeSet = false;
 const allowedNow = () => $("peer_gateway").value || $("peer_mode").value === "custom" ? $("peer_allowed").value : $("peer_mode").value === "all" ? "0.0.0.0/0" : network;
 $("peer_dns").oninput = () => { dnsTyped = true; };
 const skipped = new Set();  // Gateways that the user took away from this device.
+const backups = new Set();
+function drawBackups() {
+  const main = $("peer_gateway").value, choices = nas.filter(g => g.wg_ip !== main && !skipped.has(g.wg_ip));
+  for (const ip of backups) if (!choices.some(g => g.wg_ip === ip)) backups.delete(ip);
+  $("backupBox").hidden = !$("peer_failover").checked || $("peer_via_vps").checked || !choices.length;
+  $("backupExits").replaceChildren(...choices.map(g => {
+    const row = el("label", undefined, "check"), box = el("input"); box.type = "checkbox"; box.checked = backups.has(g.wg_ip);
+    box.onchange = () => box.checked ? backups.add(g.wg_ip) : backups.delete(g.wg_ip);
+    row.append(box, el("span", `${called(g)} · ${g.wg_ip}`)); return row;
+  }));
+}
 function drawOthers() {
   const main = nas.find(g => g.wg_ip === $("peer_gateway").value), rest = nas.filter(g => g !== main); $("viaBox").hidden = !main; $("peer_relay").disabled = !main?.relay && !$("peer_relay").checked;
   $("viaHint").textContent = main?.relay ? "Gateway này chuyển tiếp tới mọi máy nó thấy, ví dụ Remote Desktop từ laptop tới PC. Config chỉ còn VPS và gateway này." : "Chưa dùng được: mở trang agent của gateway này (bản 103, NAS hoặc Linux), bật “Cho các máy trong VPN kết nối với nhau”.";
   $("othersBox").hidden = !rest.length || !!main?.relay && $("peer_relay").checked;
-  $("others").replaceChildren(...rest.map(g => { const row = el("label", undefined, "check"), box = el("input"); row.style.margin = "0"; box.type = "checkbox"; box.checked = !skipped.has(g.wg_ip); box.onchange = () => box.checked ? skipped.delete(g.wg_ip) : skipped.add(g.wg_ip);
+  $("others").replaceChildren(...rest.map(g => { const row = el("label", undefined, "check"), box = el("input"); row.style.margin = "0"; box.type = "checkbox"; box.checked = !skipped.has(g.wg_ip); box.onchange = () => { box.checked ? skipped.delete(g.wg_ip) : skipped.add(g.wg_ip); drawBackups(); };
     row.append(box, el("span", `${called(g)} · ${g.wg_ip}${g.endpoint ? "" : " (chưa kết nối VPS)"}`)); return row; }));
 }
 function gatewayChanged() {
@@ -419,9 +431,10 @@ function reflectViaVps() {  // Always-via-VPS already sends all Internet through
   $("peer_failover").disabled = always;
   $("failoverBox").style.opacity = always ? ".55" : "";
   $("failoverBox").title = always ? "Đang luôn đưa Internet qua VPS nên không cần tự chuyển khi mất kết nối." : "";
+  drawBackups();
 }
 $("peer_relay").onchange = $("peer_gateway").onchange = $("peer_mode").onchange = $("peer_through").oninput = gatewayChanged;
-$("peer_failover").onchange = () => { failoverTouched = true; };
+$("peer_failover").onchange = () => { failoverTouched = true; drawBackups(); };
 $("peer_via_vps").onchange = reflectViaVps;
 async function issued() {
   const d = await call("issued"); $("peer_ip").value = d.free; $("peer_ip").dataset.free = d.free; if (!$("peer_allowed").value) $("peer_allowed").value = d.network;
@@ -434,11 +447,11 @@ $("peer_close").onclick = () => $("peer_result").close();
 $("peer_result").onclose = () => { $("peer_result_body").replaceChildren(); if (editing) location.assign("/#peers"); };
 const savePeer = (button, show) => busy(button, "Đang lưu…", async () => {
   const target = editing ? {wg_ip: editing.wg_ip, public_key: editing.public_key, new_ip: $("peer_ip").value} : {wg_ip: $("peer_ip").value === $("peer_ip").dataset.free ? "" : $("peer_ip").value};
-  const p = await call(editing ? "change-peer" : "create-peer", {...target, label: $("peer_label").value, gateway: $("peer_gateway").value, gateways: nas.map(g => g.wg_ip).filter(ip => !skipped.has(ip)), gateway_allowed: $("peer_through").value, allowed: allowedNow(), dns: $("peer_dns").value, relay: $("peer_relay").checked, failover: $("peer_failover").checked, via_vps: $("peer_via_vps").checked, listen: $("peer_listen").value.trim()});
+  const p = await call(editing ? "change-peer" : "create-peer", {...target, label: $("peer_label").value, gateway: $("peer_gateway").value, gateways: nas.map(g => g.wg_ip).filter(ip => !skipped.has(ip)), backup_exits: [...backups], gateway_allowed: $("peer_through").value, allowed: allowedNow(), dns: $("peer_dns").value, relay: $("peer_relay").checked, failover: $("peer_failover").checked, via_vps: $("peer_via_vps").checked, listen: $("peer_listen").value.trim()});
   if (show && !p.managed) { $("peer_result_title").textContent = `${p.label} · ${p.wg_ip}`; showPeerConfig($("peer_result_body"), p, "Quét bằng ứng dụng WireGuard, hoặc tải file. Mở lại được bất cứ lúc nào ở mục Thiết bị.", body => call("peer-config", body)); $("peer_result").showModal(); }
   if (editing) { Object.assign(editing, p); $("addTitle").textContent = `Sửa ${p.label} · ${p.wg_ip}`; done(p.managed ? "Đã lưu. Máy đó tự cập nhật sau vài giây." : "Đã lưu và báo cho gateway. Thiết bị CHƯA đổi cho tới khi quét lại QR; mở QR ở mục Thiết bị."); return issued(); }
   done(`Đã tạo ${p.label} · ${p.wg_ip}.` + (show ? "" : " Mở QR ở mục Thiết bị khi cần."));
-  $("peer_label").value = $("peer_listen").value = ""; $("peer_relay").checked = false; $("peer_failover").checked = false; $("peer_via_vps").checked = false; failoverTouched = false; dnsTyped = false; skipped.clear(); $("peer_gateway").value = usual(); await issued();
+  $("peer_label").value = $("peer_listen").value = ""; $("peer_relay").checked = false; $("peer_failover").checked = false; $("peer_via_vps").checked = false; failoverTouched = false; dnsTyped = false; skipped.clear(); backups.clear(); $("peer_gateway").value = usual(); await issued();
 });
 $("peer_create").onclick = () => savePeer($("peer_create"), true); $("peer_save").onclick = () => savePeer($("peer_save"), false);
 async function makeInterface() {

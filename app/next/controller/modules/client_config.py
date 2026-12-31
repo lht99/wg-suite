@@ -45,10 +45,19 @@ def tell(public, answer, req):
     if internet != _INTERNET.get(public, ''):
         note(config['address'], config['address'], 'LỖI: máy {peer} không có Internet: ' + internet.replace('{', '(').replace('}', ')') if internet else 'THÀNH CÔNG: máy {peer} đã có Internet qua VPN')
     _INTERNET[public] = internet
-    exit_via = req.get('exit') if req.get('exit') in ('vps', '') else ''
+    exits = set(config.get('backup_exits', []))
+    reported = req.get('exit')
+    exit_via = reported if isinstance(reported, str) and reported in exits | {'vps', ''} else ''
     if exit_via != _EXIT.get(public, ''):
         why = (req['exit_why'][:200] if isinstance(req.get('exit_why'), str) and req['exit_why'].isprintable() else '').replace('{', '(').replace('}', ')')
-        note(config['address'], config['address'], 'CẢNH BÁO: máy {peer} mất đường trực tiếp tới gateway (%s), đang đưa Internet tạm qua VPS' % why if exit_via == 'vps' else 'THÀNH CÔNG: máy {peer} đã đưa Internet trở lại gateway trực tiếp')
+        if exit_via:
+            peer = next((p for p in config['peers'] if p['wg_ip'] == exit_via), None)
+            name = (peer['label'] or peer['wg_ip']) if peer else 'VPS'
+            ms = req.get('exit_ms')
+            delay = ' · %s ms' % round(ms, 1) if type(ms) in (int, float) and 0 <= ms <= 60000 else ''
+            note(config['address'], config['address'], 'CẢNH BÁO: máy {peer} đưa Internet qua %s%s (%s)' % (name, delay, why))
+        else:
+            note(config['address'], config['address'], 'THÀNH CÔNG: máy {peer} đã đưa Internet trở lại gateway trực tiếp')
     _EXIT[public] = exit_via
     _KNOWN[public] = shape if using or before[0] is None else before[0], problem
 
@@ -136,7 +145,7 @@ def client_wait(req, **timing):
             source = route_diagnostics.client_source(who[0], db_readonly)
         if req.get('relay_v') == 1 and source:
             from modules import sync_relay
-            answer.update(sync_relay.answer(req, source, who[0]))
+            answer.update(sync_relay.answer(req, source, who[0], who[0]))
         return answer
     finally:
         HELD.release()

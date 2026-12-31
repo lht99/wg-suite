@@ -15,7 +15,6 @@ CSS = """
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
 .peer-dot.flow{background:#38bdf8;box-shadow:0 0 7px #38bdf880;animation:traffic-pulse 1.2s ease-in-out infinite}
 @keyframes traffic-pulse{50%{opacity:.55}}
-@media(prefers-reduced-motion:reduce){.peer-dot.flow{animation:none}}
 .peer-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .peer-tools input{font:inherit;flex:1 1 180px;min-width:0;max-width:320px;background:#0e192a;color:#e4eaf4;border:1px solid #3a506c;border-radius:8px;padding:6px 10px}
 .peer-tools button{padding:6px 12px;border-radius:20px;font-size:13px}.peer-tools button[aria-pressed=true]{background:#1d4f7c;border-color:#4b93cf}

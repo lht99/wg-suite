@@ -1,5 +1,18 @@
 # Thay đổi
 
+## beta139.2
+
+- Chọn node đồng bộ dự phòng theo liên kết P2P được hai đầu xác nhận, còn mới và đúng quyền. Thử node kế tiếp khi đường dự phòng hỏng.
+- Hiện trạng thái node, cạnh P2P, độ trễ và thời điểm đo trong trang chẩn đoán.
+- Bỏ tùy chọn Giảm chuyển động. Tín hiệu ping, nút đích và đèn lưu lượng luôn hiển thị trên điện thoại và máy tính.
+- Chưa kiểm chứng trên mạng WireGuard thật.
+
+## beta139.1
+
+- Khi bật tự chuyển, ưu tiên gateway chính. Nếu mất kết nối hoặc Internet liên tiếp, thử gateway dự phòng đã cấp quyền theo ping thấp nhất; VPS là đường cuối.
+- Kiểm tra Internet qua từng gateway, giữ đường chính để dò hồi phục và hiển thị lý do chuyển. QR tĩnh giữ nguyên hành vi.
+- Chưa kiểm chứng trên mạng WireGuard thật.
+
 ## 138
 
 - Phát hành chính thức các cải tiến chẩn đoán Ping, Trace riêng và giao diện theo máy nguồn.

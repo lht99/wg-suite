@@ -95,6 +95,24 @@ class IssueTests(unittest.TestCase):
         self.assertFalse(issue.for_machine(DATA, off['wg_ip'], off['public_key'])['failover'])
         self.assertEqual({r['label']: r['failover'] for r in issue.listed()}, {'a': True, 'b': False})
 
+    def test_backup_exit_requires_explicit_permission_and_membership(self):
+        self.nas()
+        active = issue.gateways(DATA)
+        active[1]['endpoint'] = '198.51.100.8:51820'
+        with patch.object(issue, 'gateways', return_value=active):
+            form = {'label': 'a', 'gateway': '10.8.0.3', 'gateways': ['10.8.0.4'], 'failover': True}
+            plain = issue.create(DATA, form)
+            self.assertEqual(issue.for_machine(DATA, plain['wg_ip'], plain['public_key'])['backup_exits'], [])
+            granted = issue.create(DATA, dict(form, backup_exits=['10.8.0.4']))
+            self.assertEqual(issue.for_machine(DATA, granted['wg_ip'], granted['public_key'])['backup_exits'], ['10.8.0.4'])
+            qr_peers = granted['config'].split('[Peer]')[1:]
+            self.assertTrue(any('PublicKey = NASKEY' in p and '0.0.0.0/0' in p for p in qr_peers))
+            self.assertTrue(any('PublicKey = COLD' in p and '0.0.0.0/0' not in p for p in qr_peers))
+            with self.assertRaises(Invalid):
+                issue.create(DATA, dict(form, gateways=[], backup_exits=['10.8.0.4']))
+            with self.assertRaises(Invalid):
+                issue.create(DATA, dict(form, backup_exits=['10.8.0.3']))
+
     def test_internet_via_vps_moves_the_default_route_off_the_gateway(self):
         self.nas()
         on = issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': [], 'via_vps': True})
@@ -213,14 +231,14 @@ class IssueTests(unittest.TestCase):
         self.nas()
         first = issue.create(DATA, {'label': 'a', 'gateways': []})
         key = issue.listed()[0]['public_key']
-        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'failover': False, 'via_vps': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': ''})
+        self.assertEqual(first['settings'], {'gateways': [], 'gateway': '', 'dns': '', 'relay': False, 'failover': False, 'backup_exits': [], 'via_vps': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': ''})
         form = {'label': 'b', 'new_ip': '10.8.0.6', 'dns': '192.168.7.7', 'gateway': '10.8.0.3', 'gateway_allowed': '192.168.5.0/24'}
         answer = issue.change(DATA, first['wg_ip'], key, form)
         private = lambda a: a['config'].split('PrivateKey = ')[1].split('\n')[0]
         self.assertEqual((answer['wg_ip'], answer['label'], private(answer)), ('10.8.0.6', 'b', private(first)))
         self.assertEqual(self.wg[key], '10.8.0.6/32')
         self.assertIn('AllowedIPs = 10.8.0.3/32, 192.168.5.0/24, 192.168.7.7/32\n', answer['config'])
-        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'failover': False, 'via_vps': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
+        self.assertEqual(answer['settings'], {'gateways': ['10.8.0.3'], 'gateway': '10.8.0.3', 'dns': '192.168.7.7', 'relay': False, 'failover': False, 'backup_exits': [], 'via_vps': False, 'listen': 0, 'allowed': '10.8.0.0/29', 'through': '192.168.5.0/24'})
         self.assertEqual(issue.show(DATA, '10.8.0.6', key), answer)
         from modules import gateway_manager
         with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)):

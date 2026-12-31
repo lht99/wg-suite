@@ -9,7 +9,7 @@ import time
 
 import pairing_crypto
 from modules.logger import log
-from modules import sync_relay, sync_state
+from modules import sync_relay, sync_state, p2p_links
 import sync_relay_frame as relay_wire
 
 
@@ -107,6 +107,7 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
             sync_state.attempt(identity, path, node, 'ok', ms)
             sync_state.finish(identity, path, node)
             sync_state.acknowledge(identity, response.get('sync_ack'))
+            p2p_links.ack(identity, response.get('p2p_ack'))
             with ROUTE_LOCK:
                 BACKOFF.pop(identity, None)
                 if isinstance(response.get('sync_routes'), list):
@@ -136,7 +137,7 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
                 envelope = req
             # On the tunnel address, connect fast (fall back to the public host at once if the tunnel is down) but
             # keep the full read timeout, so a long-poll (held ~20s by the Controller) is not cut off after 2s.
-            connect_timeout = TUNNEL_TIMEOUT if (secret and where != host) else timeout
+            connect_timeout = TUNNEL_TIMEOUT if secret else timeout
             response = _exchange(envelope, where, port, timeout, measured_connect, connect_timeout, frame=use_frame)
             if use_frame:
                 response = pairing_crypto.open_frame(secret, response, MAX_RESPONSE_BYTES)  # Fail-closed: a plaintext reply has no frame magic and raises.
@@ -159,8 +160,9 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
     # A relay only transports a freshly sealed frame; registration never uses it.
     with ROUTE_LOCK:
         route_label, routes = ROUTES.get(identity, (None, []))
-        relay = routes[0] if routes and route_label == label else None
-    if tracked and relay and blocked <= time.monotonic():
+        routes = list(routes) if route_label == label else []
+    if tracked and blocked <= time.monotonic():
+      for relay in routes[:3]:
         try:
             frame = pairing_crypto.seal_frame(secret, label, req)
             reply, ms = sync_relay.send(relay, frame, timeout)
@@ -168,8 +170,6 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
                           relay['ip'], ms)
         except (OSError, ValueError, UnicodeError, http.client.HTTPException):
             sync_state.attempt(identity, 'node-relay', relay['ip'], 'connect')
-            with ROUTE_LOCK:
-                ROUTES[identity] = (label, routes[1:] + routes[:1])
     if tracked:
         sync_state.finish(identity)
         with ROUTE_LOCK:
