@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 139
+
+- Thêm gateway dự phòng được cấp quyền riêng. Luôn ưu tiên gateway chính, sau đó chọn gateway còn Internet có ping thấp nhất; VPS là đường cuối. Tự quay về khi gateway chính ổn định.
+- Chọn đường sync qua node VPN theo đồ thị P2P được xác thực, còn mới và đúng quyền. Hiện node, cạnh, độ trễ và lịch sử đổi đường trong trang quản trị.
+- Bỏ tùy chọn Giảm chuyển động. Tín hiệu ping, nút đích và đèn lưu lượng luôn chạy trên điện thoại và máy tính.
+- Hai bản thử beta139.1 và beta139.2 đã qua CI. Cần kiểm tra thêm trên mạng WireGuard thực tế của từng nơi.
+
 ## beta139.2
 
 - Chọn node đồng bộ dự phòng theo liên kết P2P được hai đầu xác nhận, còn mới và đúng quyền. Thử node kế tiếp khi đường dự phòng hỏng.
