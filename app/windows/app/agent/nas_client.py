@@ -362,9 +362,9 @@ class Client(threading.Thread):
             for line in (nas_password.heard(answer, self.data['key']), nas_password.wanted(answer, self.label) if answer.get('state') == 'ok' else ''):
                 if line:
                     self.log(line)
-            self.version = str(answer.get('version') or '')[:64] if tunnel else ''
             self.controller_version = str(answer.get('controller_version') or '')[:16] if tunnel else ''
             self.take(answer)
+            self.version = str(answer.get('version') or '')[:64] if tunnel else ''
 
     def news(self):
         """One held question through the tunnel: the Controller answers when something changed for this computer. Outside the
@@ -373,7 +373,7 @@ class Client(threading.Thread):
         if not known or self.state != 'ok' or not self.wanted() or not host:
             return 1
         body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known, 'diag_v': 1}
-        body.update(ping_v=1, ping_live_v=1, checks_v=1, relay_v=1, sync_report=sync_state.report(body['public_key']))
+        body.update(sync_v=2, ping_v=1, ping_live_v=1, checks_v=1, relay_v=1, sync_report=sync_state.report(body['public_key']))
         body.update(p2p_links.report(self.label, self.base['network'], body['public_key']))
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35, secret=self.data['key'], label=body['public_key'])
         if not isinstance(reply, dict) or reply.get('status') != 'ok' or not isinstance(reply.get('version'), str) or reply.get('busy'):

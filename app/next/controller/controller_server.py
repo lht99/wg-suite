@@ -13,6 +13,8 @@ import agent_backup
 import agent_enroll
 import gateway_address
 import pairing_crypto
+import sync_stream
+import sync_channel
 from logger import log
 from modules.agent_registration import session_secret, _SESSIONS
 import mover
@@ -99,7 +101,7 @@ def opened_frame(frame):
     raise ValueError('no key for encrypted frame')
 
 
-def handle(request, source):
+def handle(request, source, cancelled=None):
     command = request.get('cmd') if isinstance(request, dict) else None
     if not isinstance(command, str):
         return {'status': 'error', 'message': 'invalid request'}
@@ -110,13 +112,18 @@ def handle(request, source):
     if command not in COMMANDS:
         return {'status': 'error', 'message': 'unsupported command'}
     try:
-        result = COMMANDS[command](request, source) if command == 'move_v1' else COMMANDS[command](request)
+        if cancelled is not None and command in ('agent_wait_v1', 'client_wait_v1'):
+            result = COMMANDS[command](request, cancelled=cancelled)
+        else:
+            result = COMMANDS[command](request, source) if command == 'move_v1' else COMMANDS[command](request)
         if command in ('agent_register_v2', 'agent_register_v3') and result.get('status') == 'ok':
             try:
                 sync_relay.register(request, result)
             except Exception as exc:
                 log('RELAY REGISTER ERROR', type(exc).__name__)  # Relay is optional for normal sync.
     except Exception as exc:
+        if cancelled is not None and cancelled.is_set():
+            return {'status': 'error', 'message': 'stream closed'}
         log('REQUEST ERROR', command, type(exc).__name__)
         result = {'status': 'error', 'message': 'internal error'}
     try:
@@ -149,10 +156,12 @@ class Handler(socketserver.BaseRequestHandler):
         end = time.monotonic() + DEADLINE
         try:
             self.request.settimeout(max(0.01, end - time.monotonic()))
-            first = self.request.recv(8192)
+            first = self.request.recv(1)
             if not first:
                 return
-            if first[:1] == pairing_crypto.FRAME_MAGIC[:1]:
+            if first == sync_stream.MAGIC[:1]:
+                sync_channel.serve(self.request, first, lambda req, cancel: handle(req, self.client_address[0], cancel))
+            elif first[:1] == pairing_crypto.FRAME_MAGIC[:1]:
                 self._handle_frame(first, end)
             else:
                 self._handle_json(first, end)

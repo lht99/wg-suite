@@ -146,6 +146,8 @@ def client_wait(req, **timing):
         if req.get('relay_v') == 1 and source:
             from modules import sync_relay
             answer.update(sync_relay.answer(req, source, who[0], who[0]))
+        if req.get('sync_v') == 2:
+            answer['sync_v'] = 2
         return answer
     finally:
         HELD.release()

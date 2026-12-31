@@ -144,6 +144,8 @@ def register():
                        ("ops4-session:" + session_id).encode(), hashlib.sha256).hexdigest()
     SESSION.update(id=session_id, key=derived, expires=expires)
     CONTROLLER["version"] = clean(result.get("controller_version")) or ""
+    if controller_tcp.ENC.get('id') != session_id:
+        controller_tcp.sync_connection.close_all()  # Release the previous session's stream.
     controller_tcp.ENC.clear()
     # 126: always encrypt session commands. 128: use the binary length-framed envelope when the Controller announced
     # it understands frames (a 127 reply omits "frame"), so the wire stays half the size without breaking 127.
@@ -270,6 +272,8 @@ _PUSHED = None  # (session, list) that came with the news.
 _MADE = 0  # When the Controller made the last list that was used.
 _LAST_EXPORT = None  # The last full export this agent verified and applied; reused on an "unchanged" answer (128).
 _VERSION = None  # The version hash of _LAST_EXPORT, echoed as "known" so the Controller can answer "unchanged".
+_APPLIED_VERSION = None
+_APPLIED = threading.Event()
 
 
 def pushed():
@@ -468,7 +472,7 @@ def own_networks():
 
 
 def sync():
-    global _MISSING_CONFIRMED, _LAST_DESIRED, _GIVEN
+    global _MISSING_CONFIRMED, _LAST_DESIRED, _GIVEN, _APPLIED_VERSION
     log("SYNC START", level="debug")
     try:
         export = export_gateway()
@@ -479,6 +483,8 @@ def sync():
         _MISSING_CONFIRMED = {}
         log("EXPORT ERROR", export)
         return {"status": "error", "reason": "controller"}
+    if export.get('version') != _APPLIED_VERSION:
+        _APPLIED_VERSION = None  # A partial apply must never acknowledge the old version.
 
     # 128: the export response says whether someone is on the live-speeds page, so peer-status reporting ramps to its
     # fast cadence within one sync beat even when its own idle beat was slowed. A 127 Controller omits "watched".
@@ -622,6 +628,8 @@ def sync():
         return {"status": "partial", "failed": outcome["failed"],
                 "unverified": sorted(missing)}
 
+    _APPLIED_VERSION = export.get('version') if isinstance(export.get('version'), str) else None
+    _APPLIED.set()
     log("SYNC OK", {"managed": len(new_managed)})
     return {"status": "ok"}
 
@@ -765,7 +773,7 @@ def wait_for_news(known, request=request_controller):
     question = signed_request({
         "cmd": "agent_wait_v1", "gateway_ip": cfg["wg_ip"], "session_id": session["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
-        "full": True, "diag_v": 1, "ping_v": 1, "ping_live_v": 1, "checks_v": 1,
+        "full": True, "sync_v": 2, "diag_v": 1, "ping_v": 1, "ping_live_v": 1, "checks_v": 1,
         "relay_v": 1, "sync_report": sync_state.report(cfg["wg_ip"]),
         **p2p_links.report(cfg["interface"], MANAGED_NETWORK, cfg["wg_ip"]),
     }, session["key"])
@@ -786,13 +794,15 @@ def wait_for_news(known, request=request_controller):
 
 
 def news_loop():
-    known = None
     while True:
         pause = 5
         try:
-            known, pause = wait_for_news(known)
+            known, pause = wait_for_news(_APPLIED_VERSION)
+            if known and known != _APPLIED_VERSION:
+                _APPLIED.wait(5)
+                _APPLIED.clear()
         except Exception:
-            known = None
+            pass
         time.sleep(pause)
 
 

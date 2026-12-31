@@ -9,7 +9,7 @@ import time
 
 import pairing_crypto
 from modules.logger import log
-from modules import sync_relay, sync_state, p2p_links
+from modules import sync_relay, sync_state, p2p_links, sync_connection
 import sync_relay_frame as relay_wire
 
 
@@ -103,6 +103,8 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
     def accept(response, path, node, ms):
         if not isinstance(response, dict):
             raise ValueError('invalid response')
+        if secret and label and response.get('status') == 'ok' and response.get('sync_v') == 2:
+            sync_connection.negotiated('session' if from_session else 'client', label, secret)
         if tracked:
             sync_state.attempt(identity, path, node, 'ok', ms)
             sync_state.finish(identity, path, node)
@@ -120,6 +122,19 @@ def request_controller(req, host, port, timeout=10, connect=socket.create_connec
                     ROUTES[identity] = (label, valid)
         log("TCP RESPONSE", _safe_log(response), level="debug")
         return response
+
+    kind = 'session' if from_session else 'client'
+    if secret and label and sync_connection.capable(kind, label, secret):
+        try:
+            response, path, ms = sync_connection.call(kind, label, secret, hosts, port, req, timeout, connect)
+            return accept(response, path, None, ms)
+        except sync_connection.Uncertain:
+            if tracked:
+                sync_state.finish(identity)
+            return {'status': 'error', 'message': 'controller unavailable'}
+        except (OSError, ValueError, UnicodeError):
+            # Keep the original encrypted path and node relay available on failure.
+            pass
 
     for path, where in hosts:
         connected = [None]

@@ -132,3 +132,9 @@ WireGuard giả không cho biết những việc này:
 - Báo máy đã lên hay chưa sau khi bật từ xa; tìm máy trong LAN để khỏi gõ MAC; hẹn giờ bật.
 - Giới hạn thiết bị theo máy đích và port.
 - Đổi IP VPN của chính VPS.
+
+# Kiểm tra TCP đồng bộ bền trên dev
+
+- `tests/next/controller/test_sync_stream.py` kiểm tra agent cũ và mới cùng hoạt động, đẩy thay đổi, nối lại, chống phát lại và giới hạn khung.
+- `tests/next/agent/test_sync_connection.py` kiểm tra dùng chung kết nối, hết nhịp tim và chờ nối lại.
+- Đo mô phỏng cục bộ bằng `tests/bench_sync_stream.py` với `PYTHONPATH` gồm `app/next/agent`, `app/next/controller`, `app/common`. Mặc định 50 agent, mỗi lượt rảnh 40 giây. CPU gồm cả hai đầu mô phỏng. Phép đo chưa gồm WireGuard và cơ sở dữ liệu thật.

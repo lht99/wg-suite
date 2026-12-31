@@ -9,6 +9,7 @@ from contextlib import closing
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 
 from modules.agent_registration import _SESSIONS, session_of, signed_list
@@ -45,8 +46,58 @@ def glance(con):
     return con.execute('PRAGMA data_version').fetchone()[0], *(moment(p) for p in (STATE / 'settings.json', MINE, SEEN))
 
 
-def hold(known, current, look=LOOK, sleep=time.sleep, clock=time.monotonic, glance=glance):
+_CHANGED = threading.Condition()
+_GENERATION = 0
+_WATCHING = False
+
+
+def _watch_changes():
+    """One database watcher serves all persistent waits in this process."""
+    global _GENERATION
+    while True:
+        try:
+            with closing(db_readonly()) as con:
+                previous = glance(con)
+                with _CHANGED:
+                    _GENERATION += 1
+                    _CHANGED.notify_all()
+                while True:
+                    time.sleep(STEP_MAX)
+                    found = glance(con)
+                    if found != previous:
+                        previous = found
+                        with _CHANGED:
+                            _GENERATION += 1
+                            _CHANGED.notify_all()
+        except (sqlite3.Error, OSError):
+            time.sleep(1)
+
+
+def persistent_hold(known, current, cancelled, look):
+    global _WATCHING
+    with _CHANGED:
+        if not _WATCHING:
+            threading.Thread(target=_watch_changes, daemon=True, name='sync-db-watch').start()
+            _WATCHING = True
+    # Refresh reports and renew the signed subscription without closing TCP.
+    deadline = time.monotonic() + 90
+    while not cancelled.is_set():
+        with _CHANGED:
+            generation = _GENERATION
+        found = current()
+        if found != known or time.monotonic() >= deadline:
+            return found
+        check = min(deadline, time.monotonic() + max(15, look))
+        with _CHANGED:
+            while generation == _GENERATION and not cancelled.is_set() and time.monotonic() < check:
+                _CHANGED.wait(timeout=min(1, max(0, check - time.monotonic())))
+    raise OSError('stream closed')
+
+
+def hold(known, current, look=LOOK, sleep=time.sleep, clock=time.monotonic, glance=glance, cancelled=None):
     """Wait until current() is something else than `known`, at most HOLD seconds. Returns what it is then."""
+    if cancelled is not None:
+        return persistent_hold(known, current, cancelled, look)
     end = clock() + HOLD
     with closing(db_readonly()) as con:
         while True:
@@ -106,4 +157,6 @@ def agent_wait(req, **timing):
     if req.get('relay_v') == 1:
         from modules import sync_relay
         answer.update(sync_relay.answer(req, gateway, req['session_id'], session[1]))
+    if req.get('sync_v') == 2:
+        answer['sync_v'] = 2
     return answer
