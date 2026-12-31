@@ -24,6 +24,7 @@ modules.__path__.append(AGENT + '/modules')
 import nas_client
 import nas_pair
 import store
+import version
 import wg_tunnel
 
 DATA = dict(test_peer_issue.DATA, public_host='vpn.example', port=9555)
@@ -291,7 +292,7 @@ class ClientTests(unittest.TestCase):
             with patch.object(nas_client, 'VERSION', 'beta138.2-win'):
                 self.assertEqual(client.ask('h', 1)['controller_version'], 'beta138.3')
             with patch.object(nas_client, 'VERSION', '137-win'):
-                self.assertEqual(client.ask('h', 1)['controller_version'], '137')
+                self.assertEqual(client.ask('h', 1)['controller_version'], version.BETA_BASE)
 
     def test_updates_itself_from_the_controller(self):
         import base64

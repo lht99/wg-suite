@@ -2,7 +2,7 @@
 version: "3.8"
 services:
   wg-suite:
-    image: lht99/wg-suite:137
+    image: lht99/wg-suite:138
     container_name: wg-suite
     network_mode: host
     restart: unless-stopped

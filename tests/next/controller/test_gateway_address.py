@@ -14,6 +14,7 @@ import gateway_address as address
 from modules import agent_registration as reg, agent_sync_ack, applied, gateway_db, gateway_manager
 import peer_registry_apply_v2 as registry
 import peer_registry_v2
+import version
 from settings import Invalid
 
 SECRET, OLD, NEW = 'x' * 40, '10.8.0.3', '10.8.0.6'
@@ -56,8 +57,8 @@ class AddressTests(unittest.TestCase):
     def test_update_channel_in_signed_registration(self):
         with patch('version.VERSION', 'beta138.3'):
             self.assertEqual(self.register(OLD, 'beta138.2-win')['controller_version'], 'beta138.3')
-            self.assertEqual(self.register(OLD, '137-win')['controller_version'], '137')
-            self.assertEqual(self.register(OLD)['controller_version'], '137')
+            self.assertEqual(self.register(OLD, '137-win')['controller_version'], version.BETA_BASE)
+            self.assertEqual(self.register(OLD)['controller_version'], version.BETA_BASE)
 
     def everything(self):
         with closing(sqlite3.connect(self.path)) as con:

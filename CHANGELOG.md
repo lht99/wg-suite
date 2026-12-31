@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 138
+
+- Phát hành chính thức các cải tiến chẩn đoán Ping, Trace riêng và giao diện theo máy nguồn.
+- Hiển thị độ trễ, mất gói, handshake, lưu lượng RX/TX và IP công khai còn mới.
+- Bổ sung đường sync dự phòng và nhật ký kết nối. Kiểm thử mạng WireGuard thật vẫn cần thực hiện trên từng môi trường.
+
 ## beta138.9
 
 - Đèn RX/TX nháy theo tốc độ khi một trong hai chiều tăng. Giữ kết quả Ping cũ khi đang đo lượt mới.

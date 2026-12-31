@@ -219,6 +219,8 @@ Phần Windows trong `windows/app/agent` và `app/windows` được tạo từ `
 
 Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
 
+Bản chính thức 138 dùng image `138` hoặc `latest`. Quy trình `v138` chạy kiểm thử trước khi đẩy image cho amd64 và arm64.
+
 ### Bản thử chẩn đoán route
 
 Bản thử `beta138.9` dùng image `beta138.9` và `beta`. Quy trình gắn tag `vbeta138.9` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
