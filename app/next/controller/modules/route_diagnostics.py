@@ -111,7 +111,7 @@ def owner_for(source):
         return next((r['public_key'] for r in peer_issue.rows(con) if r['wg_ip'] == source), None)
 
 
-def create_round(selections=None, *, permissions=None, now=None, local=True):
+def create_round(selections=None, *, permissions=None, now=None, local=True, fallback_source=None):
     """Snapshot allowed pairs. Selections may narrow the snapshot."""
     now = int(time.time() if now is None else now)
     permissions = inventory() if permissions is None else permissions
@@ -144,6 +144,10 @@ def create_round(selections=None, *, permissions=None, now=None, local=True):
         con.executemany('INSERT INTO route_jobs(id,round_id,source,target,expires,state,owner) VALUES(?,?,?,?,?,?,?)',
                         [(secrets.token_hex(16), rid, s, t, expiry, 'queued', owners[s])
                          for s, t in sorted(pairs) if s in supported])
+        if fallback_source and fallback_source != 'controller' and fallback_source in supported:
+            con.execute("""UPDATE route_jobs SET state='conditional' WHERE round_id=? AND source='controller'
+                AND target IN (SELECT target FROM route_jobs WHERE round_id=? AND source=?)""",
+                        (rid, rid, fallback_source))
     if local and any(s == 'controller' for s, _ in pairs):
         threading.Thread(target=run_local, daemon=True).start()
     return rid
@@ -180,7 +184,9 @@ def matrix(now=None):
         for cell in cells:
             pair = cell['source'], cell['target']
             state = jobs.get(pair, ('queued', 0))[0]
-            cell['state'] = ('unsupported' if not cell['supported'] or state == 'unsupported' else 'expired' if state != 'done' and now >= expires
+            cell['state'] = ('unsupported' if not cell['supported'] or state == 'unsupported' else 'skipped' if state == 'skipped'
+                             else 'expired' if state != 'done' and now >= expires
+                             else 'running' if state == 'leased' and now - jobs[pair][1] < LEASE
                              else 'pending' if state != 'done' else 'done')
             cell['last'] = current.get(pair) or latest.get(pair)
             cell['previous'] = previous.get(pair) if cell['state'] == 'done' else None
@@ -236,7 +242,13 @@ def record(source, job, result, now=None, owner=None):
             WHERE id=? AND round_id=? AND source=? AND target=? AND expires=? AND owner=?
             AND expires>? AND state='leased' AND dispatched>?""",
             (json.dumps(result), job['id'], job['round'], source, job['target'], job['expires'], owner or owner_for(source), now, now - LEASE))
-        return cur.rowcount == 1
+        if cur.rowcount != 1:
+            return False
+        ping = result.get('ping') or {}
+        failed = not ping.get('sent') or ping.get('received', 0) * 2 <= ping['sent']
+        con.execute("""UPDATE route_jobs SET state=? WHERE round_id=? AND source='controller'
+            AND target=? AND state='conditional'""", ('queued' if failed else 'skipped', job['round'], job['target']))
+        return True
 
 
 def run_local():
@@ -247,7 +259,7 @@ def run_local():
         else:
             with closing(db_readonly()) as con:
                 active = con.execute("""SELECT 1 FROM route_jobs WHERE source='controller' AND expires>?
-                    AND state!='done' LIMIT 1""", (int(time.time()),)).fetchone()
+                    AND state IN ('queued','leased','conditional') LIMIT 1""", (int(time.time()),)).fetchone()
             if not active:
                 return
             time.sleep(GAP)

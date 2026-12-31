@@ -10,11 +10,27 @@ from route_probe import INTERNET
 from settings import Invalid
 
 
-def create(_form):
+def create(form):
     try:
-        return {'round': diag.create_round()}
+        source = form.get('source', 'all')
+        if source == 'all':
+            return {'round': diag.create_round()}
+        permissions = diag.inventory()
+        if source not in permissions:
+            raise ValueError('Máy nguồn không được cấp quyền.')
+        targets = permissions[source]
+        pairs = {(source, target) for target in targets}
+        # Measure both legs independently when a direct path is unhealthy.
+        if source != 'controller':
+            pairs.update(('controller', target) for target in targets if target in permissions['controller'])
+        return {'round': diag.create_round(pairs, permissions=permissions, fallback_source=source)}
     except ValueError as exc:
         raise Invalid(str(exc)) from None
+
+
+@lru_cache(maxsize=1)
+def source_options(bucket):
+    return sorted(diag.inventory(), key=lambda s: (s != 'controller', s))
 
 
 @lru_cache(maxsize=4)
@@ -52,6 +68,7 @@ def names(needed=()):
 
 def view(_form):
     data = diag.matrix()
+    data['sources'] = source_options(int(time.time()) // 15)
     needed = {key for c in data['cells'] if c.get('last')
               for key in (c['last']['result'].get('exit_peer'), c['last']['result'].get('route_peer')) if key}
     labels, keys = names(needed)
@@ -71,6 +88,16 @@ def view(_form):
             result['route_node'] = 'controller' if peer == controller else peer
         last['exit'] = exit_info
     route_analysis.annotate(data['cells'], controller, int(time.time()), (data.get('round') or {}).get('created', 0))
+    route_analysis.paths(data['cells'], controller)
+    import ipaddress
+    import settings
+    try:
+        network = ipaddress.ip_interface(settings.read('settings.json')['address']).network
+    except (KeyError, TypeError, ValueError, OSError):
+        network = None
+    route_analysis.private_hops(data['cells'], network)
+    data['source_summaries'] = {s: route_analysis.summary([c for c in data['cells'] if c['source'] == s], controller)
+                                for s in data['sources']}
     data['summary'] = route_analysis.summary(data['cells'], controller)
     data['names'] = labels
     return data

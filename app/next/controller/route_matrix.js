@@ -4,6 +4,7 @@
   const internet = new Set(["1.1.1.1", "8.8.8.8"]);
   const panel = el("routePanel"), table = el("routeTable"), source = el("routeSource");
   let data = {cells: [], names: {}}, chosen = null, fingerprint = "", loading = false, filter = "", activeStat = "";
+  let mode = "source", origin = "controller", pulses = new Set();
   const node = (tag, text, cls) => {
     const n = document.createElement(tag);
     if (text != null) n.textContent = text;
@@ -12,9 +13,9 @@
   };
   const name = id => internet.has(id) ? "Internet " + id : data.names[id] || id;
   const when = t => t ? new Date(t * 1000).toLocaleString("vi-VN") : "—";
-  const states = {pending: "Đang chờ", unsupported: "Chưa hỗ trợ", expired: "Hết hạn", done: "Đã đo"};
+  const states = {pending: "Đang chờ", running: "Đang đo", skipped: "Không cần đo", unsupported: "Chưa hỗ trợ", expired: "Hết hạn", done: "Đã đo"};
   function tone(cell) {
-    if (!cell || cell.state === "unsupported" || cell.state === "pending") return "routeWarn";
+    if (!cell || ["unsupported", "pending", "running"].includes(cell.state)) return "routeWarn";
     if (cell.state === "expired") return "routeBad";
     if (cell.analysis) return ({good: "routeGood", warn: "routeWarn", bad: "routeBad", unknown: "routeWarn"})[cell.analysis.quality] || "routeWarn";
     const ping = cell.last?.result?.ping;
@@ -45,19 +46,29 @@
   function visible(c) {
     if (!filter) return true;
     if (filter === "measured") return c.state === "done" && c.analysis?.loss != null;
-    if (filter === "slowest") return cellKey(c) === (data.summary?.slowest?.source + "|" + data.summary?.slowest?.target);
+    if (["ok", "slow", "lost", "unknown"].includes(filter)) {
+      const m = c.analysis || {};
+      const category = c.state !== "done" || m.loss == null ? "unknown" :
+        m.loss === 100 ? "lost" : m.quality === "good" ? "ok" : "slow";
+      return category === filter;
+    }
+    const stats = currentStats();
+    if (filter === "slowest") return cellKey(c) === (stats.slowest?.source + "|" + stats.slowest?.target);
     if (filter === "bottleneck") {
-      const id = data.summary?.bottleneck;
+      const id = stats.bottleneck;
       return !!id && (canonical(c.source) === id || canonical(c.target) === id);
     }
     return quality(c) === filter;
   }
+  function currentStats() { return (mode === "source" ? data.source_summaries?.[origin] : data.summary) || {}; }
+  function shown(c) { return (mode === "matrix" || c.source === origin) && visible(c); }
   function renderStats() {
-    const s = data.summary || {}, slow = s.slowest;
+    const s = currentStats(), slow = s.slowest;
     const ms = n => n == null ? "—" : n + " ms";
     const values = {avg: ms(s.avg), p95: ms(s.p95), loss: s.loss == null ? "—" : s.loss + "%",
       slowest: slow ? name(slow.source) + " → " + name(slow.target) + " · " + ms(slow.ms) : "—",
       good: s.counts?.good ?? 0, warn: s.counts?.warn ?? 0, bad: s.counts?.bad ?? 0,
+      ok: s.devices?.ok ?? 0, slow: s.devices?.slow ?? 0, lost: s.devices?.lost ?? 0, unknown: s.devices?.unknown ?? 0,
       bottleneck: s.bottleneck ? name(s.bottleneck) : "Chưa xác định"};
     for (const b of el("routeStats").querySelectorAll("button")) {
       b.querySelector("strong").textContent = values[b.dataset.stat];
@@ -71,6 +82,13 @@
     render();
   };
   el("routeClearFilter").onclick = () => { filter = ""; activeStat = ""; render(); };
+  function changeMode(next) {
+    mode = next; filter = ""; activeStat = ""; chosen = null;
+    render();
+  }
+  el("routeModeSource").onclick = () => changeMode("source");
+  el("routeModeMatrix").onclick = () => changeMode("matrix");
+  el("routeOrigin").onchange = e => { origin = e.target.value; chosen = null; filter = ""; activeStat = ""; render(); };
   function activate(n, fn) {
     n.setAttribute("tabindex", "0"); n.setAttribute("role", "button");
     n.addEventListener("click", fn);
@@ -79,7 +97,7 @@
     });
   }
   function drawTopology() {
-    const box = el("routeTopology"), cells = (data.cells || []).filter(visible);
+    const box = el("routeTopology"), cells = (data.cells || []).filter(shown);
     box.replaceChildren();
     if (!cells.length) return;
     const ids = [...new Set(cells.flatMap(c => [canonical(c.source), canonical(c.target)]))];
@@ -89,6 +107,14 @@
       const a = 2 * Math.PI * i / ids.length - Math.PI / 2;
       positions.set(id, [cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
     });
+    if (mode === "source") {
+      const targets = ids.filter(id => id !== canonical(origin));
+      positions.set(canonical(origin), [cx, cy]);
+      targets.forEach((id, i) => {
+        const a = 2 * Math.PI * i / Math.max(1, targets.length) - Math.PI / 2;
+        positions.set(id, [cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+      });
+    }
     const root = svg("svg", {viewBox: `0 0 ${width} ${height}`, "aria-label": "Sơ đồ đường đo toàn mạng"});
     const defs = svg("defs");
     for (const [id, col] of [["good", "#63c79b"], ["warn", "#e5b65f"], ["bad", "#f17e89"]]) {
@@ -110,6 +136,19 @@
       g.append(svg("path", {d, class: "topoVisible", fill: "none", stroke: col, "stroke-width": selected ? 5 : 2,
         "stroke-dasharray": c.state === "done" ? "none" : "5 5", "marker-end": "url(#routeArrow" + quality + ")"}));
       g.append(svg("path", {d, fill: "none", stroke: "transparent", "stroke-width": 12, "pointer-events": "stroke"}));
+      const m = c.analysis || {}, describe = p => p.ms == null ? (p.loss === 100 ? "Mất 100%" : "Chưa trả lời") :
+        p.ms + " ms · mất " + p.loss + "%";
+      const direct = m.paths?.direct, via = m.paths?.via;
+      const metric = direct ? "Trực tiếp · " + describe(direct) : via ? "Qua Controller · " + describe(via) :
+        describe(m);
+      g.append(svg("text", {x: (a[0]+b[0])/2-y*bend, y: (a[1]+b[1])/2+x*bend-5,
+        "text-anchor": "middle", "pointer-events": "none"}, metric));
+      if (direct && via) g.append(svg("text", {x: (a[0]+b[0])/2-y*bend, y: (a[1]+b[1])/2+x*bend+12,
+        "text-anchor": "middle", "pointer-events": "none"}, "Qua Controller · " + describe(via)));
+      if (c.state === "running" && !el("routeReduceMotion").checked && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const signal = svg("circle", {r: 5, fill: "#fff", class: "routeSignal"});
+        signal.append(svg("animateMotion", {path: d, dur: "1.5s", fill: "remove"})); g.append(signal);
+      }
       g.append(svg("title", {}, name(c.source) + " → " + name(c.target) + " · " + states[c.state]));
       activate(g, () => { select(c); el("routeDetail").scrollIntoView({block: "nearest"}); });
       root.append(g);
@@ -119,7 +158,9 @@
       const col = related.some(c => tone(c) === "routeBad") ? "#f17e89" :
         related.some(c => tone(c) === "routeWarn") ? "#e5b65f" : "#63c79b";
       const g = svg("g", {"aria-label": name(id)});
-      g.append(svg("circle", {cx: x, cy: y, r: 10, fill: "#192538", stroke: col, "stroke-width": 3, class: "topoVisible"}));
+      const pulse = cells.find(c => canonical(c.target) === id && pulses.has(cellKey(c)));
+      g.append(svg("circle", {cx: x, cy: y, r: 10, fill: "#192538", stroke: pulse ? color(pulse) : col,
+        "stroke-width": 3, class: "topoVisible" + (pulse && !el("routeReduceMotion").checked ? " routePulse" : "")}));
       const label = name(id), right = x >= cx;
       g.append(svg("text", {x: x + (right ? 15 : -15), y: y + 5, "text-anchor": right ? "start" : "end"},
         label.length > 20 ? label.slice(0, 19) + "…" : label));
@@ -133,12 +174,14 @@
     box.append(root);
   }
   el("routeFocus").onchange = drawTopology;
+  el("routeReduceMotion").checked = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el("routeReduceMotion").onchange = drawTopology;
   function drawDetail(c) {
     const graph = el("routeGraph"), detail = el("routeDetail");
     graph.replaceChildren(); detail.replaceChildren();
     if (!c) return;
     const last = c.last, result = last?.result, flow = node("div", null, "routeFlow");
-    const addNode = text => flow.append(node("span", text, "routeNode"));
+    const addNode = (text, cls = "") => flow.append(node("span", text, "routeNode " + cls));
     const edge = cls => flow.append(node("span", "→", "routeEdge " + cls));
     addNode(name(c.source));
     const hops = result?.trace?.hops || [], marks = new Map((c.analysis?.hops || []).map(h => [h.hop, h]));
@@ -146,13 +189,22 @@
       if (hop.ip === c.target) continue;
       const mark = marks.get(hop.hop);
       edge(mark?.quality === "bad" ? "routeBad" : mark && mark.quality !== "good" ? "routeWarn" : hop.ip ? "routeGood" : "routeWarn");
-      addNode(hop.ip ? name(hop.ip) : "Chặng " + hop.hop + " chưa trả lời");
+      addNode(hop.internet ? "Internet" : hop.ip ? name(hop.ip) : "Chặng " + hop.hop + " chưa trả lời",
+        hop.last_reply ? "routeBad" : "");
+    }
+    if (internet.has(c.target) && last?.exit?.name && !hops.some(h => h.ip === last.exit.id)) {
+      edge("routeWarn"); addNode("Nút ra: " + last.exit.name);
     }
     edge(tone(c)); addNode(name(c.target)); graph.append(flow);
     detail.append(node("h3", name(c.source) + " → " + name(c.target)));
     detail.append(node("p", states[c.state] + (last ? " · Lần đo gần nhất " + when(last.at) : "")));
     if (last && c.state !== "done") detail.append(node("p", "Sơ đồ và kết quả bên dưới thuộc lần đo trước.", "muted"));
     for (const note of c.analysis?.notes || []) detail.append(node("p", note, "routeWarn"));
+    for (const [key, label] of [["direct", "Trực tiếp"], ["via", "Qua Controller"]]) {
+      const p = c.analysis?.paths?.[key];
+      if (p) detail.append(node("p", label + " · " + (p.kind === "estimated" ? "Ước tính từ hai chặng" : "Đã đo") +
+        " · " + (p.ms == null ? "Chưa có độ trễ" : p.ms + " ms") + " · " + (p.loss == null ? "Chưa rõ mất gói" : "Mất " + p.loss + "%")));
+    }
     const diff = c.analysis?.comparison;
     if (diff) detail.append(node("p", "So với vòng trước: " +
       ({worse: "Xấu hơn", better: "Tốt hơn", same: "Ít thay đổi"})[diff.trend] +
@@ -166,9 +218,11 @@
     const list = node("ol");
     for (const hop of trace.hops || []) {
       const mark = marks.get(hop.hop), cls = mark?.quality === "bad" ? "routeBad" : mark && mark.quality !== "good" ? "routeWarn" : "";
-      list.append(node("li", "Chặng " + hop.hop + " · " + (hop.ip ? name(hop.ip) : "Chưa trả lời") +
-        (hop.ms.length ? " · " + hop.ms.join(", ") + " ms" : "") +
-        (mark?.note ? " · " + mark.note : "") + (mark?.loss ? " · Thiếu " + mark.loss + "% phản hồi" : ""), cls));
+      list.append(node("li", "Chặng " + hop.hop + " · " + (hop.internet ? "Internet" : hop.ip ? name(hop.ip) : "Chưa trả lời") +
+        (hop.avg_ms == null ? "" : " · Tích lũy " + hop.avg_ms + " ms") +
+        (hop.delta_ms == null ? "" : " · Chênh " + hop.delta_ms + " ms") +
+        (mark?.note ? " · " + mark.note : "") + (mark?.loss ? " · Thiếu " + mark.loss + "% phản hồi" : "") +
+        (hop.last_reply ? " · Chặng VPN cuối có phản hồi" : ""), hop.last_reply ? "routeBad" : cls));
     }
     if (list.childElementCount) detail.append(list);
   }
@@ -177,6 +231,16 @@
   }
   function render() {
     const cells = data.cells || [], sources = [...new Set(cells.map(c => c.source))];
+    const origins = data.sources || sources;
+    if (!origins.includes(origin)) origin = origins[0] || "controller";
+    const originBox = el("routeOrigin");
+    originBox.replaceChildren();
+    for (const id of origins) { const opt = node("option", name(id)); opt.value = id; originBox.append(opt); }
+    originBox.value = origin;
+    el("routeOriginRow").hidden = mode !== "source";
+    el("routeMatrixWrap").hidden = mode !== "matrix";
+    el("routeModeSource").setAttribute("aria-pressed", String(mode === "source"));
+    el("routeModeMatrix").setAttribute("aria-pressed", String(mode === "matrix"));
     renderStats();
     const targets = [...new Set(cells.map(c => c.target))].sort((a, b) => Number(internet.has(a)) - Number(internet.has(b)) || a.localeCompare(b));
     const lookup = new Map(cells.map(c => [cellKey(c), c]));
@@ -194,7 +258,7 @@
       const row = node("tr"); row.append(node("th", name(s)));
       for (const t of targets) {
         const td = node("td"), c = lookup.get(s + "|" + t);
-        if (!c || !visible(c)) td.textContent = "—";
+        if (!c || !shown(c)) td.textContent = "—";
         else {
           const b = node("button", states[c.state], tone(c)); b.type = "button"; b.dataset.cell = cellKey(c);
           b.setAttribute("aria-label", name(s) + " đến " + name(t) + ": " + states[c.state]);
@@ -210,12 +274,12 @@
     }
     table.append(body);
     const current = lookup.get(chosen);
-    const selected = current && visible(current) ? current : cells.find(visible);
+    const selected = current && shown(current) ? current : cells.find(shown);
     if (selected) select(selected);
     else { chosen = null; drawDetail(null); drawTopology(); }
   }
   source.onchange = () => {
-    const c = data.cells.find(x => x.source === source.value && visible(x));
+    const c = data.cells.find(x => x.source === source.value && shown(x));
     if (c) select(c);
   };
   async function load() {
@@ -223,16 +287,23 @@
     loading = true;
     try {
       const next = await vps("route-view", {}), signature = JSON.stringify(next);
-      if (signature !== fingerprint) { data = next; fingerprint = signature; render(); }
+      if (signature !== fingerprint) {
+        const before = new Map((data.cells || []).map(c => [cellKey(c), c]));
+        pulses = new Set((next.cells || []).filter(c => c.state === "done" &&
+          ["running", "pending"].includes(before.get(cellKey(c))?.state) &&
+          before.get(cellKey(c))?.last?.round !== c.last?.round).map(cellKey));
+        data = next; fingerprint = signature; render();
+        if (pulses.size) setTimeout(() => { pulses.clear(); }, 1200);
+      }
     } catch (e) { el("routeStatus").textContent = e.message; }
     finally { loading = false; }
   }
   el("routeCreate").onclick = async () => {
     const b = el("routeCreate"); b.disabled = true;
-    try { await vps("route-create", {}); fingerprint = ""; await load(); }
+    try { await vps("route-create", {source: mode === "source" ? origin : "all"}); fingerprint = ""; await load(); }
     catch (e) { el("routeStatus").textContent = e.message; }
     finally { b.disabled = false; }
   };
   window.addEventListener("hashchange", load);
-  load(); setInterval(load, 5000);
+  load(); setInterval(load, 2000);
 })();

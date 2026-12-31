@@ -100,7 +100,9 @@
   const GUIDES = {
     controller: v => [featurePart("controller"),
       ["Chẩn đoán route", "route-diagnostics", [
-        p("Mở **Chẩn đoán route** trên Controller rồi bấm **Tạo vòng đo**. Chỉ agent đã báo hỗ trợ mới nhận việc. Peer WireGuard thuần chỉ làm đích."),
+        p("Mở **Chẩn đoán route** trên Controller, chọn máy nguồn rồi bấm **Tạo vòng đo**. Xem sơ đồ sao hoặc chuyển sang **Ma trận toàn mạng**. Chỉ agent đã báo hỗ trợ mới nhận việc. Peer WireGuard thuần chỉ làm đích."),
+        p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Có thể bật **Giảm chuyển động**. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
+        p("Chọn cạnh để xem độ trễ tích lũy và chênh lệch từng chặng VPN. Các chặng ngoài VPN được gộp thành Internet."),
         p("Ma trận và sơ đồ dùng xanh cho đường tốt, vàng cho đường chậm hoặc chưa rõ, đỏ cho mất gói nhiều hoặc rất chậm. Bấm một ô hay cạnh để xem từng chặng và so với vòng trước."),
         p("Nút ra Internet được suy ra từ route đã đo trong cùng vòng. Khi thiếu dữ liệu, trang hiện **Chưa xác định**."),
         note("Tracert có thể bị chặn ICMP. Một chặng không trả lời chưa chứng minh chặng đó làm mất gói. Nhãn đường trực tiếp và đường về lệch là dấu hiệu để kiểm tra thêm.")]],

@@ -40,6 +40,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 - `tests/next/controller/test_route_diagnostics.py` thử giao việc hai chiều, quyền, chữ ký, máy cũ, hết hạn, đường relay, đường về lệch và so sánh vòng.
 - `tests/next/agent/test_route_probe.py` thử lệnh Windows/Linux, thiếu lệnh, đọc route và bắt tay. `tests/next/agent/test_client_failover.py` thử chuyển Internet qua Controller.
 - Mở **Chẩn đoán route** ở màn hình 375 px. Kiểm tra menu, cuộn ma trận và sơ đồ, chọn cạnh và xem dấu chặng chậm hoặc thiếu phản hồi.
+- Chọn từng máy nguồn và tạo vòng đo. Kiểm tra sơ đồ sao, thẻ thống kê, tab ma trận, chấm sáng khi đang đo và tùy chọn giảm chuyển động. Đối chiếu độ trễ từng chặng, đường trực tiếp và ước tính qua Controller.
 - Tracert có thể bị chặn ICMP. Thiếu phản hồi ở một chặng chưa chứng minh mất gói chuyển tiếp. Cần thử riêng trên mạng WireGuard thật, gồm đường trực tiếp, relay và chuyển Internet qua VPS.
 
 ### Checklist beta138.1 trên mạng thật

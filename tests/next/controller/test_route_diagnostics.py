@@ -174,11 +174,49 @@ class RouteTests(unittest.TestCase):
             {'source': '10.8.0.2', 'target': '1.1.1.1', 'state': 'done', 'last': {'round': 'r', 'result': {
                 'exit_native': True, 'ping': {'received': 4}, 'trace': {}}}}]}
         with patch.object(route_web.diag, 'matrix', return_value=data), patch.object(
+                route_web.diag, 'inventory', return_value={}), patch.object(
                 route_web, 'names', return_value=({'10.8.0.2': 'Gateway'}, {self.public: '10.8.0.2'})):
             view = route_web.view({})
         last = view['cells'][0]['last']
         self.assertEqual(last['exit']['name'], 'Gateway')
         self.assertNotIn('exit_peer', last['result'])
+
+    def test_fallback_waits_for_direct_loss(self):
+        permissions = {'10.8.0.2': {'10.8.0.1', '10.8.0.4'}, 'controller': {'10.8.0.4'}}
+        pairs = {(s, t) for s, targets in permissions.items() for t in targets}
+        diag.create_round(pairs, permissions=permissions, fallback_source='10.8.0.2', local=False)
+        now = int(time.time())
+        self.assertIsNone(diag.take('controller', now=now))
+        job = diag.take('10.8.0.2', now=now)
+        self.assertEqual(job['target'], '10.8.0.1')
+        result = {'ping': {'status': 'ok', 'sent': 4, 'received': 4, 'ms': [1, 1, 1, 1]},
+                  'trace': {'status': 'missing'}}
+        self.assertTrue(diag.record('10.8.0.2', job, result, now=now))
+        job = diag.take('10.8.0.2', now=now + diag.GAP)
+        result['ping'] = {'status': 'failed', 'sent': 4, 'received': 0, 'ms': []}
+        self.assertTrue(diag.record('10.8.0.2', job, result, now=now + diag.GAP))
+        self.assertEqual(diag.take('controller', now=now + diag.GAP)['target'], '10.8.0.4')
+
+    def test_paths_and_private_hops_distinguish_estimates(self):
+        import ipaddress
+        def cell(source, target, avg, loss, via=None, hops=None):
+            return {'source': source, 'target': target, 'state': 'done',
+                    'analysis': {'avg': avg, 'loss': loss},
+                    'last': {'round': 'r', 'result': {'route_node': via, 'trace': {'hops': hops or []}}}}
+        cells = [cell('10.8.0.2', '10.8.0.4', None, 100, '10.8.0.4', [
+                    {'hop': 1, 'ip': '10.8.0.1', 'ms': [10]},
+                    {'hop': 2, 'ip': '192.0.2.1', 'ms': [20]},
+                    {'hop': 3, 'ip': '192.0.2.2', 'ms': [30]}]),
+                 cell('10.8.0.2', '10.8.0.1', 10, 0, 'controller'),
+                 cell('controller', '10.8.0.4', 15, 0)]
+        route_analysis.paths(cells, '10.8.0.1')
+        self.assertEqual(cells[0]['analysis']['paths']['via']['ms'], 25)
+        self.assertEqual(cells[0]['analysis']['paths']['via']['kind'], 'estimated')
+        route_analysis.private_hops(cells, ipaddress.ip_network('10.8.0.0/24'))
+        hops = cells[0]['last']['result']['trace']['hops']
+        self.assertEqual(len(hops), 2)
+        self.assertTrue(hops[1]['internet'])
+        self.assertIsNone(hops[1]['ip'])
 
     def test_exit_follows_only_measured_routes_in_same_round(self):
         first = {'round': 'r', 'result': {'exit_peer': self.public, 'ping': {'received': 4}}}
