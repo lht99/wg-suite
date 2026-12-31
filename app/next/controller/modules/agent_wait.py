@@ -105,5 +105,5 @@ def agent_wait(req, **timing):
         answer.update(peer_checks_api.next_job(gateway, session[1], req, key))
     if req.get('relay_v') == 1:
         from modules import sync_relay
-        answer.update(sync_relay.answer(req, gateway, req['session_id']))
+        answer.update(sync_relay.answer(req, gateway, req['session_id'], session[1]))
     return answer

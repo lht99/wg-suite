@@ -96,10 +96,11 @@ def serve(handler):
 
 def send(route, frame, timeout):
     body = wire.pack(route['ticket'], frame)
-    connection = http.client.HTTPConnection(route['ip'], route['port'], timeout=timeout)
+    connection = http.client.HTTPConnection(route['ip'], route['port'], timeout=min(3, timeout))
     try:
         started = time.monotonic()
         connection.connect()
+        connection.sock.settimeout(timeout)
         ms = round((time.monotonic() - started) * 1000, 1)
         connection.request('POST', wire.PATH, body, {'Content-Type': 'application/octet-stream'})
         response = connection.getresponse()

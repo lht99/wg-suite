@@ -17,7 +17,7 @@ import subprocess
 import threading
 
 from modules.controller import request_controller
-from modules import sync_relay, sync_state
+from modules import sync_relay, sync_state, p2p_links
 from modules.endpoint_history import load_endpoint_history, save_endpoint_history
 from modules.logger import log, set_debug
 from modules.peer_health import RxActivity
@@ -767,6 +767,7 @@ def wait_for_news(known, request=request_controller):
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "version": known or "",
         "full": True, "diag_v": 1, "ping_v": 1, "ping_live_v": 1, "checks_v": 1,
         "relay_v": 1, "sync_report": sync_state.report(cfg["wg_ip"]),
+        **p2p_links.report(cfg["interface"], MANAGED_NETWORK, cfg["wg_ip"]),
     }, session["key"])
     answer = request(question, cfg["controller"], cfg["port"], 35)
     if answer.get("status") != "ok" or not isinstance(answer.get("version"), str):

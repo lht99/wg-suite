@@ -1,5 +1,6 @@
 """Controller-issued single-hop relay grants and authenticated sync history."""
 from contextlib import closing
+from functools import lru_cache
 import re
 import hashlib
 import ipaddress
@@ -59,7 +60,7 @@ def register(req, answer):
     answer['relay_node'] = 1
 
 
-def offers(source, label):
+def offers(source, label, permissions=None, use_graph=False):
     from modules import route_diagnostics
     now = int(time.time())
     with LOCK:
@@ -67,14 +68,23 @@ def offers(source, label):
     if not nodes:
         return []
     # The same permissions used for route diagnostics also restrict relay selection.
-    allowed = route_diagnostics.inventory().get(source, set())
+    permissions = permissions if permissions is not None else route_diagnostics.inventory()
+    allowed = permissions.get(source, set())
     with closing(db_readonly()) as con:
         eligible = set(con.execute("""SELECT g.wg_ip,g.public_key FROM gateways g
             JOIN wg_peer_registry r ON r.wg_ip=g.wg_ip AND r.public_key=g.public_key
             WHERE r.active=1 AND g.role IN ('gateway','dual')"""))
-    return [{'ip': ip, 'port': port, 'ticket': wire.ticket(gateway_keys.own(public), label, ip, now + 120)}
-            for ip, (public, port, expires) in nodes
-            if ip != source and ip in allowed and (ip, public) in eligible and expires > now][:3]
+    candidates = {ip: (public, port) for ip, (public, port, expires) in nodes
+                  if ip != source and ip in allowed and (ip, public) in eligible and expires > now}
+    if use_graph:
+        from modules import p2p_topology
+        order = p2p_topology.ranked(source, p2p_topology.topology(permissions),
+                                    {ip: ms for ip, ms in p2p_topology.direct_nodes().items() if ip in candidates})
+    else:
+        order = list(candidates)
+    return [{'ip': ip, 'port': candidates[ip][1],
+             'ticket': wire.ticket(gateway_keys.own(candidates[ip][0]), label, ip, now + 120)}
+            for ip in order[:3]]
 
 
 def _event(e):
@@ -138,17 +148,37 @@ def receive(source, report):
     return accepted
 
 
-def answer(req, source, label):
+def answer(req, source, label, owner=None):
     if req.get('relay_v') != 1:
         return {}
     import sqlite3
     result = {}
     try:
         result['sync_ack'] = receive(source, req.get('sync_report'))
-        result['sync_routes'] = offers(source, label)
+        if req.get('p2p_v') == 1 and owner:
+            from modules import p2p_topology, route_diagnostics
+            permissions = route_diagnostics.inventory()
+            ack = p2p_topology.receive(source, owner, req.get('p2p_report'), permissions)
+            if ack:
+                result['p2p_ack'] = ack
+            result['sync_routes'] = offers(source, label, permissions, use_graph=True)
+        else:
+            result['sync_routes'] = offers(source, label)
     except (ValueError, sqlite3.Error, OSError, KeyError, TypeError):
         pass  # Diagnostics must never stop normal sync.
     return result
+
+
+@lru_cache(maxsize=1)
+def display_topology(bucket):
+    """Cache the display only; relay grants always use current permissions."""
+    from modules import p2p_topology, route_diagnostics
+    import sqlite3
+    try:
+        permissions = route_diagnostics.inventory()
+        return p2p_topology.topology(permissions), p2p_topology.nodes(permissions)
+    except (ValueError, OSError, KeyError, TypeError, sqlite3.Error):
+        return [], []
 
 
 def history():
@@ -165,6 +195,7 @@ def history():
             presence = [dict(r) for r in con.execute('SELECT * FROM sync_presence')]
             events = [dict(r) for r in con.execute(
                 'SELECT * FROM sync_path_events ORDER BY at DESC LIMIT 300')]
-        return {'paths': paths, 'events': events, 'presence': presence}
+        edges, nodes = display_topology(int(time.time()) // 15)
+        return {'paths': paths, 'events': events, 'presence': presence, 'edges': edges, 'nodes': nodes}
     except sqlite3.Error:
         return {'paths': [], 'events': []}

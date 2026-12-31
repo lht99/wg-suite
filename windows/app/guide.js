@@ -104,7 +104,7 @@
         p("Chọn máy nguồn, nhập IP VPN được phép hoặc IP công khai rồi bấm **Trace**. Dấu * là chặng không trả lời. Trace chạy riêng tối đa 20 chặng."),
         p("Mở **Thiết bị** để xem IP công khai mới nhất và thời gian bắt tay. Gateway đo Ping từng thiết bị mỗi 10 giây. Khi rời tab, trang ngừng yêu cầu đo mới."),
         p("Máy nguồn đo tối đa 12 đích song song. Khi **Đang ping**, số ms là phản hồi đầu tiên. Sau 4 lần thử, cạnh hiện trung bình hoặc 100% nếu không nhận được gói nào."),
-        p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Có thể bật **Giảm chuyển động**. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
+        p("Chấm sáng chỉ xuất hiện khi có việc đo đang chạy. Nếu đường trực tiếp mất ít nhất nửa số gói, Controller đo thêm chặng của mình. Tổng hai chặng là ước tính."),
         p("Sơ đồ hiện Ping trung bình hoặc mất gói trên từng cạnh. Xanh là tốt, vàng là chậm hoặc chưa rõ, đỏ là mất gói nhiều. Bấm cạnh để xem đường trực tiếp và đường qua Controller."),
         p("Nút ra Internet được suy ra từ route đã đo trong cùng vòng. Khi thiếu dữ liệu, trang hiện **Chưa xác định**."),
         p("Phần **Đường đồng bộ và nhật ký kết nối** cho biết đường tới Controller, lần thành công và lúc mất hoặc nối lại. Độ trễ sync là thời gian mở kết nối tới chặng đầu."),

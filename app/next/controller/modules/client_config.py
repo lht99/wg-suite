@@ -145,7 +145,7 @@ def client_wait(req, **timing):
             source = route_diagnostics.client_source(who[0], db_readonly)
         if req.get('relay_v') == 1 and source:
             from modules import sync_relay
-            answer.update(sync_relay.answer(req, source, who[0]))
+            answer.update(sync_relay.answer(req, source, who[0], who[0]))
         return answer
     finally:
         HELD.release()

@@ -1,5 +1,12 @@
 # Kiểm thử
 
+## Đồng bộ qua node phụ beta139.2
+
+- Thử đường trực tiếp, ngắt đường tới Controller rồi xác nhận chuyển qua node có liên kết P2P còn mới. Ngắt node đó để thử node tiếp theo.
+- Xác nhận báo cáo sai chủ, cũ hoặc ngoài quyền bị loại. Node chuyển tiếp không đọc được khung; phát lại và vòng lặp bị chặn.
+- Thử với agent cũ, đồ thị 50 node và giao diện 375px khi hệ điều hành bật giảm chuyển động. Đèn ping và lưu lượng vẫn chạy.
+- Kiểm tra đường đi và mất/nối lại trên mạng WireGuard thật trước khi triển khai rộng.
+
 ## Gateway dự phòng beta139.1
 
 - Bật tự chuyển cho máy có agent, cấp riêng các gateway dự phòng. Khi gateway chính khỏe, xác nhận máy luôn dùng nó dù gateway khác nhanh hơn.

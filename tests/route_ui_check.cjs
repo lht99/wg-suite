@@ -2,7 +2,7 @@
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const {spawn} = require("child_process");
 const html = fs.readFileSync("app/next/controller/ui.html", "utf8");
-const style = html.match(/<style>[\s\S]*?<\/style>/)[0];
+const style = (html.match(/<style>[\s\S]*?<\/style>/g) || []).join("\n");
 const nav = html.match(/<nav class="tabs"[\s\S]*?<\/nav>/)[0];
 const panel = html.match(/<section class="panel" id="routePanel"[\s\S]*?<\/section>/)[0].replace(" hidden>", ">");
 const ui = fs.readFileSync("app/next/controller/ui.js","utf8");
@@ -18,7 +18,9 @@ const cell = (target,i) => ({source,target,state:"done",last:{at:Date.now()/1000
   analysis:{avg:[18,24,86,null,32,41][i],loss:i===3?100:0,quality:i===3?"bad":i===2?"warn":"good",
     paths:i===3?{direct:{ms:null,loss:100,kind:"measured"},via:{ms:64,loss:0,kind:"estimated"}}:{}}});
 const fixture={source,sources:[source],names,cells:targets.map(cell),round:{id:"r1",created:Date.now()/1000},
-  summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},sync:{}};
+  summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},
+  sync:{nodes:[{source,supported:true,online:true,seen:Date.now()/1000}],
+    edges:[{a:source,b:"10.8.0.3",ms:18,seen:Date.now()/1000}]}};
 let starts=0, devicePending=false;
 async function vps(action, body) {
   if(action==="device-ping") {
@@ -113,7 +115,7 @@ async function main() {
     }};
     const send=(method,params={})=>new Promise((r,j)=>{const n=++id;pending.set(n,[r,j]);ws.send(JSON.stringify({id:n,method,params}));});
     const evaluate=async expression=>(await send("Runtime.evaluate",{expression,returnByValue:true})).result.value;
-    await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"}]});
+    await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     for (const width of [375, 1100]) {
       await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width===375});
       await send("Page.navigate",{url:`http://127.0.0.1:${server.address().port}/?width=${width}`});
@@ -122,18 +124,28 @@ async function main() {
         const e=id=>document.getElementById(id), g=e("routeTopology");
         const before=[...g.querySelectorAll("circle[cx]")].map(n=>[n.getAttribute("cx"),n.getAttribute("cy")]);
         fixture.cells[0].analysis.avg=19;
-        e("routeReduceMotion").checked=true; e("routeReduceMotion").dispatchEvent(new Event("change"));
         [...e("routeResults").querySelectorAll("button")].find(b=>b.textContent.includes("Máy kho")).click();
         const after=[...g.querySelectorAll("circle[cx]")].map(n=>[n.getAttribute("cx"),n.getAttribute("cy")]);
         return {width:innerWidth,scroll:document.documentElement.scrollWidth, nodes:before.length,
           stable:JSON.stringify(before)===JSON.stringify(after), labels:g.textContent,
-          detail:e("routeDetail").textContent, noMatrix:!document.getElementById("routeModeMatrix"),
+          detail:e("routeDetail").textContent, noMatrix:!document.getElementById("routeModeMatrix") && !e("routeReduceMotion"),
           menu:!!document.querySelector('nav a[href="/#routes"]')};
       })()`);
       if (result.width!==width || result.scroll>width || result.nodes!==7 || !result.stable ||
           !result.labels.includes("18 ms") || !result.detail.includes("Trực tiếp") || !result.noMatrix || !result.menu)
         throw Error("Route UI failed at "+width+" "+JSON.stringify(result));
       console.log(width+"px OK, 7 nodes, stable positions");
+      if (!await evaluate(`!!document.querySelector("#routeSync details svg") &&
+        document.querySelector("#routeSync details").textContent.includes("18 ms")`))
+        throw Error("P2P topology missing at "+width);
+      if (!await evaluate(`(()=>{
+        const traffic=document.createElement("span"); traffic.className="presenceTraffic active";
+        const target=document.createElement("span"); target.className="routeArrived";
+        document.body.append(traffic,target);
+        const ok=getComputedStyle(traffic).animationName==="presencePulse" &&
+          getComputedStyle(target).animationName==="routeArrived";
+        traffic.remove(); target.remove(); return ok;
+      })()`)) throw Error("Animations disabled by reduced-motion at "+width);
       const checks=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
         const pause=()=>new Promise(r=>setTimeout(r,80));
         const el=id=>document.getElementById(id);
@@ -167,7 +179,7 @@ async function main() {
         cells[0].state="running"; cells[0].preview_ms=5;
         cells[1].analysis.avg=180;
         window.started=performance.now(); window.framesForPing=[{at:0,cells}];
-        e("routeReduceMotion").checked=false; e("routeSourceCreate").click();
+        e("routeSourceCreate").click();
         for(let i=0;i<100;i++) {
           await new Promise(r=>setTimeout(r,20));
           const dots=[...graph.querySelectorAll(".routeSignal[visibility=visible]")];
@@ -183,13 +195,11 @@ async function main() {
         return false;
       })()`});
       if(animation.result.value!==true) throw Error("Signal speed check "+width+" "+animation.result.description);
-      await evaluate(`delete window.framesForPing; document.getElementById("routeReduceMotion").checked=true;
-        document.getElementById("routeReduceMotion").dispatchEvent(new Event("change")); true`);
+      await evaluate(`delete window.framesForPing; true`);
       console.log(width+"px signal speed, brightness and loss OK");
       if(process.env.PING_SAMPLES) {
         const timing=await send("Runtime.evaluate",{awaitPromise:true,returnByValue:true,expression:`(async()=>{
           const e=id=>document.getElementById(id), graph=e("routeTopology");
-          e("routeReduceMotion").checked=false;
           const frames=await (await fetch("/samples")).json();
           window.started=performance.now(); window.framesForPing=frames;
           e("routeSourceCreate").click();
@@ -208,20 +218,18 @@ async function main() {
             if(ms.filter(t=>t==="100%").length===2 && ms.filter(t=>t==="18 ms").length===8 &&
                !e("routeResults").textContent.includes("Đang ping")) {
               const last=Math.round(performance.now()-started);
-              e("routeReduceMotion").checked=true; e("routeReduceMotion").dispatchEvent(new Event("change"));
-              return {first,last,signal,flash,preview,reduced:!graph.querySelector(".routeSignal"),
+              return {first,last,signal,flash,preview,always:!e("routeReduceMotion"),
                       fits:document.documentElement.scrollWidth<=innerWidth};
             }
           }
         })()`});
         const measured=timing.result.value;
         console.log(width,measured);
-        if(!measured?.first || !measured.signal || !measured.flash || !measured.preview || !measured.reduced || !measured.fits)
+        if(!measured?.first || !measured.signal || !measured.flash || !measured.preview || !measured.always || !measured.fits)
           throw Error("Live route UI failed at "+width);
       }
       if (width===1100 && process.argv[2]) {
-        await evaluate(`document.getElementById("routeReduceMotion").checked=false;
-          [...document.getElementById("routeResults").querySelectorAll("button")].find(b=>b.textContent.includes("Máy kho")).click(); true`);
+        await evaluate(`[...document.getElementById("routeResults").querySelectorAll("button")].find(b=>b.textContent.includes("Máy kho")).click(); true`);
         const metrics=await send("Page.getLayoutMetrics");
         const height=Math.min(2200,Math.ceil(metrics.cssContentSize.height));
         const shot=await send("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
