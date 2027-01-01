@@ -748,12 +748,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self):
         raw = self.path
+        api = raw.partition('?')[0].startswith('/agent/api/')
         if not nas_web.host_allowed(self):
-            self.send_error(403)
+            if api:
+                self.reply(403, {'error': 'Tên miền không được phép. Kiểm tra WEB_HOSTS.'})
+            else:
+                self.send_error(403)
             return False
         relay = raw == '/api/sync-relay-v1' and self.command == 'POST'
         if self.command == 'POST' and not relay and not nas_web.origin_allowed(self):
-            self.send_error(403)
+            if api:
+                self.reply(403, {'error': 'Origin không được tin cậy. Dùng WEB_BIND=127.0.0.1 với upstream Tunnel 127.0.0.1:WEB_PORT, hoặc khai địa chỉ cloudflared trong WEB_TRUSTED_PROXIES.'})
+            else:
+                self.send_error(403)
             return False
         if raw.partition('?')[0].startswith('/agent/i/'):
             with LOCK:
@@ -789,7 +796,10 @@ class Handler(BaseHTTPRequestHandler):
             return False
         path = nas_web.manager_path(raw)
         if path is None:
-            self.send_error(404)
+            if api:
+                self.reply(404, {'error': 'Không tìm thấy API.'})
+            else:
+                self.send_error(404)
             return False
         self.path = path
         return True

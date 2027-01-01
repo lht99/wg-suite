@@ -119,7 +119,7 @@
       ["2. Mở trang web của VPS", "web", [
         p("Trang web mặc định chỉ nghe bên trong VPS (127.0.0.1), không lộ ra Internet."),
         h("Qua SSH tunnel"), p("Chạy trên máy tính của bạn, thay USER bằng tài khoản SSH, rồi giữ cửa sổ đó mở:"), cmd(`ssh -L ${v.web}:127.0.0.1:${v.web} USER@${v.vps}`), p("Sau đó mở:"), cmd(`http://127.0.0.1:${v.web}`),
-        h("Qua Cloudflare Tunnel"), steps(`Trong Cloudflare Zero Trust, tạo Public Hostname trỏ về \`http://127.0.0.1:${v.web}\`.`, "Thêm tên miền đó vào `WEB_HOSTS` trong stack rồi cập nhật stack.", "Nên bật Cloudflare Access để chỉ bạn vào được.")]],
+        h("Qua Cloudflare Tunnel"), steps(`Trong Cloudflare Zero Trust, tạo Public Hostname trỏ về \`http://127.0.0.1:${v.web}\`.`, "Với agent, giữ `WEB_BIND=127.0.0.1`, thêm hostname vào `WEB_HOSTS` và dùng upstream loopback. Nếu bind IP LAN, phải thêm địa chỉ cloudflared vào `WEB_TRUSTED_PROXIES`; nếu không POST sẽ bị chặn.", "Nên bật Cloudflare Access để chỉ bạn vào được.")]],
       ["3. Mở port trên VPS", "firewall", [
         p(`Có **hai lớp** tường lửa. Thiếu một lớp là không kết nối được. Cần mở **UDP ${v.udp}** và **TCP ${v.sync}**.`),
         h("Lớp 1: nhà cung cấp VPS"), p("Mở trang quản lý VPS, thêm hai quy tắc chiều vào (Inbound hoặc Ingress), nguồn `0.0.0.0/0`:"),

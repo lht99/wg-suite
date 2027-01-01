@@ -76,7 +76,7 @@ Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_
 
 ### Một cổng web cho agent
 
-Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` nếu proxy truy cập được listener qua loopback. Khai hostname trong `WEB_HOSTS`. Nếu proxy chạy ở địa chỉ khác, khai địa chỉ proxy trong `WEB_TRUSTED_PROXIES` và trỏ upstream đến listener mà proxy truy cập được.
+Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, giữ `WEB_BIND=127.0.0.1`, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` và khai hostname trong `WEB_HOSTS`. Nếu bind IP LAN, khai đúng địa chỉ cloudflared trong `WEB_TRUSTED_PROXIES`; Origin sai sẽ bị chặn và không được nới lỏng kiểm tra.
 
 Cổng interface cũ mặc định đóng. Khi cần chuyển tiếp relay cũ, đặt `WEB_LEGACY_PORTS=1` rồi khởi động lại agent. Bản chuyển tiếp 145 chỉ mở lại các cổng đã lưu trước nâng cấp.
 

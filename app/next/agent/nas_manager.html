@@ -121,7 +121,9 @@ async function call(path, body) {
   let r;
   try { r = await fetch("/agent/api/" + path, body === undefined ? {} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)}); }
   catch { throw new Error("Mất liên lạc với NAS. Kiểm tra container còn chạy."); }
-  const data = await r.json(); if ((data.need_code || data.set_up) && path === "login") $("loginCodeBox").hidden = false; if (data.set_up) { $("loginSetUp").replaceChildren(...picture(data.set_up)); $("loginSetUp").hidden = false; $("loginCodeBox").before($("loginSetUp")); } if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
+  let data; try { data = await r.json(); } catch { throw new Error(`Phản hồi không hợp lệ (${r.status})`); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error(`Phản hồi không hợp lệ (${r.status})`);
+  if ((data.need_code || data.set_up) && path === "login") $("loginCodeBox").hidden = false; if (data.set_up) { $("loginSetUp").replaceChildren(...picture(data.set_up)); $("loginSetUp").hidden = false; $("loginCodeBox").before($("loginSetUp")); } if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
 }
 async function busy(button, label, action) {
   const text = button.textContent; button.disabled = true; button.textContent = label; fail("");
