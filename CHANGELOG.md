@@ -1,5 +1,12 @@
 # Thay đổi
 
+## beta144.3
+
+- Controller phân phối endpoint theo bắt tay VPS, sau đó P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng và relay là đường cuối.
+- Tab Thiết bị không hiện nguồn endpoint. Xem nguồn và tuổi trong chi tiết Chẩn đoán route.
+- Đèn lưu lượng nháy khi RX và TX đều tăng trong cửa sổ trượt 15 giây. Không đòi tốc độ bằng nhau. Khi còn lưu lượng hai chiều, đèn tiếp tục nháy. Tốc độ cao nháy nhanh và sáng hơn.
+- Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+
 ## beta144.2
 
 - Controller phân phối endpoint theo bắt tay VPS, sau đó P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng; relay là đường cuối.
