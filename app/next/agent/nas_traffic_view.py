@@ -14,7 +14,6 @@ CSS = """
 .peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:8px;flex:none}
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
 .peer-traffic{display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;flex:none;margin-right:6px;vertical-align:middle}
-.peer-traffic.lit{background:#398bb0;box-shadow:0 0 3px #398bb060}
 .peer-traffic.active{background:#38bdf8;box-shadow:0 0 7px #38bdf880;filter:brightness(var(--traffic-light,1));animation:traffic-pulse var(--traffic-period,2s) ease-in-out infinite}
 @keyframes traffic-pulse{0%,100%{opacity:.55}50%{opacity:1}}
 .peer-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
@@ -59,7 +58,7 @@ def networks(value, ip=''):
 
 def situation(p):
     """(class of the dot, words)"""
-    if p.get('connected') and (p.get('rx_bps') or 0) + (p.get('tx_bps') or 0) > 0:
+    if p.get('connected') and (p.get('rx_bps') or 0) > 0 and (p.get('tx_bps') or 0) > 0:
         return 'flow', 'Đang truyền dữ liệu'
     if p.get('connected'):
         return 'connected', 'Đã kết nối'
@@ -76,7 +75,7 @@ def indicator(p):
     css, words = situation(p)
     rate = (p.get('rx_bps') or 0) + (p.get('tx_bps') or 0)
     dot = 'peer-dot' + (' connected' if css else '')
-    traffic = 'peer-traffic' + (' lit' if css else '') + (' active' if css == 'flow' else '')
+    traffic = 'peer-traffic' + (' active' if css == 'flow' else '')
     style = light_style(rate) if css == 'flow' else ''
     return (f'<span class="{dot}" title="{words}"></span>'
             f'<span class="{traffic}" title="Lưu lượng RX/TX"{style}></span>')

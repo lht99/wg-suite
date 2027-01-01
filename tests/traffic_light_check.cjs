@@ -18,19 +18,15 @@ function setup() {
     expire: () => { const pending = timers; timers = []; pending.forEach(fn => fn()); }};
 }
 
-test("handshake, one-way traffic, smoothing and idle", () => {
-  const {update, light, advance, expire} = setup(), slow = light(), fast = light();
-  update(slow, false, 1000000);
-  assert(!slow.classList.contains("lit")); assert(!slow.classList.contains("active"));
-  update(slow, true, 0);
-  assert(slow.classList.contains("lit")); assert(!slow.classList.contains("active"));
-  update(slow, true, 10); update(fast, true, 1000000);
+test("traffic requires fresh handshake and both RX and TX", () => {
+  const {update, light} = setup(), slow = light(), fast = light();
+  for (const [online, rx, tx] of [[false, 100, 100], [true, 1000000, 0], [true, 0, 1000000], [true, 0, 0]]) {
+    update(slow, online, rx, tx);
+    assert(!slow.classList.contains("active"));
+  }
+  update(slow, true, 10, 10); update(fast, true, 500000, 500000);
   assert(slow.classList.contains("active"));
   assert(parseFloat(fast.props["--traffic-period"]) < parseFloat(slow.props["--traffic-period"]));
-  const before = parseFloat(fast.props["--traffic-period"]);
-  update(fast, true, 10);
-  assert(parseFloat(fast.props["--traffic-period"]) > before);
-  advance(100); update(fast, true, 0); assert(fast.classList.contains("active"));
-  advance(1500); expire(); assert(!fast.classList.contains("active")); assert(fast.classList.contains("lit"));
-  update(fast, false, 1); assert(!fast.classList.contains("lit"));
+  update(fast, true, 0, 1000000);
+  assert(!fast.classList.contains("active"));
 });

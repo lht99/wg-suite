@@ -329,7 +329,7 @@ class StoreTests(unittest.TestCase):
         self.assertIn(self.gw, presence["gateways"])
         self.assertEqual(presence["gateway_states"][self.gw], "offline")
         self.assertIsNone(presence["controller_state"])
-        report["reports"][self.gw]["peers"][0]["handshake"] = now - 2
+        report["reports"][self.gw]["peers"][0]["handshake"] = now - 29
         path.write_text(json.dumps(report))
         self.assertEqual(self.store.health()["peer_presence"][self.peer]["gateway_states"][self.gw], "online")
         report["reports"][self.gw]["peer_reported_at"] = now + 1
@@ -338,6 +338,10 @@ class StoreTests(unittest.TestCase):
         with patch("time.time", return_value=now + 1):
             path.write_text(json.dumps(report))
             self.assertEqual(self.store.health()["peer_presence"][self.peer]["gateway_states"][self.gw], "online")
+        with patch("time.time", return_value=now + 2):
+            presence = self.store.health()["peer_presence"][self.peer]
+            self.assertEqual(presence["gateway_states"][self.gw], "offline")
+            self.assertEqual(presence["gateway_rates"][self.gw], (400.0, 444.0))
         report["reports"][self.gw]["peer_reported_at"] = now - 60
         path.write_text(json.dumps(report))
         self.assertIsNone(self.store.gateway_runtime()["gateways"][0]["online_count"])

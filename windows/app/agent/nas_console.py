@@ -66,16 +66,17 @@ const amount=n=>{if(n===null)return '—';const u=['B','KB','MB','GB','TB'];let 
 function showFlow(){  // This machine sent what the device downloaded.
   const box=document.getElementById(document.getElementById('live-peers').hidden?'other-peers':'live-peers');
   for(const tr of box.querySelectorAll('tr[data-on]')){
-    const f=flowing[tr.dataset.key];if(!f)continue;const [speed,total]=tr.querySelectorAll('[data-flow]'),put=(td,down,up,after)=>{const s=td.querySelectorAll('span');s[0].textContent='↓ '+down+after;s[1].textContent='↑ '+up+after};
+    const f=flowing[tr.dataset.key];
+    WGTraffic.update(tr.querySelector('.peer-traffic'),tr.dataset.on==='1',f?.[2],f?.[3]);
+    if(!f)continue;const [speed,total]=tr.querySelectorAll('[data-flow]'),put=(td,down,up,after)=>{const s=td.querySelectorAll('span');s[0].textContent='↓ '+down+after;s[1].textContent='↑ '+up+after};
     put(speed,amount(f[3]),amount(f[2]),f[3]===null?'':'/s');speed.classList.toggle('idle',!(f[2]||f[3]));put(total,amount(f[1]),amount(f[0]),'');
-    WGTraffic.update(tr.querySelector('.peer-traffic'),tr.dataset.on==='1',(f[2]||0)+(f[3]||0));
   }
 }
 function listen(){  // Only while someone looks. The agent sends new numbers every second.
   const name=document.getElementById('wg-interface').value||document.getElementById('wg-interface').dataset.current;
   if(document.hidden||name!==flowOf){flowLine?.close();flowLine=null;flowing={}}
   if(document.hidden||flowLine&&flowLine.readyState!==2)return;
-  flowOf=name;flowLine=new EventSource('/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{const now=JSON.parse(e.data);for(const k in now)if(now[k][2]===null&&flowing[k])now[k].splice(2,2,...flowing[k].slice(2));flowing=now;showFlow()};
+  flowOf=name;flowLine=new EventSource('/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{const now=JSON.parse(e.data);flowing=now;showFlow()};
 }
 document.addEventListener('visibilitychange',listen);document.getElementById('wg-interface').addEventListener('change',listen);setInterval(listen,3000);listen();
 '''

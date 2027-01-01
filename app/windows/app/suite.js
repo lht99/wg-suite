@@ -1,35 +1,21 @@
 "use strict";
-// Shared handshake/traffic display. Rates are bytes per second, RX plus TX.
+// Keep RX and TX separate when deciding whether the link is carrying traffic.
 globalThis.WGTraffic = (() => {
-  const samples = new WeakMap();
-  function update(light, online, rate) {
+  const rates = new WeakMap();
+  function update(light, online, rx, tx) {
     if (!light) return;
-    const now = performance.now(), old = samples.get(light);
-    if (old?.timer) clearTimeout(old.timer);
-    rate = Number.isFinite(rate) && rate > 0 ? rate : 0;
-    light.classList.toggle("lit", !!online);
-    if (!online) {
-      samples.delete(light);
-      light.classList.remove("active");
+    const active = !!online && Number.isFinite(rx) && Number.isFinite(tx) && rx > 0 && tx > 0;
+    light.classList.toggle("active", active);
+    if (!active) {
+      rates.delete(light);
       return;
     }
-    const last = rate ? now : old?.last ?? -Infinity;
-    const active = !!rate || !!old && now - last < 1500;
-    const smooth = rate && old?.rate ? old.rate * 0.55 + rate * 0.45 : rate || (active ? old.rate : 0);
-    const sample = {last, rate: smooth};
-    samples.set(light, sample);
-    light.classList.toggle("active", active);
-    if (active && !rate) sample.timer = setTimeout(() => {
-      if (samples.get(light) === sample) {
-        light.classList.remove("active");
-        sample.rate = 0;
-      }
-    }, Math.max(0, 1500 - (now - last)));
-    if (active) {
-      const level = Math.min(1, Math.log10(1 + smooth) / 6);
-      light.style.setProperty("--traffic-period", (2.8 - 2.45 * level).toFixed(2) + "s");
-      light.style.setProperty("--traffic-light", (0.65 + 0.65 * level).toFixed(2));
-    }
+    const rate = rx + tx, prior = rates.get(light);
+    const smooth = prior === undefined ? rate : prior * 0.55 + rate * 0.45;
+    rates.set(light, smooth);
+    const level = Math.min(1, Math.log10(1 + smooth) / 6);
+    light.style.setProperty("--traffic-period", (2.8 - 2.45 * level).toFixed(2) + "s");
+    light.style.setProperty("--traffic-light", (0.65 + 0.65 * level).toFixed(2));
   }
   return {update};
 })();

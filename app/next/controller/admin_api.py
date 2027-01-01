@@ -13,6 +13,7 @@ import sqlite3
 import time
 import traceback
 from link_presence import Presence
+from flow import handshake_recent as light_connected
 import version
 from wgenv import NETWORK
 from modules.applied import expected
@@ -674,7 +675,7 @@ class Store:
                 presence[ip]["state"] = "offline"
         if runtime_age is not None and runtime_age <= 10:
             for ip, p in peers.items():
-                active = p.get("connected")
+                active = light_connected(p.get("handshake"), now)
                 observe(ip, active)
                 if ip in presence:
                     public_endpoint(ip, p)
@@ -690,13 +691,14 @@ class Store:
                 if p["wg_ip"] in presence:
                     states = presence[p["wg_ip"]]["gateway_states"]
                     if report["gateway_ip"] in presence[p["wg_ip"]]["gateways"]:
-                        state = link_state(p.get("online"))
+                        active = light_connected(p.get("handshake"), now)
+                        state = link_state(active)
                         public_endpoint(p["wg_ip"], p)
                         states[report["gateway_ip"]] = state
                         presence[p["wg_ip"]].setdefault("gateway_traffic", {})[report["gateway_ip"]] = p.get("traffic_active")
                         presence[p["wg_ip"]].setdefault("gateway_rates", {})[report["gateway_ip"]] = self.presence.rate(
                             "gateway:" + report["gateway_ip"], report["reported_at"], p["wg_ip"], 10, now)
-                        observe(p["wg_ip"], p.get("online"))
+                        observe(p["wg_ip"], active)
         for item in presence.values():
             sources = ([item.get("controller_state")] + list(item.get("gateway_states", {}).values()))
             if "online" in sources:

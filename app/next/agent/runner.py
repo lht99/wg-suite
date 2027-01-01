@@ -43,11 +43,11 @@ import store
 import flow
 import suite
 import wg_tunnel
+from flow import handshake_recent
 import main as launcher
 
 STATE = store.STATE
 INSTALLED_BY_WIZARD = store.configured()
-HANDSHAKE_RECENT = 180  # Same as the VPS web; WireGuard renews about every 120 s.
 LOCK = threading.Lock()
 SNAPSHOT = {"peers": [], "error": "Starting"}
 MODE = os.environ.get("NAS_AGENT_MODE", "shadow")
@@ -185,8 +185,7 @@ def console_snapshot():
                   "saved": saved.get(key, {}).get("controller_endpoint"),
                   "handshake": p["latest_handshake"],
                   "rx": p["transfer_rx"], "tx": p["transfer_tx"], "keepalive": p.get("persistent_keepalive"),
-                  "connected": bool(p["latest_handshake"] > 0 and
-                                     0 <= observed_at - p["latest_handshake"] <= HANDSHAKE_RECENT)}
+                  "connected": handshake_recent(p["latest_handshake"], observed_at)}
                  for key, p in current.items()]
     except Exception as exc:
         peers = {"error": type(exc).__name__}
@@ -442,7 +441,7 @@ def monitor():
                         peers.append({"ip": str(net.network_address), **rates.get(key, {}), "activity": activity.get(key, 0), "handshake": stamp,
                             "rx": counters[0], "tx": counters[1],
                             "online": key in online_keys,
-                            "connected": stamp > 0 and 0 <= now - stamp <= HANDSHAKE_RECENT})
+                            "connected": handshake_recent(stamp, now)})
                         break
             previous = {k: (v["transfer_rx"], v["transfer_tx"]) for k, v in current.items()}
             activity = {k: v for k, v in activity.items() if k in previous}

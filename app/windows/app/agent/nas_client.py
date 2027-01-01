@@ -33,6 +33,7 @@ from nas_interfaces import READER
 import store
 import suite
 import wg_tunnel
+from flow import handshake_recent
 import route_probe
 import peer_checks
 from modules.wg_dump import dump
@@ -703,7 +704,7 @@ class Client(threading.Thread):
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
                 'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'controller_version': self.controller_version,
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
-                           'connected': 0 <= now - live.get(p['public_key'], {}).get('latest_handshake', 0) <= 180, 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
+                           'connected': handshake_recent(live.get(p['public_key'], {}).get('latest_handshake'), now), 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
                           for p in data['config']['peers']]}
 
 

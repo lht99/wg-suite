@@ -68,7 +68,6 @@
     .presenceDot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:#64748b}
     .presenceDot.online{background:#b9f34a;box-shadow:0 0 8px #adf04c}
     .presenceTraffic{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 0;background:#64748b}
-    .presenceTraffic.lit{background:#398bb0;box-shadow:0 0 3px #398bb060}
     .presenceTraffic.active{background:#38bdf8;box-shadow:0 0 8px #38bdf8;filter:brightness(var(--traffic-light,1));animation:presencePulse var(--traffic-period,2s) ease-in-out infinite}
     @keyframes presencePulse{0%,100%{opacity:.55}50%{opacity:1}}
     .tabs{display:flex;gap:4px;border-bottom:1px solid #314158;margin-top:12px;overflow-x:auto}
@@ -176,7 +175,7 @@
       <span id="peerFilterCount" class="muted"></span>
     </div>
     <div class="scroll"><table><thead><tr><th>Thiết bị</th><th>Trạng thái</th><th>Lưu lượng</th><th class="nasOnly">Đi qua NAS</th><th></th></tr></thead><tbody id="peerRows"></tbody></table></div>
-    <details class="compactDetails"><summary>Ý nghĩa đèn trạng thái</summary><p class="muted">Đèn thứ nhất sáng: bắt tay trong 180 giây. Đèn thứ hai nhấp nháy: đang có dữ liệu hai chiều. Dòng VPS là kết nối tới VPS, các dòng khác là kết nối tới NAS.</p></details>
+    <details class="compactDetails"><summary>Ý nghĩa đèn trạng thái</summary><p class="muted">Đèn thứ nhất sáng: bắt tay trong 30 giây. Đèn thứ hai nhấp nháy: đang có dữ liệu hai chiều. Dòng VPS là kết nối tới VPS, các dòng khác là kết nối tới NAS.</p></details>
   </section>
   <details class="fold advanced"><summary>Nâng cao: vai trò của máy, bản ghi chờ</summary>
   <section class="panel">

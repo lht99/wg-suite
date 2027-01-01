@@ -95,8 +95,8 @@ function renderSources(node, p) {
     const [dot, flow, caption] = item.children;
     dot.className = "presenceDot " + (state || "unknown");
     flow.classList.add("presenceTraffic");
-    WGTraffic.update(flow, state === "online", rate);
-    flow.title = Number.isFinite(rate) && rate > 0 ? "RX/TX · " + rate + " byte/giây" : "Lưu lượng";
+    WGTraffic.update(flow, state === "online", rate?.[0], rate?.[1]);
+    flow.title = "Lưu lượng RX/TX";
     const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
     item.title = label + " · " + description;
     const text = label + (state === "unknown" || !state ? " ?" : "");

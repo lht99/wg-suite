@@ -30,7 +30,8 @@ class Presence:
                 states[ip] = (None if prior is None else
                               rx - prior[0] >= MIN_BYTES and tx - prior[1] >= MIN_BYTES)
                 rates[ip] = (None if prior is None or rx < prior[0] or tx < prior[1] else
-                             round((rx - prior[0] + tx - prior[1]) / (stamp - old[0]), 2))
+                             tuple(round((value - before) / (stamp - old[0]), 2)
+                                   for value, before in zip((rx, tx), prior)))
             self.sources[source] = (stamp, counters, states, rates)
 
     def get(self, source, stamp, ip, max_age, now):

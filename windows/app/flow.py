@@ -12,6 +12,11 @@ EVERY, FIRST, READINGS, LASTS = 1.0, 0.4, 3, 120  # Seconds, seconds, over how m
 FREE = threading.BoundedSemaphore(24)
 
 
+def handshake_recent(stamp, now):
+    """Whether the connection light should be on."""
+    return type(stamp) is int and stamp > 0 and 0 <= now - stamp <= 30
+
+
 def transfer(interface):
     """{public key: (received, sent)} since the interface or the peer started."""
     text = subprocess.run(['wg', 'show', interface, 'transfer'], check=True, capture_output=True, text=True, timeout=10).stdout

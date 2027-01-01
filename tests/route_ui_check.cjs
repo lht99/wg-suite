@@ -70,7 +70,7 @@ const server = http.createServer((req, res) => {
       const $=id=>fields[id], nameOf=id=>id;
       const presence={p:{state:"online",public_ip:"203.0.113.1",public_handshake:123,
         gateways:["g","dark"],gateway_states:{g:"online",dark:"offline"},controller_state:"online",
-        controller_rate:1000000,gateway_rates:{g:1,dark:0}}};
+        controller_rate:[500000,500000],gateway_rates:{g:[1,1],dark:[0,0]}}};
       ${filterCode}
       ${sourceCode}
       applyPeerFilters();
@@ -92,12 +92,11 @@ const server = http.createServer((req, res) => {
       const speedOK=fast.classList.contains("active") && slow.classList.contains("active") &&
         parseFloat(fast.style.getPropertyValue("--traffic-period"))<parseFloat(slow.style.getPropertyValue("--traffic-period")) &&
         +fast.style.getPropertyValue("--traffic-light")>+slow.style.getPropertyValue("--traffic-light");
-      presence.p.gateway_rates.g=0; presence.p.controller_rate=0; applyPeerFilters();
-      const held=fast.classList.contains("active") && slow.classList.contains("active");
-      await new Promise(r=>setTimeout(r,1600));
+      presence.p.gateway_rates.g=[0,1]; presence.p.controller_rate=[1000000,0]; applyPeerFilters();
+      const handshakeLit=gateway.querySelector(".presenceDot").classList.contains("online");
       const stable=controller===sources.querySelector('[data-source-key="controller"]') &&
         gateway===sources.querySelector('[data-source-key="g"]') && ms.textContent==="18 ms" &&
-        held && fast.classList.contains("lit") && slow.classList.contains("lit") &&
+        handshakeLit &&
         !fast.classList.contains("active") && !slow.classList.contains("active");
       const dark=sources.querySelector('[data-source-key="dark"]');
       const offlineInitial=dark.querySelector("[data-ping-gateway]").textContent==="-" &&
@@ -198,10 +197,10 @@ async function main() {
             const d=frame.contentDocument, s=d.createElement("style");s.textContent=css;d.head.append(s);
             const dot=d.createElement("span"), light=d.createElement("span");dot.className="peer-dot connected";light.className="peer-traffic";d.body.append(dot,light);
             const style=()=>frame.contentWindow.getComputedStyle(light);
-            WGTraffic.update(light,true,0);const idle=style().backgroundColor, quiet=style().animationName;
-            WGTraffic.update(light,true,1000000);const active=style().animationName;
-            WGTraffic.update(light,false,1000000);const off=style().backgroundColor;
-            const ok=idle!==off && quiet==="none" && active==="traffic-pulse" && dot.classList.contains("connected");frame.remove();if(!ok)return false;
+            WGTraffic.update(light,true,0,1000000);const idle=style().backgroundColor, quiet=style().animationName;
+            WGTraffic.update(light,true,500000,500000);const active=style().animationName;
+            WGTraffic.update(light,false,500000,500000);const off=style().backgroundColor;
+            const ok=idle===off && quiet==="none" && active==="traffic-pulse" && dot.classList.contains("connected");frame.remove();if(!ok)return false;
           } return true;
         })()`);
         if(!lights) throw Error("Agent traffic lights failed at "+width+" "+theme);
