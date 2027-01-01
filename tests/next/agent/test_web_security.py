@@ -88,6 +88,17 @@ class WebSecurityTests(unittest.TestCase):
         for path in ('/agent/i/wg0/', '/agent/i/wg1/', '/agent/api/guide'):
             with opener.open(base + path, timeout=5) as response:
                 self.assertEqual(response.status, 200)
+        with opener.open(base + '/guide', timeout=5) as response:
+            self.assertIn(b'id="interfaces"', response.read())
+        with opener.open(base + '/agent/api/guide', timeout=5) as response:
+            interfaces = json.load(response)['web']['interfaces']
+        self.assertEqual(interfaces, [
+            {'name': 'wg0', 'path': '/agent/i/wg0/'},
+            {'name': 'wg1', 'path': '/agent/i/wg1/'},
+        ])
+        for item in interfaces:
+            with opener.open(base + item['path'], timeout=5) as response:
+                self.assertEqual(response.geturl(), base + item['path'])
         for path in ('/guide', '/api/sync-relay-v1', '/other'):
             req = Request(base + path)
             jar.add_cookie_header(req)

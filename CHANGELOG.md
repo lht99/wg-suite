@@ -1,5 +1,10 @@
 # Thay đổi
 
+## Chưa phát hành
+
+- Agent dùng một cổng web cho quản lý, interface và Hướng dẫn. Cloudflare Tunnel dùng một hostname và một upstream.
+- Cổng interface cũ mặc định đóng. Đặt WEB_LEGACY_PORTS=1 để bật chuyển tiếp tạm thời trong bản 145.
+
 ## beta144.3
 
 - Controller phân phối endpoint theo bắt tay VPS, sau đó P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng và relay là đường cuối.

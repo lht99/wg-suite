@@ -68,6 +68,12 @@ Log hiện địa chỉ trang web và mã cài đặt. Trang web chỉ mở tron
 
 Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng bộ) và port UDP của WireGuard mà trang hiện ra.
 
+### Một cổng web cho agent
+
+Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` nếu proxy truy cập được listener qua loopback. Khai hostname trong `WEB_HOSTS`. Nếu proxy chạy ở địa chỉ khác, khai địa chỉ proxy trong `WEB_TRUSTED_PROXIES` và trỏ upstream đến listener mà proxy truy cập được.
+
+Cổng interface cũ mặc định đóng. Khi cần chuyển tiếp relay cũ, đặt `WEB_LEGACY_PORTS=1` rồi khởi động lại agent. Bản chuyển tiếp 145 chỉ mở lại các cổng đã lưu trước nâng cấp.
+
 ### Bảo vệ web quản trị khi mở ra ngoài (Cloudflare Access)
 
 Trang quản trị mặc định chỉ nghe trong VPS. Có hai cách mở từ xa mà **không** phơi nó ra Internet:

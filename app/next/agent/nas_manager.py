@@ -74,7 +74,7 @@ def new_code():
 
 def show_code():
     print('MÃ CÀI ĐẶT: %s  (nhập tại http://%s:%d)' % (CODE, BIND, PORT), flush=True)
-    print('Hoặc mở thẳng: http://%s:%d/#ma=%s' % (BIND, PORT, CODE), flush=True)
+    print('Hoặc mở thẳng: http://%s:%d/agent/#ma=%s' % (BIND, PORT, CODE), flush=True)
 
 
 def write(data):
@@ -234,6 +234,9 @@ def guide(signed):
     """Real addresses and ports for the instructions, and the state of each part for the quick check."""
     found = {'role': 'windows' if version.VERSION.endswith('-win') else 'nas', 'signed': signed, 'web': {'host': BIND, 'port': PORT}}
     if signed:
+        with LOCK:
+            found['web']['interfaces'] = [
+                {'name': name, 'path': nas_web.interface_path(name)} for name in sorted(CHILDREN)]
         try:
             found.update(version=version.VERSION.replace('-win', ''), forwarding=wg_forward.enabled(), interfaces=scan())
         except (ValueError, OSError, subprocess.SubprocessError):
