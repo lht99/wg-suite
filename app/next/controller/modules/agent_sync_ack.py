@@ -158,6 +158,9 @@ def handle_ack(req):
         measured = req.get("measured")
         if measured is not None and (type(measured) is not int or not 0 <= measured < 2**53):  # From version 115: when the counters were read, in milliseconds of that machine.
             return error
+        observation = req.get("endpoint_observation_v1")
+        if observation is not None and not peer_status:
+            return error
         problems = req.get("problems")
         if problems is not None:  # From version 94: what this agent could not set, and why.
             if not isinstance(problems, dict) or len(problems) > 256 or not all(isinstance(v, str) and len(v) <= 300 and v.isprintable() for v in problems.values()):
@@ -193,6 +196,10 @@ def handle_ack(req):
             if sync_ok:
                 record["last_sync_ok"] = now
             if peer_status or "peers" in req:
+                if observation is not None:
+                    from modules.endpoint_discovery import observe
+                    record["endpoint_evidence"] = observe(observation, peers, old.get("endpoint_evidence") or {}, ts, now)
+                    record["reporter_key"] = session[1]
                 previous = {p.get("wg_ip"): p for p in old.get("peers", [])
                             if isinstance(p, dict)} if isinstance(old.get("peers"), list) else {}
                 consecutive = (type(old.get("peer_reported_at")) is int

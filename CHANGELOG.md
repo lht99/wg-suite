@@ -1,5 +1,25 @@
 # Thay đổi
 
+## beta144.3
+
+- Controller phân phối endpoint theo bắt tay VPS, sau đó P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng và relay là đường cuối.
+- Tab Thiết bị không hiện nguồn endpoint. Xem nguồn và tuổi trong chi tiết Chẩn đoán route.
+- Đèn lưu lượng nháy khi RX và TX đều tăng trong cửa sổ trượt 15 giây. Không đòi tốc độ bằng nhau. Khi còn lưu lượng hai chiều, đèn tiếp tục nháy. Tốc độ cao nháy nhanh và sáng hơn.
+- Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+
+## beta144.2
+
+- Controller phân phối endpoint theo bắt tay VPS, sau đó P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng; relay là đường cuối.
+- Tab Thiết bị không hiện nguồn endpoint. Xem nguồn và tuổi trong chi tiết Chẩn đoán route.
+- Chưa kiểm chứng điện thoại QR tĩnh punch trực tiếp qua NAT trên mạng WireGuard thật.
+- Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+
+## beta144.1
+
+- Controller cấp endpoint công khai theo bắt tay VPS mới nhất, rồi bằng chứng P2P từ agent có quyền. Chỉ cấp cho peer được phép; LAN chỉ dùng khi xác nhận cùng mạng.
+- Giữ endpoint roaming còn hoạt động, hiển thị nguồn và tuổi endpoint trong chẩn đoán. QR tĩnh, fallback và đồng bộ giữ nguyên.
+- Chưa kiểm chứng WireGuard trên mạng thật. Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+
 ## 143
 
 - Đèn kết nối dùng bằng chứng trong 45 giây từ bắt tay, lưu lượng hai chiều, ping peer hoặc Internet qua đúng gateway. Ping mỗi 10 giây khi có bằng chứng, thăm dò mỗi 60 giây khi mất kết nối.

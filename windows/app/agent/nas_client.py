@@ -38,6 +38,8 @@ from nas_link_activity import Bidirectional
 import route_probe
 import peer_checks
 from modules.wg_dump import dump
+from modules.peer_health import RxActivity
+from modules.planner import compare_peer
 from modules import sync_state, gateway_fallback, p2p_links
 
 if sync_state.SINK is None:
@@ -85,11 +87,14 @@ def checked(config):
         twice = seen & {peer['public_key'], *nets}
         if twice:
             raise ValueError('%s nằm ở hai peer' % sorted(twice)[0])
-        if (not wg_tunnel.valid_key(peer['public_key']) or not nets or not re.fullmatch(HOST + r'|\[[0-9A-Fa-f:]+\]', host)
-                or not re.fullmatch('[0-9]{1,5}', port) or type(peer['keepalive']) is not int or not 0 <= peer['keepalive'] <= 120):
+        empty = peer['endpoint'] == '' and peer.get('endpoint_source') == 'relay'
+        valid_endpoint = bool(re.fullmatch(HOST + r'|\[[0-9A-Fa-f:]+\]', host) and re.fullmatch('[0-9]{1,5}', port))
+        if (not wg_tunnel.valid_key(peer['public_key']) or not nets or not (empty or valid_endpoint)
+                or type(peer['keepalive']) is not int or not 0 <= peer['keepalive'] <= 120):
             raise ValueError('khóa, địa chỉ hoặc dải mạng của peer %s không đúng' % str(peer.get('wg_ip'))[:15])
         seen |= {peer['public_key'], *nets}
         peers.append({'public_key': peer['public_key'], 'endpoint': peer['endpoint'], 'allowed_ips': nets, 'keepalive': peer['keepalive'],
+                      'endpoint_source': peer.get('endpoint_source') if peer.get('endpoint_source') in ('handshake_vps', 'p2p_agent', 'lan', 'ddns', 'relay') else None,
                       'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80],
                       'lan': [str(a) for a in inside(peer)], 'lan_port': peer['lan_port'] if inside(peer) else 0})
     return {'address': str(address), 'network': str(network), 'label': str(config.get('label') or '')[:80], 'dns': dns, 'peers': peers,
@@ -109,7 +114,7 @@ def inside(peer):
 def text(private, config):
     lines = ['[Interface]', 'PrivateKey = ' + private, 'Address = %s/32' % config['address'], *(['ListenPort = %d' % config['listen']] if config.get('listen') else []), *(['DNS = ' + config['dns']] if config['dns'] else []), 'MTU = 1420']
     for p in config['peers']:
-        lines += ['', '[Peer]', 'PublicKey = ' + p['public_key'], 'Endpoint = ' + p['endpoint'], 'AllowedIPs = ' + ', '.join(p['allowed_ips']), 'PersistentKeepalive = %d' % p['keepalive']]
+        lines += ['', '[Peer]', 'PublicKey = ' + p['public_key'], *(['Endpoint = ' + p['endpoint']] if p['endpoint'] else []), 'AllowedIPs = ' + ', '.join(p['allowed_ips']), 'PersistentKeepalive = %d' % p['keepalive']]
     return '\n'.join(lines) + '\n'
 
 
@@ -132,7 +137,7 @@ def commands(name, old, new):
     result = [['wg', 'set', name, 'peer', key, 'remove'] for key in before if key not in after]
     for key, p in after.items():
         was, words = before.get(key, {}), []
-        if p['endpoint'] != was.get('endpoint'):
+        if p['endpoint'] and p['endpoint'] != was.get('endpoint'):
             words += ['endpoint', p['endpoint']]
         if p['allowed_ips'] != was.get('allowed_ips'):
             words += ['allowed-ips', ','.join(p['allowed_ips'])]
@@ -211,6 +216,7 @@ class Client(threading.Thread):
         self.version = ''  # Of the last answer.
         self.controller_version = ''  # The Controller's own software version, for the update check.
         self.link_activity = Bidirectional()
+        self.endpoint_rx, self.pending_endpoints = RxActivity(), False
         self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
         self.base = self.data['config']  # The configuration as the Controller gave it, before any local failover.
@@ -251,6 +257,27 @@ class Client(threading.Thread):
         known = {p['public_key']: p['endpoint'] for p in old['peers']}
         new = self._effective(base)
         new = dict(new, peers=[p if p['live'] else dict(p, endpoint=known.get(p['public_key'], p['endpoint'])) for p in new['peers']])
+        self.pending_endpoints = False
+        protected = [p for p in new['peers'] if p.get('endpoint_source') and p['public_key'] in known
+                     and p['endpoint'] != known[p['public_key']]]
+        if protected and self.label in wg_tunnel.interfaces():
+            try:
+                current = self.endpoint_rx.annotate(dump(self.label))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                current = {}
+            peers = []
+            for p in new['peers']:
+                key = p['public_key']
+                if p in protected and key in current:
+                    wanted = dict(endpoint=p['endpoint'], allowed_ips=','.join(p['allowed_ips']), persistent_keepalive=p['keepalive'])
+                    if 'endpoint' not in compare_peer(current[key], wanted):
+                        p = dict(p, endpoint=known[key])
+                        self.pending_endpoints = True
+                elif p in protected and key not in current:
+                    p = dict(p, endpoint=known[key])
+                    self.pending_endpoints = True
+                peers.append(p)
+            new = dict(new, peers=peers)
         if new == old:
             return
         same = text('', old) == text('', new)
@@ -293,7 +320,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': self.exit_name(), 'exit_ms': getattr(self, 'exit_ms', None), 'exit_why': self.failover_why, 'agent_version': VERSION, 'page': {**nas_password.report(), **RDP()}}
+        body = {'cmd': 'client_config_v1', 'endpoint_v': 1, 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': self.exit_name(), 'exit_ms': getattr(self, 'exit_ms', None), 'exit_why': self.failover_why, 'agent_version': VERSION, 'page': {**nas_password.report(), **RDP()}}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, secret=self.data['key'], label=body['public_key'], **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])
@@ -375,7 +402,7 @@ class Client(threading.Thread):
         known, host = self.version, self.data['vps_ip']
         if not known or self.state != 'ok' or not self.wanted() or not host:
             return 1
-        body = {'cmd': 'client_wait_v1', 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known, 'diag_v': 1}
+        body = {'cmd': 'client_wait_v1', 'endpoint_v': 1, 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'version': known, 'diag_v': 1}
         body.update(sync_v=2, ping_v=1, ping_live_v=1, checks_v=1, relay_v=1, sync_report=sync_state.report(body['public_key']))
         body.update(p2p_links.report(self.label, self.base['network'], body['public_key']))
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, self.data['port'], 35, secret=self.data['key'], label=body['public_key'])
@@ -426,7 +453,8 @@ class Client(threading.Thread):
             name = p['label'] or p['wg_ip']
 
             def go(endpoint):
-                subprocess.run(['wg', 'set', self.label, 'peer', key, 'endpoint', endpoint], capture_output=True, text=True, timeout=15, check=True)
+                if endpoint:
+                    subprocess.run(['wg', 'set', self.label, 'peer', key, 'endpoint', endpoint], capture_output=True, text=True, timeout=15, check=True)
             if seen is None:
                 self.near.pop(key, None)
             elif was and was['spot'] != spot:  # Another network now.
@@ -667,6 +695,8 @@ class Client(threading.Thread):
                     print('CLIENT AUTOUPDATE ERROR', type(exc).__name__, flush=True)
                 with self.lock:
                     self.nearby()
+                    if self.pending_endpoints:
+                        self.use(self.base)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
                 self.state, self.message = 'error', str(exc) if isinstance(exc, wg_tunnel.Failed) else 'Cấu hình từ VPS chưa dùng được (%s).' % type(exc).__name__
                 if self.message != said:

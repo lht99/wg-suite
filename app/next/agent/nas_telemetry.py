@@ -71,7 +71,7 @@ def describe(event, data):
     if event == 'PEER UPDATE' and isinstance(data, dict):
         changes = data.get('changes') or {}
         said = [label + ' ' + show(changes[k].get('old')) + ' → ' + show(changes[k].get('new')) for k, label, show in
-                (('allowed_ips', 'AllowedIPs', cidrs), ('endpoint', 'địa chỉ', lambda v: endpoint(v) or 'chưa có'), ('persistent_keepalive', 'keepalive', str)) if k in changes]
+                (('allowed_ips', 'AllowedIPs', cidrs), ('endpoint', 'địa chỉ', lambda v: 'đã đặt' if v else 'chưa có'), ('persistent_keepalive', 'keepalive', str)) if k in changes]
         return 'Đang đặt cho %s: %s.' % (who(data), '; '.join(said))
     if event == 'PEER ADD' and isinstance(data, dict):
         return 'Đang thêm %s, AllowedIPs %s.' % (who(data), cidrs(data.get("allowed_ips")))
@@ -137,11 +137,7 @@ def describe(event, data):
             ip = str(ipaddress.IPv4Address(data.get('wg_ip')))
         except (ValueError, TypeError):
             return event
-        value = endpoint(data.get('endpoint'))
-        old = endpoint(data.get('old_endpoint'))
-        if old and value:
-            return f'THÀNH CÔNG: {who(dict(data, wg_ip=ip))} đổi địa chỉ từ {old} sang {value}.'
-        return f'THÀNH CÔNG: {who(dict(data, wg_ip=ip))} nhận địa chỉ {value} từ Controller.' if value else f'{ip} đã nhận địa chỉ từ Controller.'
+        return f'THÀNH CÔNG: {who(dict(data, wg_ip=ip))} nhận địa chỉ từ Controller.'
     if event in ('PLAN', 'SYNC OK'):
         counts = {k: v for k, v in data.items() if k in
                   ('add', 'update', 'remove', 'command_failures', 'unverified_peers', 'managed')

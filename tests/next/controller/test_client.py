@@ -59,6 +59,15 @@ class ClientTests(unittest.TestCase):
         self.asked = threading.Lock()  # The computer that joins asks from a thread of its own.
         self.connect, self.nas_at = connect, '203.0.113.9:40001'
         self.direction = {'state': 'here'}
+        from modules import endpoint_discovery
+        real_address = endpoint_discovery.address
+        # Documentation addresses stand in for public WireGuard endpoints in this simulation.
+        simulated_address = lambda v, public=True: v if public and isinstance(v, str) and v.startswith('203.0.113.') else real_address(v, public)
+        for patcher in (patch.object(endpoint_discovery, 'db_readonly', connect),
+                        patch.object(endpoint_discovery, 'address', simulated_address),
+                        patch.object(endpoint_discovery, 'wg_snapshot', lambda issue, interface: issue.traffic(interface))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         item = patch.object(route_diagnostics, 'db', connect)
         item.start()
         self.addCleanup(item.stop)
@@ -68,6 +77,8 @@ class ClientTests(unittest.TestCase):
                      patch.dict(os.environ, WG_ENROLL_DB=str(self.root / 'enroll.db'), WG_AGENT_REGISTRATION_KEY='m' * 40), patch.dict(agent_enroll._PRIVATE, clear=True),
                      patch.object(nas_pair, 'POLL_SECONDS', 0.02), patch.object(store, 'ROOT', self.root), patch.object(nas_client.time, 'sleep', lambda s: None),
                      patch.object(wg_tunnel, 'interfaces', lambda: list(self.pc)), patch.object(wg_tunnel, 'networks_in_use', lambda: []), patch.object(wg_tunnel, 'quick', self.quick),
+                     patch.object(nas_client, 'dump', return_value={NAS: {'endpoint': 'old.invalid:1', 'latest_handshake': 0}}),
+                     patch.object(nas_client.RxActivity, 'annotate', lambda self, peers: {k: dict(v, rx_idle_for=60) for k, v in peers.items()}),
                      patch.object(nas_client.subprocess, 'run', self.pc_wg), patch('builtins.print')):
             item.start()
             self.addCleanup(item.stop)

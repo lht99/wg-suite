@@ -55,6 +55,13 @@
     box.append(node("h3", name(origin) + " → " + name(c.target)));
     box.append(node("p", resultStatus(c)));
     if (c.last) box.append(node("p", "Lần đo · " + when(c.last.at)));
+    const links = typeof presence === "undefined" ? {} : presence;
+    const endpoint = links[origin]?.endpoint_sources?.[c.target] || links[c.target]?.endpoint_sources?.[origin];
+    if (endpoint) {
+      const sources = {handshake_vps: "Bắt tay VPS", p2p_agent: "P2P qua agent", lan: "LAN", ddns: "DDNS", relay: "Qua gateway/VPS"};
+      box.append(node("p", "Nguồn endpoint · " + (sources[endpoint.source] || "Chưa xác định") +
+        (Number.isFinite(endpoint.age_seconds) ? " · " + endpoint.age_seconds + " giây" : "")));
+    }
     const m = c.analysis || {};
     if (m.loss != null) box.append(node("p", "Mất gói " + m.loss + "%" + (m.avg == null ? "" : " · " + m.avg + " ms")));
     if (c.state === "done" && m.loss === 100) box.append(node("p", "Không trả lời", "routeBad"));

@@ -9,6 +9,7 @@ import math
 import time
 
 import nas_chain
+from flow import traffic_sample, traffic_recent
 
 CSS = """
 .peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:8px;flex:none}
@@ -174,7 +175,8 @@ def plain(rows):
     for p in rows:
         nets = [n.strip() for n in str(p['allowed_ips']).split(',')]
         ip = next((n[:-3] for n in nets if n.endswith('/32')), '')
+        marks = traffic_sample(('plain', p['public_key']), time.monotonic(), (p['rx'], p['tx']))
         result.append({'key': p['public_key'][:12], 'public_key': p['public_key'], 'activity': p.get('activity'), 'keepalive': p.get('keepalive'), 'ip': ip, 'allowed_ips': p['allowed_ips'], 'endpoint': p['endpoint'], 'handshake': p['handshake'], 'rx': p['rx'], 'tx': p['tx'],
-                       'traffic_active': (p.get('rx_bps') or 0) > 0 and (p.get('tx_bps') or 0) > 0,
+                       'traffic_active': traffic_recent(time.monotonic(), *marks),
                        'rx_bps': p.get('rx_bps'), 'tx_bps': p.get('tx_bps'), 'online': p['online_estimate'], 'connected': p['connected_estimate']})
     return result

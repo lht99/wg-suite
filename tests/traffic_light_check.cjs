@@ -27,6 +27,7 @@ test("traffic requires both RX and TX", () => {
   update(slow, true, 10, 10); update(fast, true, 500000, 500000);
   assert(slow.classList.contains("active"));
   assert(parseFloat(fast.props["--traffic-period"]) < parseFloat(slow.props["--traffic-period"]));
+  assert(parseFloat(fast.props["--traffic-light"]) > parseFloat(slow.props["--traffic-light"]));
   update(fast, false, 0, 1000000);
   assert(!fast.classList.contains("active"));
 });

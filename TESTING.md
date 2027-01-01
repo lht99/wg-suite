@@ -1,5 +1,11 @@
 # Kiểm thử
 
+## Endpoint beta144.1
+
+- Kiểm tra ưu tiên bắt tay VPS, bằng chứng P2P còn mới và đúng quyền, từ chối endpoint LAN cho peer ngoài mạng và báo cáo cũ.
+- Thử điện thoại QR trong LAN không hỗ trợ hairpin, peer ngoài chủ động bắt tay; xác nhận giữ endpoint roaming còn sống. Kiểm tra nguồn và tuổi trên màn hình 375px và desktop.
+- Mạng WireGuard thật và NAT cần kiểm tra riêng. Có thể quay về bản 143 sau khi sao lưu trạng thái.
+
 ## Đồng bộ qua node phụ beta139.2
 
 - Thử đường trực tiếp, ngắt đường tới Controller rồi xác nhận chuyển qua node có liên kết P2P còn mới. Ngắt node đó để thử node tiếp theo.

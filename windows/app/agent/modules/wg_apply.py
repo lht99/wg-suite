@@ -9,7 +9,7 @@ ERRORS = {}  # public key -> why the last change of this peer was refused.
 
 
 def run(cmd):
-    log("WG APPLY CMD", cmd, level="debug")
+    log("WG APPLY CMD", {"operation": "remove" if "remove" in cmd else "set"}, level="debug")
     try:
         subprocess.run(
             cmd, check=True, stdout=subprocess.PIPE,
@@ -17,8 +17,7 @@ def run(cmd):
         )
         return True
     except (OSError, subprocess.CalledProcessError) as exc:
-        ERRORS[cmd[4]] = (getattr(exc, "stderr", "") or "").strip().splitlines()[-1:] or [str(exc)]
-        ERRORS[cmd[4]] = ERRORS[cmd[4]][0][:200]
+        ERRORS[cmd[4]] = "WireGuard từ chối thay đổi (%s)" % type(exc).__name__
         return False
 
 

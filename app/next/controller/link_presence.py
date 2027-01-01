@@ -1,6 +1,6 @@
 """Read-only bidirectional presence estimates from consecutive snapshots."""
 import threading
-from flow import link_recent
+from flow import link_recent, traffic_delta, traffic_recent
 
 MIN_BYTES = 128
 
@@ -22,15 +22,16 @@ class Presence:
                 counters[p["wg_ip"]] = (rx, tx)
         with self.lock:
             old = self.sources.get(source)
-            if old and stamp == old[0]:
+            if old and stamp <= old[0]:
                 return
             consecutive = old and 0 < stamp - old[0] <= max_gap
-            states, rates = {}, {}
+            states, rates, directions = {}, {}, {}
             activity = dict(old[4]) if old else {}
             for ip, (rx, tx) in counters.items():
                 prior = old[1].get(ip) if consecutive else None
-                states[ip] = (None if prior is None else
-                              rx > prior[0] and tx > prior[1])
+                marks = old[5].get(ip, (None, None)) if consecutive else (None, None)
+                directions[ip] = traffic_delta(prior, (rx, tx), marks, stamp)
+                states[ip] = None if prior is None else traffic_recent(stamp, *directions[ip])
                 rates[ip] = (None if prior is None or rx < prior[0] or tx < prior[1] else
                              tuple(round((value - before) / (stamp - old[0]), 2)
                                    for value, before in zip((rx, tx), prior)))
@@ -39,7 +40,12 @@ class Presence:
                 elif rates[ip] is None:
                     activity.pop(ip, None)
             activity = {ip: at for ip, at in activity.items() if ip in counters and link_recent(stamp, at)}
-            self.sources[source] = (stamp, counters, states, rates, activity)
+            self.sources[source] = (stamp, counters, states, rates, activity, directions)
+
+    def traffic_at(self, source, ip):
+        with self.lock:
+            row = self.sources.get(source)
+            return row[5].get(ip, (None, None)) if row else (None, None)
 
     def activity_at(self, source, ip):
         with self.lock:
