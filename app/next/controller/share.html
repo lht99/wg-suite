@@ -8,11 +8,11 @@ button{font:inherit;min-height:46px;padding:9px 18px;border-radius:10px;border:1
 summary{cursor:pointer;color:#91c5ff}pre{background:#101d2e;border:1px solid #314158;border-radius:8px;padding:10px 12px;font:13px/1.55 ui-monospace,Consolas,monospace}
 </style></head><body><main><section><h1 id="title">Cấu hình VPN</h1><p id="text">Đang kiểm tra link…</p>
 <button id="open" class="main" hidden>Xem QR và tải config</button><div id="result"></div></section></main>
-<script nonce="__NONCE__" src="/peerconfig.js"></script><script nonce="__NONCE__">
+<script nonce="__NONCE__" src="/controller/peerconfig.js"></script><script nonce="__NONCE__">
 "use strict";
 const $ = id => document.getElementById(id), token = location.hash.slice(1);
 async function call(open) {
-  const r = await fetch("/api/share", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({token, open})});
+  const r = await fetch("/controller/api/share", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({token, open})});
   const data = await r.json().catch(() => ({})); if (!r.ok) throw new Error(data.error || "Không mở được link."); return data;
 }
 function fail(e) { $("text").textContent = e.message; $("text").className = "bad"; $("open").hidden = true; }

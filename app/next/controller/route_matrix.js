@@ -258,7 +258,7 @@
     const items = cells().slice().sort((a,b)=>a.target.localeCompare(b.target));
     const done = items.filter(c=>c.state==="done").length;
     const running = items.filter(c=>c.state==="running").length;
-    if (running) el("routeStatus").textContent += " · Đang ping "+running+" đích · Xong "+done+"/"+items.length;
+    if (running) el("routeStatus").textContent += " · Đang ping "+running+" đích · Xong "+done+"/controller/"+items.length;
     if (list.children.length !== items.length) list.replaceChildren();
     items.forEach((c,i) => {
       const b = list.children[i] || node("button");

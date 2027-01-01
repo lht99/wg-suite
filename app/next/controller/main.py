@@ -851,7 +851,7 @@ def share_peer(form, header=''):
         return {'ok': True}
     token, expires = peer_share.create(ip, key, form.get('hours'), form.get('once') is True)
     audit('peer_shared', ip, {'expires': expires, 'once': form.get('once') is True})
-    return {'base': outside_address(header), 'path': '/share#' + token, 'expires': expires}
+    return {'base': outside_address(header), 'path': '/controller/share#' + token, 'expires': expires}
 
 
 def outside_address(header):
@@ -1461,7 +1461,8 @@ SCRIPTS = ('/first.js', '/ui.js', '/rules.js', '/enroll.js', '/peerconfig.js', '
 def named_scripts(page):
     """The address of a script changes with its content, so a browser may keep it for good."""
     for path in SCRIPTS:
-        page = page.replace(b'src="%s"' % path.encode(), b'src="%s?v=%s"' % (path.encode(), script(path)[2].encode()))
+        public = path if path == '/guide.js' else '/controller' + path
+        page = page.replace(b'src="%s"' % public.encode(), b'src="%s?v=%s"' % (public.encode(), script(path)[2].encode()))
     return page
 
 
@@ -1566,7 +1567,8 @@ class Handler(admin_api.Handler):
         if not host_allowed(header) and not (self.first_visit() and settings.is_domain(host_name(header))):
             raise admin_api.Problem(403, 'Tên miền này chưa được cho phép. Thêm vào WEB_HOSTS trong stack rồi cập nhật stack.')
         origin = self.headers.get('Origin')
-        if self.headers.get('Sec-Fetch-Site') == 'cross-site' or (origin is not None and origin not in ('http://' + header, 'https://' + header)):
+        scheme = 'https' if self.secure_web() else 'http'
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site' or (origin is not None and origin != scheme + '://' + header):
             raise admin_api.Problem(403, 'Yêu cầu từ trang khác bị từ chối')
 
     def authorize(self):
@@ -1622,9 +1624,15 @@ class Handler(admin_api.Handler):
         except ValueError:
             return ''
 
+    def secure_web(self):
+        """Only a local reverse proxy may assert the external scheme."""
+        return (isinstance(self.connection, ssl.SSLSocket) or
+                ipaddress.ip_address(self.client_address[0]).is_loopback and
+                self.headers.get('X-Forwarded-Proto') == 'https')
+
     def new_cookie(self):
-        cookie = '%s=%s; Path=/; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
-        return 'Set-Cookie', cookie + ('; Secure' if isinstance(self.connection, ssl.SSLSocket) or self.headers.get('X-Forwarded-Proto') == 'https' else '')
+        cookie = '%s=%s; Path=/controller; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
+        return 'Set-Cookie', cookie + ('; Secure' if self.secure_web() else '')
 
     def step(self):
         if settings.read('settings.json') is None:
@@ -1649,7 +1657,7 @@ class Handler(admin_api.Handler):
                 return self.page('share.html', [('X-Robots-Tag', 'noindex')])
             if path == '/guide' and self.command == 'GET':
                 self.guard()
-                return self.page(content=suite.shared('guide.html'))
+                return self.page(content=suite.shared('guide.html').replace(b'src="/guide.js"', b'data-api="/controller/api/guide" src="/guide.js"'))
             if path in SCRIPTS and self.command == 'GET':
                 return self.send_script(path)
             if path == '/' and self.command == 'GET':
@@ -1675,7 +1683,22 @@ class Handler(admin_api.Handler):
             return self.send(500, {'error': 'Lỗi trong chương trình (%s). Xem log container.' % type(exc).__name__})
         super().dispatch()
 
-    do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = dispatch
+    def web_request(self):
+        raw = self.path
+        path, sep, query = raw.partition('?')
+        if path.startswith('/agent') or path.startswith('/controller/') and path[12:].startswith('/'):
+            return self.send(404, {'error': 'Không tìm thấy'})
+        if path == '/controller' or path == '/':
+            return self.send(307, b'', headers=[('Location', '/controller/' + (sep + query if sep else ''))])
+        if path.startswith('/controller/'):
+            self.path = raw[len('/controller'):]
+        elif path not in ('/ready', '/guide', '/guide.js'):
+            if path.startswith(('/api/', '/admin/v1/')) or path in SCRIPTS or path in ('/install', '/settings', '/share'):
+                return self.send(307, b'', headers=[('Location', '/controller' + raw)])
+            return self.send(404, {'error': 'Không tìm thấy'})
+        return self.dispatch()
+
+    do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = web_request
 
     def api(self, path):
         step = self.step()

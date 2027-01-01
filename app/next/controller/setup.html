@@ -38,7 +38,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 @media(max-width:820px){.tabs{flex-wrap:wrap;overflow:visible}.tabs a{padding:10px 11px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px}button{min-height:40px}}
 </style></head><body><main>
 <header><h1>WG Controller <small id="appVersion" style="font-size:14px;font-weight:400;color:#aab9ce"></small></h1><button class="quiet" id="logout" hidden>Đăng xuất</button></header>
-<nav id="nav" class="tabs" aria-label="Mục chính" hidden><a href="/#overview">Tổng quan <span id="navIssues"></span></a><a href="/#peers" data-tab="add">Thiết bị</a><a href="/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/settings#system" data-tab="system">Cài đặt</a><a href="/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
+<nav id="nav" class="tabs" aria-label="Mục chính" hidden><a href="/controller/#overview">Tổng quan <span id="navIssues"></span></a><a href="/controller/#peers" data-tab="add">Thiết bị</a><a href="/controller/settings#agents" data-tab="agents">Gateway <span id="navEnroll" class="navBadge"></span></a><a href="/controller/settings#system" data-tab="system">Cài đặt</a><a href="/controller/#log">Nhật ký</a><a href="/guide">Hướng dẫn</a></nav>
 <div id="blockedBox" class="enrollBanner" role="alert" hidden></div>
 <a id="enrollBanner" class="enrollBanner" href="#agents" hidden></a>
 <div id="error" role="alert" hidden></div><div id="saved" role="status" hidden></div>
@@ -88,7 +88,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 </div>
 
 <div data-step="done" hidden>
-<section id="issue" data-view="add"><p><a href="/#peers">← Danh sách thiết bị</a></p><h2 id="addTitle">Thêm thiết bị</h2><p id="addText">Cho điện thoại, máy tính. Muốn kết nối NAS thì vào mục <a href="#agents">Gateway</a>.</p>
+<section id="issue" data-view="add"><p><a href="/controller/#peers">← Danh sách thiết bị</a></p><h2 id="addTitle">Thêm thiết bị</h2><p id="addText">Cho điện thoại, máy tính. Muốn kết nối NAS thì vào mục <a href="#agents">Gateway</a>.</p>
 <div class="half"><label>Tên thiết bị<input id="peer_label" maxlength="60" placeholder="Ví dụ Điện thoại của Lan"><small>Để trống thì tự đặt một tên, sửa lại được sau.</small></label>
 <label>IP cấp cho máy này<input id="peer_ip"><small id="ipHint">Để nguyên để dùng IP trống tiếp theo.</small></label></div>
 <label id="nasBox">Đi Internet qua gateway nào?<select id="peer_gateway" style="display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4"></select><small id="gatewayHint"></small></label>
@@ -155,7 +155,7 @@ body.gate{min-height:100vh;display:grid;align-items:center;background:radial-gra
 </details>
 <ol id="steps"></ol>
 <div class="actions"><button id="check">Kiểm tra</button><button class="main" id="save">Lưu và chạy</button></div></section><section id="suite" hidden></section></div>
-</main><script nonce="__NONCE__" src="/first.js"></script><script nonce="__NONCE__" src="/peerconfig.js"></script><script nonce="__NONCE__">
+</main><script nonce="__NONCE__" src="/controller/first.js"></script><script nonce="__NONCE__" src="/controller/peerconfig.js"></script><script nonce="__NONCE__">
 "use strict";
 const $ = id => document.getElementById(id), radio = name => document.querySelector(`[name=${name}]:checked`)?.value;
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
@@ -187,7 +187,7 @@ $("code").oninput = () => { if (/^\d{8}$/.test($("code").value.trim())) { $("cod
 $("loginName").onkeydown = e => { if (e.key === "Enter") $("loginPassword").focus(); };
 async function call(path, body) {
   let r;
-  try { r = await fetch("/api/" + path, body === undefined ? {} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)}); }
+  try { r = await fetch("/controller/api/" + path, body === undefined ? {} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)}); }
   catch { throw new Error("Mất liên lạc với VPS. Kiểm tra container và SSH tunnel."); }
   let data; try { data = await r.json(); } catch { throw new Error("Phản hồi không hợp lệ (" + r.status + ")."); }
   if (r.status === 401 && step !== "login") { location.reload(); }
@@ -376,7 +376,7 @@ let editing = null;  // The device whose settings are shown in the form, or null
 let failoverTouched = false;  // Whether the user set the VPS-failover box by hand, so the suggestion does not override it.
 async function startEdit() {
   const ip = new URLSearchParams(location.search).get("edit"); if (!ip) return;
-  history.replaceState(null, "", "/settings#add");
+  history.replaceState(null, "", "/controller/settings#add");
   const peer = (await call("issued")).peers.find(p => p.wg_ip === ip && p.config); if (!peer) return fail(`Không sửa được ${ip}: thiết bị này không có cấu hình lưu trên VPS.`);
   editing = {...await call("peer-config", {wg_ip: ip, public_key: peer.public_key}), public_key: peer.public_key}; await issued(); const s = editing.settings; dnsTyped = true;
   $("addTitle").textContent = `Sửa ${editing.label || "thiết bị"} · ${ip}`; $("addText").textContent = editing.managed ? "Máy này tự nhận thay đổi sau vài giây, không cần QR." : "Lưu xong phải quét lại QR hoặc tải lại config trên thiết bị. Nếu đổi IP, thiết bị mất kết nối cho tới khi dùng config mới.";
@@ -444,7 +444,7 @@ async function issued() {
   $("peer_gateway").value = first || !nas.some(g => g.wg_ip === before && g.endpoint) && before ? usual() : before; gatewayChanged();
 }
 $("peer_close").onclick = () => $("peer_result").close();
-$("peer_result").onclose = () => { $("peer_result_body").replaceChildren(); if (editing) location.assign("/#peers"); };
+$("peer_result").onclose = () => { $("peer_result_body").replaceChildren(); if (editing) location.assign("/controller/#peers"); };
 const savePeer = (button, show) => busy(button, "Đang lưu…", async () => {
   const target = editing ? {wg_ip: editing.wg_ip, public_key: editing.public_key, new_ip: $("peer_ip").value} : {wg_ip: $("peer_ip").value === $("peer_ip").dataset.free ? "" : $("peer_ip").value};
   const p = await call(editing ? "change-peer" : "create-peer", {...target, label: $("peer_label").value, gateway: $("peer_gateway").value, gateways: nas.map(g => g.wg_ip).filter(ip => !skipped.has(ip)), backup_exits: [...backups], gateway_allowed: $("peer_through").value, allowed: allowedNow(), dns: $("peer_dns").value, relay: $("peer_relay").checked, failover: $("peer_failover").checked, via_vps: $("peer_via_vps").checked, listen: $("peer_listen").value.trim()});
@@ -480,7 +480,7 @@ let stopReady = false;
 const stopChanged = () => { $("stopGo").disabled = !stopReady || $("stopWord").value.trim().toUpperCase() !== "XOA"; };
 $("stopWord").oninput = stopChanged;
 $("stopBackup").onclick = () => busy($("stopBackup"), "Đang sao lưu…", async () => { await backup("stopPassword", "stopAgain"); stopReady = true; }).then(stopChanged);
-$("stopGo").onclick = () => confirm("Ngừng quản lý và xóa dữ liệu trên VPS này?\n\nHãy chắc chắn file sao lưu đã nằm trong máy bạn.") && busy($("stopGo"), "Đang xóa…", async () => { await call("stop-managing", {confirm: $("stopWord").value.trim().toUpperCase()}); location.assign("/"); });
+$("stopGo").onclick = () => confirm("Ngừng quản lý và xóa dữ liệu trên VPS này?\n\nHãy chắc chắn file sao lưu đã nằm trong máy bạn.") && busy($("stopGo"), "Đang xóa…", async () => { await call("stop-managing", {confirm: $("stopWord").value.trim().toUpperCase()}); location.assign("/controller/"); });
 $("wgSave").onclick = () => confirm("Đổi port WireGuard?\n\nMọi thiết bị và NAS đang kết nối sẽ mất kết nối cho tới khi dùng port mới.") && busy($("wgSave"), "Đang đổi…", async () => { const r = await call("interface-port", {port: $("wgPort").value}); await wgInfo(); await overview(false); done(`Đã đổi sang UDP ${r.udp_port}. Mở port này trên tường lửa, rồi quét lại QR trên từng thiết bị.`); });
 $("wgRestart").onclick = () => confirm("Khởi động lại interface? Mọi kết nối bị ngắt vài giây rồi tự nối lại.") && busy($("wgRestart"), "Đang khởi động lại…", async () => { await call("interface-restart", {}); await wgInfo(); done("Đã khởi động lại interface."); });
 const base64 = text => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -488,7 +488,7 @@ $("backupGo").onclick = () => busy($("backupGo"), "Đang sao lưu…", () => bac
 async function backup(first, second) {
   const password = $(first).value; if (password.length < 10) { $(first).focus(); throw new Error("Mật khẩu của file sao lưu phải có ít nhất 10 ký tự."); }
   if (password !== $(second).value) { $(second).focus(); throw new Error("Hai lần nhập mật khẩu không giống nhau."); }
-  const r = await fetch("/api/backup", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({password})}); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
+  const r = await fetch("/controller/api/backup", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({password})}); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
   const movable = r.headers.get("X-Movable") === "yes", shared = Number(r.headers.get("X-Preshared")), a = el("a"), now = new Date(), two = n => String(n).padStart(2, "0"); a.href = URL.createObjectURL(await r.blob()); a.download = `wg-controller-${movable ? "chuyen-vps-" : "sao-luu-"}${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}.wgbackup`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   $(first).value = $(second).value = ""; $("backupNote").hidden = r.headers.get("X-Interface-Key") === "yes"; moveLast = ""; moveShow().catch(() => {}); $("backupNote").textContent = "Khóa của interface không có trong file vì không đọc được interface đang chạy. Hãy sao lưu riêng interface đó, nếu không thiết bị phải nhận config mới sau khi khôi phục.";
   done(`Đã tải ${a.download}. ` + (movable ? "File đã đánh dấu dùng để chuyển VPS trong 7 ngày, và luôn dùng được để khôi phục." : "File này chỉ dùng để khôi phục, chưa đánh dấu chuyển VPS vì đang có lần chuyển đã đồng ý hoặc không đọc được interface.") + (shared ? ` Lưu ý: ${shared} thiết bị dùng khóa chia sẻ trước (PresharedKey) phải tạo lại sau khi chuyển.` : "") + " Giữ file và mật khẩu ở nơi an toàn, đừng để chung.");
@@ -528,12 +528,12 @@ async function moveWatch() {  // The new VPS while it waits.
 }
 let movedLast = "";
 async function movedShow() {  // The old VPS after the end: nothing here is managed any more.
-  const {move: m} = await call("move"); if (!m || m.stage !== "finished") return location.assign("/"); const text = moveText(m); if (text === movedLast) return; movedLast = text;
+  const {move: m} = await call("move"); if (!m || m.stage !== "finished") return location.assign("/controller/"); const text = moveText(m); if (text === movedLast) return; movedLast = text;
   const box = $("movedPanel"), actions = el("div", undefined, "actions"), back = el("button", "Dùng lại VPS này", "quiet"), log = el("details"), stay = m.machines.filter(g => !g.arrived);
-  back.onclick = () => confirm("Bật lại Controller trên VPS này?\n\nChỉ làm khi VPS mới đã tắt: hai máy trùng khóa sẽ giành kết nối của nhau.") && busy(back, "Đang bật…", async () => { await call("move-resume", {}); location.assign("/"); });
+  back.onclick = () => confirm("Bật lại Controller trên VPS này?\n\nChỉ làm khi VPS mới đã tắt: hai máy trùng khóa sẽ giành kết nối của nhau.") && busy(back, "Đang bật…", async () => { await call("move-resume", {}); location.assign("/controller/"); });
   log.open = !!box.querySelector("details")?.open; log.append(el("summary", "Nhật ký chuyển"), ...m.journal.map(r => el("p", `${new Date(r.time * 1000).toLocaleString("vi")} · ${r.text}`, "hint"))); actions.append(back);
   const leave = el("button", "Xóa dữ liệu và quản lý interface khác", "main"), late = stay.map(g => g.label || g.wg_ip).join(", "); actions.append(leave);
-  leave.onclick = () => { const typed = prompt(`Xóa hẳn khỏi VPS này: ${m.own ? `interface ${m.interface} và khóa của nó, ` : ""}thiết bị, quyền, khóa đăng ký, nhật ký. Không lấy lại được ở đây; VPS mới đang giữ dữ liệu này.${late ? `\n\nCHƯA SANG VPS MỚI: ${late}. Các máy này sẽ không còn hỏi được địa chỉ mới, phải tự sửa Địa chỉ VPS trên từng máy.` : ""}\n\nGõ XOA để xác nhận:`); if (typed !== null) busy(leave, "Đang xóa…", async () => { await call("move-leave", {confirm: typed.trim().toUpperCase()}); location.assign("/"); }); };
+  leave.onclick = () => { const typed = prompt(`Xóa hẳn khỏi VPS này: ${m.own ? `interface ${m.interface} và khóa của nó, ` : ""}thiết bị, quyền, khóa đăng ký, nhật ký. Không lấy lại được ở đây; VPS mới đang giữ dữ liệu này.${late ? `\n\nCHƯA SANG VPS MỚI: ${late}. Các máy này sẽ không còn hỏi được địa chỉ mới, phải tự sửa Địa chỉ VPS trên từng máy.` : ""}\n\nGõ XOA để xác nhận:`); if (typed !== null) busy(leave, "Đang xóa…", async () => { await call("move-leave", {confirm: typed.trim().toUpperCase()}); location.assign("/controller/"); }); };
   box.replaceChildren(el("h2", "Đã chuyển sang VPS khác"), el("p", `VPS này không còn quản lý máy nào, từ ${new Date(m.finished * 1000).toLocaleString("vi")}.`, "ok"),
     el("p", `Controller mới: ${m.wanted.host} · TCP ${m.wanted.port} · UDP ${m.wanted.udp}. Thêm, sửa, xóa thiết bị ở đó.`),
     !m.up ? el("p", `Interface ${m.interface} đã tắt.`) : m.own ? el("p", `Đang tắt interface ${m.interface}…`, "warn") : el("p", `Interface ${m.interface} vẫn đang chạy vì được tạo ở nơi khác, ví dụ WGDashboard. Hãy tự tắt nó: VPS mới dùng cùng khóa, hai bên sẽ giành kết nối của nhau.`, "bad"),
@@ -553,7 +553,7 @@ async function moveShow() {  // Either VPS after the installation.
     undo.append(el("summary", "Chuyển bị lỗi? Hủy và chuyển lại từ đầu"), el("p", `Xóa trên VPS này: thiết bị, quyền, khóa và interface đã nhận từ ${m.from}, cùng mọi thay đổi làm ở đây sau đó. Tài khoản web được giữ. VPS cũ không bị đụng tới.`),
       el("p", "Trên VPS cũ: Hủy chuyển hoặc Xóa trạng thái chuyển, rồi tạo mã hay file mới. Nếu VPS cũ đã kết thúc thì bấm Dùng lại VPS này trước."),
       ...(came.length ? [el("p", `Đã sang đây: ${came.join(", ")}. Sau khi xóa, các máy này mất Controller; sửa Địa chỉ VPS về VPS cũ trên từng máy.`, "warn")] : []), wipe);
-    wipe.onclick = () => { const typed = prompt("Xóa toàn bộ Controller trên VPS này, không lấy lại được. Gõ XOA để xác nhận:"); if (typed !== null) busy(wipe, "Đang xóa…", async () => { await call("move-wipe", {confirm: typed.trim().toUpperCase()}); setTimeout(() => location.assign("/"), 2500); await new Promise(r => setTimeout(r, 5000)); }); };
+    wipe.onclick = () => { const typed = prompt("Xóa toàn bộ Controller trên VPS này, không lấy lại được. Gõ XOA để xác nhận:"); if (typed !== null) busy(wipe, "Đang xóa…", async () => { await call("move-wipe", {confirm: typed.trim().toUpperCase()}); setTimeout(() => location.assign("/controller/"), 2500); await new Promise(r => setTimeout(r, 5000)); }); };
     if (m.stage === "done") return box.replaceChildren(undo); undoBox = undo; nodes.push(el("h3", `Đã chuyển từ ${m.from} sang VPS này`), ...arrivals(m.machines), ...(m.stage === "running" && m.machines.some(g => !g.arrived) ? calledBack(m) : []), el("p", (m.ended ? "VPS cũ đã kết thúc. Máy còn thiếu đang tự hỏi VPS cũ để sang đây. " : "Khi mọi máy đã sang, vào VPS cũ bấm Kết thúc trên VPS này. ") + "Thiết bị không có agent phải quét lại QR nếu config đang ghi IP cũ.")); act("Đóng thông báo", "quiet", "move-close", {}); }
   else if (m.stage === "offered") { nodes.push(el("p", `Đang cho phép VPS mới gửi yêu cầu chuyển, bằng mã hoặc file đã tải, tới ${new Date(m.expires * 1000).toLocaleDateString("vi")}.`, "hint")); act("Xóa trạng thái chuyển", "quiet", "move-cancel", {}, "Mã chuyển và các file đã tải sẽ không gửi được yêu cầu nữa.\n\nCác file đó vẫn khôi phục được."); }
   else if (m.stage === "asked") {
@@ -574,8 +574,8 @@ async function moveShow() {  // Either VPS after the installation.
     if (m.running && m.machines.some(g => !g.arrived)) nodes.push(el("h3", "Gọi thử sang VPS mới"), ...(m.checked ? marks(m.checked.items) : [el("p", "Đang gọi thử…")]),
       el("p", m.confirmed ? "Đã báo các máy đổi địa chỉ. Máy nào không nối được sẽ quay về VPS này và thử lại sau 5 phút, không mất kết nối lâu." : "Chưa báo máy nào đổi địa chỉ. Chúng vẫn dùng VPS này cho tới khi gọi được sang VPS mới. Trang VPS mới đang hiện cách mở port.", m.confirmed ? "" : "warn"));
     act("Xóa trạng thái chuyển", "quiet", "move-cancel", {}, "Xóa hẳn lần chuyển này?\n\nVPS này cho sửa lại bình thường, thiết bị và quyền giữ nguyên. Muốn chuyển nữa phải tạo mã mới." + (m.running ? "\n\nMáy đã sang VPS mới sẽ ở lại đó. Hãy tắt VPS mới nếu muốn chúng quay về." : ""));
-    if (m.running) act("Kết thúc trên VPS này", "main", "move-finish", {}, (m.machines.some(g => !g.arrived) ? "Còn máy chưa sang VPS mới, chúng sẽ mất kết nối. " : "") + "Tắt Controller trên VPS này?", () => location.assign("/"));
-  } else return location.assign("/");
+    if (m.running) act("Kết thúc trên VPS này", "main", "move-finish", {}, (m.machines.some(g => !g.arrived) ? "Còn máy chưa sang VPS mới, chúng sẽ mất kết nối. " : "") + "Tắt Controller trên VPS này?", () => location.assign("/controller/"));
+  } else return location.assign("/controller/");
   box.replaceChildren(...nodes, actions, ...(undoBox ? [undoBox] : []));
 }
 $("forgotCommand").append(copyRow("sudo docker exec wg-suite python /app/common/reset_password.py"));
@@ -589,7 +589,7 @@ $("moveMake").onclick = () => busy($("moveMake"), "Đang tạo…", async () => 
 });
 $("moveGo").onclick = () => busy($("moveGo"), "Đang nhập…", async () => {
   const file = $("moveFile").files[0]; if (!file) throw new Error("Hãy chọn file sao lưu.");
-  const r = await fetch("/api/import-state", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/octet-stream", "X-Backup-Password": base64($("movePassword").value), ...(moveSkip ? {"X-Move": "skip"} : {})}, body: file}), d = await r.json(); if (!r.ok) throw new Error(d.error || "Lỗi " + r.status);
+  const r = await fetch("/controller/api/import-state", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/octet-stream", "X-Backup-Password": base64($("movePassword").value), ...(moveSkip ? {"X-Move": "skip"} : {})}, body: file}), d = await r.json(); if (!r.ok) throw new Error(d.error || "Lỗi " + r.status);
   if (d.move) return moveForm(d.move, file);
   await scan(); if (d.present) pick(d.interface); document.querySelector("[name=source][value=import]").checked = true; sourceChanged(); $("port").value = d.port; $("host_only").value = d.host_only;
   const facts = [`Đã đọc ${d.machines} máy và khóa đăng ký. Bấm Lưu và chạy ở cuối trang để hoàn tất.`];
@@ -602,14 +602,14 @@ $("moveGo").onclick = () => busy($("moveGo"), "Đang nhập…", async () => {
 for (const b of document.querySelectorAll("[data-jump]")) b.onclick = () => $(b.dataset.jump).scrollIntoView({behavior: "smooth"});
 async function joined() {
   await together();
-  const get = async path => { const r = await fetch("/admin/v1/" + path, {headers: {"X-Admin-Request": "1"}}); if (!r.ok) throw new Error(); return r.json(); };
+  const get = async path => { const r = await fetch("/controller/admin/v1/" + path, {headers: {"X-Admin-Request": "1"}}); if (!r.ok) throw new Error(); return r.json(); };
   const [health, known, {ports, addresses, settings, hosts}] = await Promise.all([get("health"), get("peers"), call("gateway-ports")]), recent = (value, limit) => value != null && value <= limit;
   $("nasList").replaceChildren(...health.gateways.map(g => {
     const row = el("div", undefined, "request nasRow"), info = el("div"), open = el("a", "Xem thiết bị và quyền", "button"), peer = known.peers.find(p => p.wg_ip === g.wg_ip), label = peer?.label, version = g.agent_version || "", machine = version.endsWith("-win") ? "Windows" : version ? "NAS" : "";
     const online = recent(g.peer_report_age_seconds, 10) || recent(health.controller_snapshot_age_seconds, 120) && recent(g.export_age_seconds, 60) || recent(health.runtime_age_seconds, 120) && recent(g.ack_age_seconds, 90);
     const mark = g.wg_ip === defaultGateway ? el("b", "Gateway mặc định ra Internet", "ok") : el("button", "Đặt làm mặc định");
     if (g.wg_ip !== defaultGateway) mark.onclick = () => confirm(`Đặt ${label || g.wg_ip} làm gateway mặc định?\n\nThiết bị tạo mới sẽ ra Internet qua máy này. Thiết bị đang theo mặc định phải mở lại QR / config để đổi theo.`) && busy(mark, "Đang đặt…", async () => { await call("default-gateway", {wg_ip: g.wg_ip}); await issued(); if (!editing) { $("peer_gateway").value = usual(); gatewayChanged(); } await joined(); done(`Gateway mặc định: ${label || g.wg_ip}.`); });
-    open.href = "/#peers"; open.onclick = () => sessionStorage.setItem("nas", g.wg_ip); info.append(el("b", label || (machine ? machine + " chưa đặt tên" : "Chưa đặt tên")), el("small", [g.wg_ip, machine && "máy " + machine, version ? "bản " + version.replace("-win", "") : "chưa rõ phiên bản"].filter(Boolean).join(" · ")), el("small", online ? "● Đã kết nối" : "Chưa thấy kết nối gần đây", online ? "ok" : "warn"), ...(g.online_client_count == null ? [] : [el("small", `${g.online_client_count} thiết bị đã kết nối`)]));
+    open.href = "/controller/#peers"; open.onclick = () => sessionStorage.setItem("nas", g.wg_ip); info.append(el("b", label || (machine ? machine + " chưa đặt tên" : "Chưa đặt tên")), el("small", [g.wg_ip, machine && "máy " + machine, version ? "bản " + version.replace("-win", "") : "chưa rõ phiên bản"].filter(Boolean).join(" · ")), el("small", online ? "● Đã kết nối" : "Chưa thấy kết nối gần đây", online ? "ok" : "warn"), ...(g.online_client_count == null ? [] : [el("small", `${g.online_client_count} thiết bị đã kết nối`)]));
     if (version && parseInt(version, 10) < parseInt(serverVersion(), 10)) info.append(el("small", `Có bản ${serverVersion()}: ` + (machine === "Windows" ? parseInt(version, 10) === 104 ? "tạo gói Windows bên dưới rồi chạy Install.cmd trên máy đó" : "bấm Cập nhật trên trang của máy đó" : "đổi dòng image trong stack của NAS"), "warn"));
     const rename = el("button", label ? "Đổi tên" : "Đặt tên"); rename.disabled = !peer; rename.onclick = () => { const next = prompt(`Tên cho ${g.wg_ip}, ví dụ: NAS nhà, PC văn phòng`, label || ""); if (next !== null) busy(rename, "Đang lưu…", async () => { await call("name-machine", {wg_ip: g.wg_ip, public_key: peer.public_key, label: next}); await issued(); await joined(); done("Đã đổi tên."); }); };
     const udp = ports[g.wg_ip], port = el("button", "Đổi port UDP"); port.hidden = !udp;
@@ -621,7 +621,7 @@ async function joined() {
     if (own) info.append(...(own.keepalive == null ? [] : [el("small", `Keepalive ${own.keepalive} giây${own.vps ? " · gọi VPS tại " + own.vps : ""}`)]), el("small", [`OTP ${own.otp ? "đang bật" : "đang tắt"}`, own.rdp && "cho phép RDP", own.password_at && `đổi mật khẩu ${new Date(own.password_at * 1000).toLocaleDateString("vi")}`].filter(Boolean).join(" · ")));
     const ddns = hosts[g.wg_ip], place = el("button", ddns ? "Sửa DDNS" : "Đặt DDNS");
     if (ddns) info.append(el("small", `DDNS ${ddns.host}${ddns.port ? ":" + ddns.port : ""}`));
-    if (own?.lan?.length) info.append(el("small", `Trong mạng nhà: ${own.lan.map(a => a.split("/")[0]).join(", ")}`));
+    if (own?.lan?.length) info.append(el("small", `Trong mạng nhà: ${own.lan.map(a => a.split("/controller/")[0]).join(", ")}`));
     place.onclick = () => { const next = prompt(`Tên DDNS cho ${label || g.wg_ip}, ví dụ nha.duckdns.org hoặc nha.duckdns.org:51820\n\nQR và file config sẽ ghi tên này, nên nhà đổi IP không phải quét lại. Không cần chuyển tiếp port.\n\nĐể trống để bỏ. Thiết bị đang dùng QR cũ phải quét lại một lần.`, ddns ? ddns.host + (ddns.port ? ":" + ddns.port : "") : ""); if (next !== null) busy(place, "Đang tra…", async () => { const h = (await call("gateway-host", {wg_ip: g.wg_ip, host: next.trim()})).host; await joined(); done(h ? "Đã lưu DDNS. QR và file config cho điện thoại từ giờ ghi tên này; thiết bị đang dùng QR cũ phải quét lại một lần." : "Đã bỏ DDNS."); }); };
     const moving = addresses[g.wg_ip], ip = el("button", "Đổi IP"); ip.hidden = !moving;
     if (moving) {
@@ -642,14 +642,14 @@ async function load() {
   if (state === "account" || state === "login") return $(state === "account" ? "code" : "loginName").focus();
   if (state === "moved") { await movedShow(); timer = setInterval(() => movedShow().catch(() => {}), 5000); return; }
   if (state === "install") {
-    timer = setInterval(async () => { if (!$("movePanel").hidden && !(await moveWatch().catch(() => true))) location.assign("/settings#system"); else if (!$("movePanel").hidden) { const s = await call("state").catch(() => null); if (s?.step === "done") location.assign("/settings#system"); } }, 3000);
+    timer = setInterval(async () => { if (!$("movePanel").hidden && !(await moveWatch().catch(() => true))) location.assign("/controller/settings#system"); else if (!$("movePanel").hidden) { const s = await call("state").catch(() => null); if (s?.step === "done") location.assign("/controller/settings#system"); } }, 3000);
     if (await moveWatch()) return; return scan();
   }
   await together(); await Promise.all([overview(true), issued().then(() => Promise.all([wgInfo(), requests()]))]); await startEdit(); moveShow().catch(() => {}); call("release").then(releaseShow).catch(() => {}); joined().catch(() => {});
   timer = setInterval(live, 5000);
 }
 async function openAgents() {  // The next step after the installation.
-  if (location.pathname !== "/settings") return location.assign("/settings#add");
+  if (location.pathname !== "/controller/settings") return location.assign("/controller/settings#add");
   location.hash = "#add"; await load(); done("Đã cài xong. Thêm thiết bị đầu tiên bên dưới, hoặc vào mục Gateway để kết nối NAS.");
 }
 async function reopened(isPublic) {  // The web listener restarts after its own settings change.
@@ -663,13 +663,13 @@ $("create").onclick = () => busy($("create"), "Đang tạo…", async () => {
   if ($("password").value !== $("again").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
   await call("account", {code: $("code").value, username: $("username").value, password: $("password").value}); await load();
 });
-$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value, code: $("loginCode").value}); $("loginPassword").value = $("loginCode").value = ""; if (["/install", "/settings"].includes(location.pathname)) await load(); else location.reload(); });
+$("login").onclick = () => busy($("login"), "Đang đăng nhập…", async () => { await call("login", {username: $("loginName").value, password: $("loginPassword").value, code: $("loginCode").value}); $("loginPassword").value = $("loginCode").value = ""; if (["/controller/install", "/controller/settings"].includes(location.pathname)) await load(); else location.reload(); });
 $("changePassword").onclick = () => busy($("changePassword"), "Đang đổi…", async () => {
   if ($("newPassword").value !== $("newAgain").value) throw new Error("Hai lần nhập mật khẩu không giống nhau.");
   await call("password", {old: $("oldPassword").value, password: $("newPassword").value});
   for (const id of ["oldPassword", "newPassword", "newAgain"]) $(id).value = ""; $("passwordBox").open = false; done("Đã đổi mật khẩu.");
 });
-$("logout").onclick = () => busy($("logout"), "Đang thoát…", async () => { await call("logout", {}); location.assign("/"); });
+$("logout").onclick = () => busy($("logout"), "Đang thoát…", async () => { await call("logout", {}); location.assign("/controller/"); });
 $("scan").onclick = () => busy($("scan"), "Đang quét…", scan);
 $("check").onclick = () => busy($("check"), "Đang kiểm tra…", async () => { await makeInterface(); const r = await call("check", form()); steps(r.steps); done("Kiểm tra đạt. Bấm Lưu và chạy để cài."); });
 $("save").onclick = () => busy($("save"), "Đang lưu…", async () => {
@@ -688,11 +688,11 @@ function releaseShow(d) {
 }
 $("releaseCheck").onclick = () => busy($("releaseCheck"), "Đang kiểm tra…", async () => releaseShow(await call("release-check", {})));
 $("winPack").onclick = () => busy($("winPack"), "Đang tạo…", async () => {
-  const r = await fetch("/api/windows-package" + $("winMode").value); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
+  const r = await fetch("/controller/api/windows-package" + $("winMode").value); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
   const a = el("a"); a.href = URL.createObjectURL(await r.blob()); a.download = r.headers.get("Content-Disposition").match(/"(.+)"/)[1]; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   done(`Đã tạo ${a.download}, điền sẵn địa chỉ VPS này. Đổi địa chỉ hoặc port của VPS thì tạo gói mới.`);
 });
 $("showKey").onclick = () => busy($("showKey"), "Đang đọc…", async () => { const node = $("params").querySelectorAll("dd")[2].firstChild, {key, code} = await call("key", {}); node.textContent = key; node.dataset.key = key; $("codeBox").replaceChildren(copyRow(code)); });
 for (const [field, button] of [["again", "create"], ["loginPassword", "login"], ["loginCode", "login"]]) $(field).onkeydown = e => { if (e.key === "Enter") $(button).click(); };
 load().catch(e => fail(e.message));
-</script><script nonce="__NONCE__" src="/enroll.js"></script><script nonce="__NONCE__" src="/extras.js"></script><script nonce="__NONCE__" src="/suite.js"></script></body></html>
+</script><script nonce="__NONCE__" src="/controller/enroll.js"></script><script nonce="__NONCE__" src="/controller/extras.js"></script><script nonce="__NONCE__" src="/controller/suite.js"></script></body></html>

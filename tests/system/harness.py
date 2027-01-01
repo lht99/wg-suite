@@ -72,12 +72,16 @@ class Refused(AssertionError):
 
 class Browser:
     front_ports = set()
+    controller_ports = set()
 
     def __init__(self, port):
         self.port, self.cookie, self.headers = port, '', {}
         self.front, self.interfaces = port in self.front_ports, {}
+        self.controller = port in self.controller_ports
 
     def endpoint(self, path, port=None):
+        if getattr(self, 'controller', False) and path not in ('/guide', '/guide.js', '/ready') and not path.startswith('/controller/'):
+            path = '/controller' + path
         if not self.front:
             return 'http://127.0.0.1:%d%s' % (port or self.port, path)
         if port and port != self.port:
@@ -145,6 +149,9 @@ class Machine:
 
     def start(self):
         self.web.front = self.now and (self.windows or self.environment.get('WG_MODE') == 'agent')
+        self.web.controller = self.now and self.environment.get('WG_MODE') == 'controller'
+        if self.web.controller:
+            Browser.controller_ports.add(self.port)
         if self.web.front:
             Browser.front_ports.add(self.port)
         temporary = self.folder / (self.name + '-tmp')
