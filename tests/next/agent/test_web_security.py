@@ -133,7 +133,9 @@ class WebSecurityTests(unittest.TestCase):
     def test_legacy_opt_in_and_opaque_relay(self):
         manager.legacy_start('wg0', 12345)
         self.assertFalse(manager.LEGACY)
-        with patch.dict(os.environ, {'NAS_WEB_LEGACY_PORTS': '1'}):
+        # Legacy listeners are available only during the 145 transition.
+        with patch.dict(os.environ, {'NAS_WEB_LEGACY_PORTS': '1'}), \
+                patch.object(manager.version, 'VERSION', 'beta145.2'):
             manager.legacy_start('wg0', self.free_port())
             self.addCleanup(manager.legacy_stop, 'wg0')
             port = manager.LEGACY['wg0'].server_port
