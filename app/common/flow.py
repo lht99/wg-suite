@@ -12,9 +12,76 @@ EVERY, FIRST, READINGS, LASTS = 1.0, 0.4, 3, 120  # Seconds, seconds, over how m
 FREE = threading.BoundedSemaphore(24)
 
 
+LINK_WINDOW = 45
+PING_ONLINE, PING_OFFLINE = 10, 60
+
+
+def link_recent(now, *stamps):
+    """Whether this link has any fresh, positive observation."""
+    return any(type(stamp) in (int, float) and stamp > 0 and 0 <= now - stamp <= LINK_WINDOW
+               for stamp in stamps)
+
+
+def link_state(now, evidence, rates=None):
+    """Resolve connection evidence and the latest traffic sample independently."""
+    valid = [(stamp, kind) for kind, stamp in evidence.items()
+             if type(stamp) in (int, float) and 0 < stamp <= now]
+    at, kind = max(valid, default=(None, None))
+    connected = link_recent(now, at)
+    traffic = (isinstance(rates, (list, tuple)) and len(rates) >= 2
+               and all(type(v) in (int, float) and v > 0 for v in rates[:2]))
+    return {'connected': connected, 'last_evidence_at': at, 'evidence_source': kind,
+            'traffic_active': traffic, 'ping_interval': PING_ONLINE if connected else PING_OFFLINE}
+
+
 def handshake_recent(stamp, now):
-    """Whether the connection light should be on."""
-    return type(stamp) is int and stamp > 0 and 0 <= now - stamp <= 30
+    return link_recent(now, stamp)
+
+
+_evidence = {}
+_ping_ms = {}
+_evidence_lock = threading.Lock()
+
+
+def note_link(source, target, at, kind='ping', ms=None):
+    with _evidence_lock:
+        for key, stamp in list(_evidence.items()):
+            if not link_recent(at, stamp):
+                del _evidence[key]
+        if len(_evidence) >= 512:
+            _evidence.pop(next(iter(_evidence)))
+        _evidence[source, target, kind] = at
+        if kind == 'ping' and type(ms) in (int, float) and 0 <= ms <= 60000:
+            _ping_ms[source, target] = at, ms
+        for key, (stamp, _) in list(_ping_ms.items()):
+            if not link_recent(at, stamp):
+                del _ping_ms[key]
+
+
+def link_seen(source, *targets):
+    with _evidence_lock:
+        return max((stamp for (src, target, _), stamp in _evidence.items()
+                    if src == source and target in targets), default=0)
+
+
+def peer_link(now, handshake, activity, source, *targets, rates=None):
+    marks = {'handshake': handshake, 'traffic': activity}
+    ping = None
+    with _evidence_lock:
+        for (src, target, kind), stamp in _evidence.items():
+            if src == source and target in targets:
+                marks[kind] = max(marks.get(kind) or 0, stamp)
+        samples = [value for (src, target), value in _ping_ms.items()
+                   if src == source and target in targets and link_recent(now, value[0])]
+        if samples:
+            ping = max(samples)[1]
+    result = link_state(now, marks, rates)
+    result['ping_ms'] = ping if result['connected'] else None
+    return result
+
+
+def wall_stamp(now, moment, stamp):
+    return now - (moment - stamp) if stamp and 0 <= moment - stamp else None
 
 
 def transfer(interface):
@@ -33,7 +100,13 @@ class Meter:
         now = self.read()
         moment = (start + self.clock()) / 2
         self.readings = self.readings[-READINGS:] + [(moment, now)]
-        return {name: [*pair, *self.speed(name, moment, pair)] for name, pair in now.items()}
+        result = {}
+        for name, pair in now.items():
+            speeds = self.speed(name, moment, pair)
+            prior = self.readings[-2][1].get(name) if len(self.readings) > 1 else None
+            active = prior is not None and pair[0] > prior[0] and pair[1] > prior[1]
+            result[name] = [*pair, *speeds, active]
+        return result
 
     def speed(self, name, moment, pair):
         for before, values in self.readings[:-1]:

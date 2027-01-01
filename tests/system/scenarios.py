@@ -187,7 +187,8 @@ def tunnel_text(g):
 
 def exact(rows):
     """The pretended WireGuard receives 100000 and sends 90000 bytes per second."""
-    for received, sent, down, up in rows.values():
+    for row in rows.values():
+        received, sent, down, up = row[:4]
         assert received > 0 and sent > 0 and abs(down - 100000) < 8000 and abs(up - 90000) < 8000, rows
 
 

@@ -1,5 +1,6 @@
 """Read-only bidirectional presence estimates from consecutive snapshots."""
 import threading
+from flow import link_recent
 
 MIN_BYTES = 128
 
@@ -25,14 +26,25 @@ class Presence:
                 return
             consecutive = old and 0 < stamp - old[0] <= max_gap
             states, rates = {}, {}
+            activity = dict(old[4]) if old else {}
             for ip, (rx, tx) in counters.items():
                 prior = old[1].get(ip) if consecutive else None
                 states[ip] = (None if prior is None else
-                              rx - prior[0] >= MIN_BYTES and tx - prior[1] >= MIN_BYTES)
+                              rx > prior[0] and tx > prior[1])
                 rates[ip] = (None if prior is None or rx < prior[0] or tx < prior[1] else
                              tuple(round((value - before) / (stamp - old[0]), 2)
                                    for value, before in zip((rx, tx), prior)))
-            self.sources[source] = (stamp, counters, states, rates)
+                if rates[ip] and min(rates[ip]) > 0:
+                    activity[ip] = stamp
+                elif rates[ip] is None:
+                    activity.pop(ip, None)
+            activity = {ip: at for ip, at in activity.items() if ip in counters and link_recent(stamp, at)}
+            self.sources[source] = (stamp, counters, states, rates, activity)
+
+    def activity_at(self, source, ip):
+        with self.lock:
+            row = self.sources.get(source)
+            return row[4].get(ip) if row else None
 
     def get(self, source, stamp, ip, max_age, now):
         if type(stamp) is not int or not 0 <= now - stamp <= max_age:

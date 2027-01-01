@@ -81,7 +81,7 @@ function renderSources(node, p) {
   const existing = new Map([...node.children].map(item => [item.dataset.sourceKey, item]));
   if (!node.children.length) node.replaceChildren();
   let index = 0;
-  function source(label, kind, state, rate, gateway) {
+  function source(label, kind, state, rate, gateway, proofMs, traffic) {
     let item = existing.get(gateway);
     if (!item) {
       item = document.createElement("span");
@@ -95,7 +95,7 @@ function renderSources(node, p) {
     const [dot, flow, caption] = item.children;
     dot.className = "presenceDot " + (state || "unknown");
     flow.classList.add("presenceTraffic");
-    WGTraffic.update(flow, state === "online", rate?.[0], rate?.[1]);
+    WGTraffic.update(flow, traffic, rate?.[0], rate?.[1]);
     flow.title = "Lưu lượng RX/TX";
     const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
     item.title = label + " · " + description;
@@ -109,14 +109,15 @@ function renderSources(node, p) {
         item.append(ms);
       }
       ms.dataset.pingOnline = String(state === "online");
+      ms.dataset.proofMs = Number.isFinite(proofMs) ? Math.min(999, Math.round(proofMs)) + " ms" : "";
       if (state !== "online" || !ms.textContent) ms.textContent = "-";
     }
     if (node.children[index] !== item) node.insertBefore(item, node.children[index] || null);
     index++;
   }
-  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_rate, "controller");
+  if (p.controller_state) source("VPS", "controller", p.controller_state, p.controller_rate, "controller", p.controller_ping_ms, p.controller_traffic);
   for (const gateway of new Set([...(p.gateways || []), ...Object.keys(p.gateway_states || {})]))
-    source(nameOf(gateway), "gateway", p.gateway_states?.[gateway] || "unknown", p.gateway_rates?.[gateway], gateway);
+    source(nameOf(gateway), "gateway", p.gateway_states?.[gateway] || "unknown", p.gateway_rates?.[gateway], gateway, p.gateway_ping_ms?.[gateway], p.gateway_traffic?.[gateway]);
   for (const item of existing.values()) item.remove();
   if (!node.childNodes.length) node.textContent = "Chưa xác nhận";
 }

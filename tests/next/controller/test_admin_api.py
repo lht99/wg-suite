@@ -1,4 +1,5 @@
 import base64
+from contextlib import closing
 import importlib.util
 import json
 from pathlib import Path
@@ -340,12 +341,46 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(self.store.health()["peer_presence"][self.peer]["gateway_states"][self.gw], "online")
         with patch("time.time", return_value=now + 2):
             presence = self.store.health()["peer_presence"][self.peer]
-            self.assertEqual(presence["gateway_states"][self.gw], "offline")
+            self.assertEqual(presence["gateway_states"][self.gw], "online")
             self.assertEqual(presence["gateway_rates"][self.gw], (400.0, 444.0))
         report["reports"][self.gw]["peer_reported_at"] = now - 60
         path.write_text(json.dumps(report))
         self.assertIsNone(self.store.gateway_runtime()["gateways"][0]["online_count"])
         self.assertEqual(self.store.health()["peer_presence"][self.peer]["gateway_states"], {})
+
+    def test_device_light_uses_recent_outbound_ping_and_vpn_exit(self):
+        from modules import peer_checks_api, route_diagnostics
+        _, rev = self.store.get_link(self.gw, self.peer)
+        self.store.set_link(self.gw, self.peer, True, '"' + rev + '"')
+        now = int(time.time())
+        report = {"version": 2, "reports": {self.gw: {"peer_reported_at": now, "peers": [
+            {"wg_ip": self.peer, "handshake": now - 119, "rx_bytes": 99999, "tx_bytes": 0,
+             "persistent_keepalive": 25}]}}}
+        path = self.db.parent / "controller-agent-acks.json"
+        path.write_text(json.dumps(report))
+        def state():
+            return self.store.health()["peer_presence"][self.peer]
+        with self.store.reading() as con:
+            keys = dict(con.execute("SELECT wg_ip,public_key FROM gateways"))
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.executescript(peer_checks_api.SCHEMA + route_diagnostics.SCHEMA)
+            con.execute("INSERT INTO peer_checks VALUES(?,?,?,?,?,?,?, ?,?)",
+                        ("ping", "device", self.peer, keys[self.peer], self.gw, now - 2, now + 8,
+                         "done", json.dumps({"status": "ok", "times": [12]})))
+        with patch("time.time", return_value=now):
+            self.assertEqual(state()["gateway_states"][self.gw], "online")
+            self.assertEqual(state()["gateway_ping_ms"][self.gw], 12)
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("UPDATE peer_checks SET created=?", (now - 46,))
+        with patch("time.time", return_value=now):
+            self.assertEqual(state()["gateway_states"][self.gw], "offline")
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("INSERT INTO route_jobs VALUES(?,?,?,?,?,?,?,?,?)",
+                        ("internet", "round", self.peer, "1.1.1.1", now+10, keys[self.peer], "done", now-3,
+                         json.dumps({"exit_peer": keys[self.gw], "ping": {"status": "ok", "ms": [32]}})))
+        with patch("time.time", return_value=now):
+            self.assertEqual(state()["gateway_states"][self.gw], "online")
+            self.assertIsNone(state()["gateway_ping_ms"][self.gw])
 
     def test_alerts_use_fresh_sources_only(self):
         health = {"observed_at": 123, "runtime_age_seconds": 10,

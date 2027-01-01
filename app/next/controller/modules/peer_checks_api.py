@@ -7,6 +7,7 @@ import time
 
 import peer_checks
 import route_probe
+from flow import LINK_WINDOW, PING_OFFLINE
 from settings import Invalid
 from modules import route_diagnostics as diag
 
@@ -132,34 +133,75 @@ def view(form):
             'result': json.loads(result) if result else None}
 
 
+def link_proofs(con, now, keys):
+    """Recently completed, authenticated checks, indexed by source and next peer."""
+    proofs = {}
+    sources = set(keys.values())
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE name IN ('peer_checks','route_jobs')")}
+    for table, stamp, kind in (('peer_checks', 'created', " AND p.kind='device'"), ('route_jobs', 'dispatched', '')):
+        if table not in tables:
+            continue
+        rows = con.execute(f"""SELECT p.source,p.target,p.{stamp},p.result FROM {table} p
+            JOIN gateways g ON g.wg_ip=p.source AND g.public_key=p.owner
+            WHERE p.state='done' AND p.{stamp} BETWEEN ? AND ?{kind}
+            ORDER BY p.{stamp} DESC LIMIT 1024""", (now - LINK_WINDOW, now))
+        for source, target, at, raw in rows:
+            if source not in sources:
+                continue
+            try:
+                result = json.loads(raw or '{}')
+                ping = result.get('ping', {}) if table == 'route_jobs' else result
+                times = ping.get('ms' if table == 'route_jobs' else 'times') or []
+                if ping.get('status') != 'ok' or not times:
+                    continue
+                kind = 'ping'
+                if target in route_probe.INTERNET:
+                    exit_key = result.get('exit_peer')
+                    target = keys.get(exit_key)
+                    if not target and exit_key:
+                        from modules.route_web import names
+                        target = names((exit_key,))[1].get(exit_key)
+                    if not target:
+                        continue
+                    kind = 'internet'
+                    ms = None
+                else:
+                    ms = sum(times) / len(times)
+                if at > proofs.get((source, target), (0, None, None))[0]:
+                    proofs[source, target] = at, ms, kind
+            except (AttributeError, ValueError, TypeError):
+                continue
+    return proofs
+
+
 def devices(form, presence=None, controller=None):
     now = int(time.time())
     start = form.get('start') in ('yes', 'resume')
-    gap = 2 if form.get('start') == 'resume' else 10
     allowed = diag.inventory() if start else {}
     with closing(diag.db()) as con, con:
         con.executescript(SCHEMA)
         if start:
             con.execute('BEGIN IMMEDIATE')
             con.execute('DELETE FROM peer_checks WHERE expires<?', (now - 600,))
-            for source, owner in con.execute("SELECT wg_ip,public_key FROM gateways WHERE role IN ('gateway','dual')"):
+            nodes = con.execute("SELECT wg_ip,public_key,role FROM gateways").fetchall()
+            gateways = {ip for ip, _, role in nodes if role in ('gateway', 'dual')}
+            for source, owner, role in nodes:
                 if source not in allowed or status(con, source, owner, now) != 'ready':
                     continue
-                targets = allowed[source] & allowed['controller'] - set(route_probe.INTERNET)
-                if presence is not None:
-                    targets = {ip for ip in targets if presence.get(ip, {}).get('gateway_states', {}).get(source) == 'online'}
-                recent = {r[0] for r in con.execute("""SELECT target FROM peer_checks WHERE kind='device'
-                    AND source=? AND owner=? AND (created>? OR (state!='done' AND expires>?))""",
-                    (source, owner, now - gap, now))}
-                for target in sorted(targets - recent):
+                targets = allowed[source] - set(route_probe.INTERNET)
+                if role not in ('gateway', 'dual'):
+                    targets &= gateways | {controller}
+                for target in sorted(targets):
+                    link = (presence or {}).get(source, {}).get('links', {}).get(target)
+                    if link is None:
+                        link = (presence or {}).get(target, {}).get('links', {}).get(source)
+                    gap = link['ping_interval'] if link else PING_OFFLINE
+                    last = con.execute("""SELECT created,state,expires FROM peer_checks
+                        WHERE kind='device' AND source=? AND target=? AND owner=?
+                        ORDER BY created DESC LIMIT 1""", (source, target, owner)).fetchone()
+                    if last and (now - last[0] < gap or last[1] != 'done' and last[2] > now):
+                        continue
                     queue(con, 'device', source, owner, target, now)
-            for source, owner in con.execute("SELECT wg_ip,public_key FROM gateways"):
-                if (controller and presence.get(source, {}).get('controller_state') == 'online'
-                        and source in allowed and controller in allowed[source]
-                        and status(con, source, owner, now) == 'ready'
-                        and not con.execute("""SELECT 1 FROM peer_checks WHERE kind='device' AND source=?
-                            AND target=? AND owner=? AND created>?""", (source, controller, owner, now-gap)).fetchone()):
-                    queue(con, 'device', source, owner, controller, now)
         rows = con.execute("""SELECT p.source,p.target,p.state,p.result,p.expires FROM peer_checks p
             JOIN gateways g ON p.source=g.wg_ip AND p.owner=g.public_key
             WHERE p.kind='device' AND p.created>? ORDER BY p.rowid""", (now - 21,)).fetchall()
@@ -167,7 +209,9 @@ def devices(form, presence=None, controller=None):
             "SELECT wg_ip,public_key FROM gateways")}
     checks = {}
     for source, target, state, raw, expires in rows:
-        checks.setdefault(source, {})[target] = json.loads(raw) if raw else {
-            'status': 'offline' if now >= expires else state}
+        result = json.loads(raw) if raw else {'status': 'offline' if now >= expires else state}
+        times = result.get('times') or []
+        result['avg_ms'] = round(sum(times) / len(times)) if times else None
+        checks.setdefault(source, {})[target] = result
     return {'agents': agents, 'checks': checks,
             'controller': {source: rows[controller] for source, rows in checks.items() if controller in rows}}

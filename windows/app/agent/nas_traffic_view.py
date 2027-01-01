@@ -15,6 +15,7 @@ CSS = """
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
 .peer-traffic{display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;flex:none;margin-right:6px;vertical-align:middle}
 .peer-traffic.active{background:#38bdf8;box-shadow:0 0 7px #38bdf880;filter:brightness(var(--traffic-light,1));animation:traffic-pulse var(--traffic-period,2s) ease-in-out infinite}
+.ping-ms{display:inline-block;width:5ch;flex:none;text-align:center;font-variant-numeric:tabular-nums}
 @keyframes traffic-pulse{0%,100%{opacity:.55}50%{opacity:1}}
 .peer-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .peer-tools input{font:inherit;flex:1 1 180px;min-width:0;max-width:320px;background:#0e192a;color:#e4eaf4;border:1px solid #3a506c;border-radius:8px;padding:6px 10px}
@@ -58,8 +59,8 @@ def networks(value, ip=''):
 
 def situation(p):
     """(class of the dot, words)"""
-    if p.get('connected') and (p.get('rx_bps') or 0) > 0 and (p.get('tx_bps') or 0) > 0:
-        return 'flow', 'Đang truyền dữ liệu'
+    if p.get('traffic_active') is True:
+        return 'flow' if p.get('connected') else '', 'Đang truyền dữ liệu'
     if p.get('connected'):
         return 'connected', 'Đã kết nối'
     return '', 'Mất kết nối' if p.get('handshake') else 'Chưa kết nối lần nào'
@@ -75,10 +76,14 @@ def indicator(p):
     css, words = situation(p)
     rate = (p.get('rx_bps') or 0) + (p.get('tx_bps') or 0)
     dot = 'peer-dot' + (' connected' if css else '')
-    traffic = 'peer-traffic' + (' active' if css == 'flow' else '')
-    style = light_style(rate) if css == 'flow' else ''
+    active = p.get('traffic_active') is True
+    traffic = 'peer-traffic' + (' active' if active else '')
+    style = light_style(rate) if active else ''
+    ms = (p.get('link') or {}).get('ping_ms') if p.get('connected') else None
+    label = str(min(999, round(ms))) + ' ms' if type(ms) in (int, float) else '-'
     return (f'<span class="{dot}" title="{words}"></span>'
-            f'<span class="{traffic}" title="Lưu lượng RX/TX"{style}></span>')
+            f'<span class="{traffic}" title="Lưu lượng RX/TX"{style}></span>'
+            f'<small class="ping-ms">{label}</small>')
 
 
 def comparison(p):
@@ -170,5 +175,6 @@ def plain(rows):
         nets = [n.strip() for n in str(p['allowed_ips']).split(',')]
         ip = next((n[:-3] for n in nets if n.endswith('/32')), '')
         result.append({'key': p['public_key'][:12], 'public_key': p['public_key'], 'activity': p.get('activity'), 'keepalive': p.get('keepalive'), 'ip': ip, 'allowed_ips': p['allowed_ips'], 'endpoint': p['endpoint'], 'handshake': p['handshake'], 'rx': p['rx'], 'tx': p['tx'],
+                       'traffic_active': (p.get('rx_bps') or 0) > 0 and (p.get('tx_bps') or 0) > 0,
                        'rx_bps': p.get('rx_bps'), 'tx_bps': p.get('tx_bps'), 'online': p['online_estimate'], 'connected': p['connected_estimate']})
     return result

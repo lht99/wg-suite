@@ -67,7 +67,7 @@ function showFlow(){  // This machine sent what the device downloaded.
   const box=document.getElementById(document.getElementById('live-peers').hidden?'other-peers':'live-peers');
   for(const tr of box.querySelectorAll('tr[data-on]')){
     const f=flowing[tr.dataset.key];
-    WGTraffic.update(tr.querySelector('.peer-traffic'),tr.dataset.on==='1',f?.[2],f?.[3]);
+    WGTraffic.update(tr.querySelector('.peer-traffic'),f?.[4],f?.[2],f?.[3]);
     if(!f)continue;const [speed,total]=tr.querySelectorAll('[data-flow]'),put=(td,down,up,after)=>{const s=td.querySelectorAll('span');s[0].textContent='↓ '+down+after;s[1].textContent='↑ '+up+after};
     put(speed,amount(f[3]),amount(f[2]),f[3]===null?'':'/s');speed.classList.toggle('idle',!(f[2]||f[3]));put(total,amount(f[1]),amount(f[0]),'');
   }

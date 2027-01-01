@@ -68,7 +68,7 @@ class AckTests(unittest.TestCase):
             self.assertFalse(traffic.somebody_looks())
             self.path.with_name("controller-agent-acks.json").write_text(json.dumps({"reports": {IP: {"peer_reported_at": int(time.time()), "peers": [{"wg_ip": P5, "rx_bytes": 5, "tx_bytes": 6, "rx_speed": 7, "tx_speed": 8}]},
                                                                                                    "100.100.100.9": {"peer_reported_at": 5, "peers": [{"wg_ip": P5, "rx_bytes": 5, "tx_bytes": 6, "rx_speed": 7, "tx_speed": 8}, {"wg_ip": P6}]}}}))
-            self.assertEqual(traffic.watched({"K": [1, 2, 3, 4]}), {"vps": {"K": [1, 2, 3, 4]}, "gateways": {IP: {P5: [5, 6, 7, 8]}, "100.100.100.9": {P5: [5, 6, 0, 0]}}})
+            self.assertEqual(traffic.watched({"K": [1, 2, 3, 4]}), {"vps": {"K": [1, 2, 3, 4]}, "gateways": {IP: {P5: [5, 6, 7, 8, True]}, "100.100.100.9": {P5: [5, 6, 0, 0, False]}}})
             self.assertTrue(traffic.somebody_looks())
 
     def test_relay_is_remembered(self):

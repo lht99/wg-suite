@@ -2,15 +2,14 @@
 // Keep RX and TX separate when deciding whether the link is carrying traffic.
 globalThis.WGTraffic = (() => {
   const rates = new WeakMap();
-  function update(light, online, rx, tx) {
+  function update(light, active, rx, tx) {
     if (!light) return;
-    const active = !!online && Number.isFinite(rx) && Number.isFinite(tx) && rx > 0 && tx > 0;
-    light.classList.toggle("active", active);
-    if (!active) {
+    light.classList.toggle("active", active === true);
+    if (active !== true) {
       rates.delete(light);
       return;
     }
-    const rate = rx + tx, prior = rates.get(light);
+    const rate = (rx || 0) + (tx || 0), prior = rates.get(light);
     const smooth = prior === undefined ? rate : prior * 0.55 + rate * 0.45;
     rates.set(light, smooth);
     const level = Math.min(1, Math.log10(1 + smooth) / 6);

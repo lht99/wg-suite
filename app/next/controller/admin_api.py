@@ -13,7 +13,7 @@ import sqlite3
 import time
 import traceback
 from link_presence import Presence
-from flow import handshake_recent as light_connected
+from flow import LINK_WINDOW
 import version
 from wgenv import NETWORK
 from modules.applied import expected
@@ -602,6 +602,8 @@ class Store:
 
     def health(self):
         """Return independent observation ages; missing data stays unknown."""
+        from modules.agent_registration import _controller_wg_ip
+        from modules.peer_checks_api import link_proofs
         now = int(time.time())
         runtime, sync = self.runtime_status(), self.sync_status()
         def age(ts):
@@ -611,9 +613,11 @@ class Store:
         peer_reports = {p["gateway_ip"]: p for p in runtime["gateway_peer_status"]}
         with self.reading() as con:
             gateway_ips = self.active_gateway_ips(con)
-            roles = {r[0]: r[1] for r in con.execute("""SELECT g.wg_ip,g.role FROM gateways g
+            nodes = con.execute("""SELECT g.wg_ip,g.role,g.public_key FROM gateways g
                 JOIN wg_peer_registry r ON r.wg_ip=g.wg_ip AND r.public_key=g.public_key
-                WHERE r.active=1""")}
+                WHERE r.active=1""").fetchall()
+            roles = {ip: role for ip, role, _ in nodes}
+            proofs = link_proofs(con, now, {key: ip for ip, _, key in nodes})
             identities = set(roles)
             clients = {ip for ip, role in roles.items() if role in ("client", "dual")}
             memberships = {ip: [] for ip in identities}
@@ -664,47 +668,76 @@ class Store:
             entry["public_handshake"] = stamp
             entry["public_ip"] = at["ip"] if at and at["public"] else None
 
-        def link_state(value):
-            return "unknown" if value is None else "online" if value else "offline"
-        def observe(ip, online):
-            if ip not in presence or online is None:
-                return
-            if online:
-                presence[ip]["state"] = "online"
-            elif presence[ip]["state"] == "unknown":
-                presence[ip]["state"] = "offline"
-        if runtime_age is not None and runtime_age <= 10:
+        from flow import link_state as resolve_link
+        controller = _controller_wg_ip()
+        evidence, rates, observed = {}, {}, set()
+        def sample(peer, target, handshake, activity, rate, stamp):
+            pair = (peer, target)
+            observed.add(pair)
+            marks = evidence.setdefault(pair, {})
+            if type(handshake) is int and 0 < handshake <= stamp:
+                marks["handshake"] = handshake
+            if type(activity) is int and 0 < activity <= stamp:
+                marks["traffic"] = activity
+            if 0 <= now - stamp <= 10:
+                rates[pair] = rate
+        if runtime_age is not None and runtime_age <= LINK_WINDOW:
             for ip, p in peers.items():
-                active = light_connected(p.get("handshake"), now)
-                observe(ip, active)
-                if ip in presence:
+                sample(ip, controller, p.get("handshake"), self.presence.activity_at("vps", ip),
+                       self.presence.rate("vps", runtime["runtime_updated_at"], ip, 10, now),
+                       runtime["runtime_updated_at"])
+                if runtime_age <= 10 and ip in presence:
                     public_endpoint(ip, p)
-                    presence[ip]["controller_state"] = link_state(active)
-                    presence[ip]["controller_traffic"] = p.get("traffic_active")
-                    presence[ip]["controller_rate"] = self.presence.rate("vps", runtime["runtime_updated_at"], ip, 10, now)
-        active_gateways = {g["wg_ip"] for g in gateways}
+        active_gateways = set(gateway_ips)
         for report in runtime["gateway_peer_status"]:
-            reported_age = age(report["reported_at"])
-            if report["gateway_ip"] not in active_gateways or reported_age is None or reported_age > 10:
+            stamp = report["reported_at"]
+            reported_age = age(stamp)
+            gateway = report["gateway_ip"]
+            if gateway not in active_gateways or reported_age is None or reported_age > LINK_WINDOW:
                 continue
             for p in report["peers"]:
-                if p["wg_ip"] in presence:
-                    states = presence[p["wg_ip"]]["gateway_states"]
-                    if report["gateway_ip"] in presence[p["wg_ip"]]["gateways"]:
-                        active = light_connected(p.get("handshake"), now)
-                        state = link_state(active)
-                        public_endpoint(p["wg_ip"], p)
-                        states[report["gateway_ip"]] = state
-                        presence[p["wg_ip"]].setdefault("gateway_traffic", {})[report["gateway_ip"]] = p.get("traffic_active")
-                        presence[p["wg_ip"]].setdefault("gateway_rates", {})[report["gateway_ip"]] = self.presence.rate(
-                            "gateway:" + report["gateway_ip"], report["reported_at"], p["wg_ip"], 10, now)
-                        observe(p["wg_ip"], active)
-        for item in presence.values():
-            sources = ([item.get("controller_state")] + list(item.get("gateway_states", {}).values()))
-            if "online" in sources:
-                item["state"] = "online"
-            elif any(state in ("offline", "unknown") for state in sources):
-                item["state"] = "offline" if "offline" in sources else "unknown"
+                ip = p["wg_ip"]
+                if ip not in presence or gateway not in presence[ip]["gateways"]:
+                    continue
+                source = "gateway:" + gateway
+                sample(ip, gateway, p.get("handshake"), self.presence.activity_at(source, ip),
+                       self.presence.rate(source, stamp, ip, 10, now), stamp)
+                if reported_age <= 10:
+                    public_endpoint(ip, p)
+        # A proof is bound to its authenticated source, target and original dispatch time.
+        for (source, target), (at, ms, kind) in proofs.items():
+            pair = (source, target)
+            if target == controller or target in memberships.get(source, ()):
+                marks = evidence.setdefault(pair, {})
+                marks[kind] = at
+                observed.add(pair)
+            elif source in memberships.get(target, ()):
+                pair = (target, source)
+                evidence.setdefault(pair, {})[kind] = at
+                observed.add(pair)
+        for ip, item in presence.items():
+            item["links"] = {}
+            for target in [controller, *item["gateways"]]:
+                pair = (ip, target)
+                if pair not in observed:
+                    continue
+                link = resolve_link(now, evidence.get(pair, {}), rates.get(pair))
+                proof = proofs.get(pair)
+                link["ping_ms"] = proof[1] if proof and proof[2] == "ping" else None
+                item["links"][target] = link
+                state = "online" if link["connected"] else "offline"
+                if target == controller:
+                    item["controller_state"] = state
+                    item["controller_rate"] = rates.get(pair)
+                    item["controller_traffic"] = link["traffic_active"]
+                    item["controller_ping_ms"] = link["ping_ms"]
+                else:
+                    item["gateway_states"][target] = state
+                    item.setdefault("gateway_rates", {})[target] = rates.get(pair)
+                    item.setdefault("gateway_traffic", {})[target] = link["traffic_active"]
+                    item.setdefault("gateway_ping_ms", {})[target] = link["ping_ms"]
+            sources = [v["connected"] for v in item["links"].values()]
+            item["state"] = "online" if any(sources) else "offline" if sources else "unknown"
         mismatches = []
         for gateway, peer, allowed_ips, updated in configured:
             if peer in presence:
