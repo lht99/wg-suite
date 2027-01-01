@@ -1,5 +1,10 @@
 # Thay đổi
 
+## 141
+
+- Ô ping cạnh đèn kết nối hiện ms nguyên tối đa 999 khi đèn sáng. Khi đèn tắt, ô chỉ hiện dấu - và xóa số đo cũ. Ô căn giữa, giữ nguyên chiều rộng khi số thay đổi.
+- Quay về 140 bằng image `lht99/wg-suite:140` cho Controller và NAS hoặc bộ cài Windows 140. Sao lưu trạng thái trước khi nâng phiên bản.
+
 ## beta141.1
 
 - Ô ping cạnh đèn kết nối hiện ms nguyên tối đa 999 khi đèn sáng. Khi đèn tắt, ô chỉ hiện dấu - và xóa số đo cũ. Ô căn giữa, giữ nguyên chiều rộng khi số thay đổi.
