@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 146
+
+- Gom web agent qua một cổng với `/agent/`, `/agent/i/<interface>/` và `/guide`.
+- Controller dùng `/controller/`, còn Cloudflare Tunnel dùng một hostname và một upstream.
+- Cổng cũ mặc định đóng. Có thể quay về bản 144 sau khi sao lưu trạng thái.
+
 ## beta146.2
 
 - Sửa kiểm thử chuyển tiếp cổng trong bản 145 và chọn đúng bản ổn định 144 khi kiểm thử nâng cấp.

@@ -235,7 +235,7 @@ Bản chính thức 143 dùng image `143` hoặc `latest`. Quy trình `v143` ch�
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta146.2` dùng image `beta146.2` và `beta`. Quy trình gắn tag `vbeta146.2` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản chính 146 dùng image `146` và `latest`. Bản quay về an toàn là 144.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 
