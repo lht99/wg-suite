@@ -1,4 +1,4 @@
 # Dùng cùng compose.yml để thử beta trên máy thử đã chuẩn bị.
 services:
   wg-suite:
-    image: lht99/wg-suite:beta140.1
+    image: lht99/wg-suite:beta141.1
