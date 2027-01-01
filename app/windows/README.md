@@ -1,4 +1,4 @@
-# WG Agent cho Windows — bản beta143.1
+# WG Agent cho Windows — bản 143
 
 Cho máy Windows tham gia WG Controller như một NAS: xin duyệt, tự tạo tunnel, đồng bộ thiết bị, kết nối thẳng (punch) và
 chia sẻ mạng. Dùng chung lõi với agent NAS trong `app/next/agent`. VPS cần bản 75 trở lên, nên dùng 82 trở lên để punch nhanh.

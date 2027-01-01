@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 143
+
+- Đèn kết nối dùng bằng chứng trong 45 giây từ bắt tay, lưu lượng hai chiều, ping peer hoặc Internet qua đúng gateway. Ping mỗi 10 giây khi có bằng chứng, thăm dò mỗi 60 giây khi mất kết nối.
+- Đèn traffic độc lập, chỉ nháy khi RX và TX cùng tăng trong mẫu mới.
+- Quay về 142 bằng image `lht99/wg-suite:142` cho Controller và NAS hoặc bộ cài Windows 142. Sao lưu trạng thái trước khi nâng phiên bản.
+
 ## beta143.1
 
 - Đèn kết nối dùng bằng chứng trong 45 giây từ bắt tay, lưu lượng hai chiều, ping peer hoặc Internet qua đúng gateway. Ping mỗi 10 giây khi có bằng chứng, thăm dò mỗi 60 giây khi mất kết nối.
