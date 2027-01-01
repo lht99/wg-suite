@@ -233,13 +233,13 @@ Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại
 
 Bản chính thức 143 dùng image `143` hoặc `latest`. Quy trình `v143` chạy kiểm thử trước khi đẩy image cho amd64 và arm64.
 
-### Bản thử chẩn đoán route
+### Beta147.1
 
-Bản chính 146 dùng image `146` và `latest`. Bản quay về an toàn là 144.
+Beta dùng image `lht99/wg-suite:beta147.1`; bản quay về an toàn là 146.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 
-Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compose.beta.yml` trên máy thử. Sao lưu dữ liệu và giữ image 137 để quay lui. Agent ổn định không tự cập nhật lên beta. Xem checklist và cách quay lui trong [TESTING.md](TESTING.md).
+Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compose.beta.yml` trên máy thử. Sao lưu dữ liệu và giữ image 146 để quay lui. Agent ổn định không tự cập nhật lên beta. Xem checklist và cách quay lui trong [TESTING.md](TESTING.md).
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 
