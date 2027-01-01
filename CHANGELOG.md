@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 140
+
+- Giữ TCP đồng bộ trên đường trực tiếp và qua địa chỉ VPS, có nhịp tim và nối lại theo phiên bản đã áp dụng. Relay qua node phụ giữ giao thức cũ. Hai đầu hỗ trợ thì dùng `sync_v=2`; agent cũ vẫn đồng bộ theo giao thức cũ.
+- Đèn lưu lượng sáng nền khi có bắt tay và nháy theo tổng RX+TX. Đèn bắt tay hiển thị riêng.
+- Chưa kiểm chứng trên mạng WireGuard thật.
+- Quay về 139 bằng cách ghim image `lht99/wg-suite:139` cho Controller và NAS, dựng lại container với cấu hình và ổ dữ liệu đã sao lưu, rồi dùng bộ cài Windows 139 nếu cần hạ agent Windows. Sao lưu trạng thái trước khi thử beta.
+
 ## beta140.1
 
 - Giữ TCP đồng bộ trên đường trực tiếp và qua địa chỉ VPS, có nhịp tim và nối lại theo phiên bản đã áp dụng. Relay qua node phụ giữ giao thức cũ. Hai đầu hỗ trợ thì dùng `sync_v=2`; agent cũ vẫn đồng bộ theo giao thức cũ.
