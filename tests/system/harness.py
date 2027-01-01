@@ -42,6 +42,8 @@ def free_port():
                 mark.unlink()  # Of a run that is over.
             mark.touch(exist_ok=False)  # No other system of this moment gets it.
             with socket.socket() as probe:
+                if os.name == 'nt':
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 probe.bind(('0.0.0.0', port))
             return port
         except OSError:
@@ -130,6 +132,8 @@ class Machine:
                            WGFILE=str(self.wireguard), PIDS=str(self.folder / (self.name + '.pids')), PORT_OF_PAGE=str(self.port),
                            **({} if self.now else {'CALM': '1'}), **{k: v.replace('PORT_OF_PAGE', str(self.port)) for k, v in self.environment.items()})
         with open(self.folder / (self.name + '.log'), 'ab') as log:
+            log.write(('Test web port: %d\n' % self.port).encode('ascii'))
+            log.flush()
             self.process = subprocess.Popen([sys.executable, '-B', '-u', str(self.program)], env=environment, stdout=log, stderr=log)
         return self
 
@@ -137,7 +141,9 @@ class Machine:
         """Only processes that named themselves in the folder of this machine. The first one is the parent of the others."""
         numbers = self.folder / (self.name + '.pids')
         if self.process:
-            self.process.kill()
+            if self.process.poll() is None:
+                self.process.kill()
+            self.process.wait(timeout=10)
         for _ in range(3):
             for file in list(numbers.glob('*')) if numbers.exists() else []:
                 try:

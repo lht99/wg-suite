@@ -52,7 +52,24 @@ if os.name == 'nt':
                 super().__init__(socket.AF_INET if self.pretended else family, *more, **options)
 
             def bind(self, address):
-                return None if self.pretended else super().bind(address)
+                if self.pretended:
+                    return None
+                try:
+                    return super().bind(address)
+                except OSError as exc:
+                    if getattr(exc, 'winerror', None) == 10048:
+                        try:
+                            port = str(address[1])
+                            output = pretend.REAL(['netstat.exe', '-ano', '-p', 'tcp'],
+                                                  capture_output=True, text=True, timeout=5).stdout
+                            pids = sorted({parts[-1] for line in output.splitlines()
+                                           if len(parts := line.split()) >= 5
+                                           and parts[1].endswith(':' + port) and parts[-1].isdigit()})
+                            print('Test bind conflict: port %s, PIDs %s' % (port, ','.join(pids) or 'unknown'),
+                                  file=sys.stderr, flush=True)
+                        except (OSError, subprocess.SubprocessError):
+                            pass
+                    raise
         socket.socket = Socket
 import socket as _socket
 _socket.socket = pretend.on_lan(_socket.socket)
