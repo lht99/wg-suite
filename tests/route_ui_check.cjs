@@ -19,6 +19,7 @@ const cell = (target,i) => ({source,target,state:"done",last:{at:Date.now()/1000
   result:{ping:{status:"ok",sent:4,received:i===3?0:4}}},
   analysis:{avg:[18,24,86,null,32,41][i],loss:i===3?100:0,quality:i===3?"bad":i===2?"warn":"good",
     paths:i===3?{direct:{ms:null,loss:100,kind:"measured"},via:{ms:64,loss:0,kind:"estimated"}}:{}}});
+const presence = {[source]:{endpoint_sources:{[targets[3]]:{source:"p2p_agent",age_seconds:12}}}};
 const fixture={source,sources:[source],names,cells:targets.map(cell),round:{id:"r1",created:Date.now()/1000},
   summary:{avg:40.2,p95:86,devices:{ok:4,slow:1,lost:1,unknown:0}},
   sync:{nodes:[{source,supported:true,online:true,seen:Date.now()/1000}],
@@ -89,7 +90,11 @@ const server = http.createServer((req, res) => {
         return [box.width,box.left,box.top,row.getBoundingClientRect().height].join(",");
       });
       const fixed=ms.getBoundingClientRect().width>0 && new Set(widths).size===1;
-      const endpointSourceOK=gateway.textContent.includes("P2P qua agent") && gateway.textContent.includes("12 giây");
+      const endpointSourceOK=["handshake_vps","p2p_agent","lan","ddns","relay"].every(source=>{
+        presence.p.endpoint_sources.g={source,age_seconds:12}; applyPeerFilters();
+        const caption=gateway.children[2].textContent, tooltip=gateway.title;
+        return caption==="g" && !/Bắt tay VPS|P2P qua agent|DDNS|LAN|giây/.test(caption+" "+tooltip);
+      });
       row.remove();ms.textContent="18 ms";
       const speedOK=fast.classList.contains("active") && slow.classList.contains("active") &&
         parseFloat(fast.style.getPropertyValue("--traffic-period"))<parseFloat(slow.style.getPropertyValue("--traffic-period")) &&
@@ -151,7 +156,8 @@ async function main() {
           menu:!!document.querySelector('nav a[href="/#routes"]')};
       })()`);
       if (result.width!==width || result.scroll>width || result.nodes!==7 || !result.stable ||
-          !result.labels.includes("18 ms") || !result.detail.includes("Trực tiếp") || !result.noMatrix || !result.menu)
+          !result.labels.includes("18 ms") || !result.detail.includes("Trực tiếp") ||
+          !result.detail.includes("P2P qua agent · 12 giây") || !result.noMatrix || !result.menu)
         throw Error("Route UI failed at "+width+" "+JSON.stringify(result));
       console.log(width+"px OK, 7 nodes, stable positions");
       if (!await evaluate(`!!document.querySelector("#routeSync details svg") &&
@@ -194,6 +200,8 @@ async function main() {
       if(!(await send("Runtime.evaluate",{expression:"checkDeviceSources()",awaitPromise:true,returnByValue:true})).result.value) throw Error("Device source and endpoint check "+width);
       for (const theme of ["light", "dark"]) {
         await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:theme}]});
+        if (!(await send("Runtime.evaluate",{expression:"checkDeviceSources()",awaitPromise:true,returnByValue:true})).result.value)
+          throw Error("Device endpoint labels "+width+" "+theme);
         const lights=await evaluate(`(()=>{
           for(const css of ${JSON.stringify([managerStyle,consoleStyle])}) {
             const frame=document.createElement("iframe");frame.style.width="100%";document.body.append(frame);
