@@ -1,5 +1,9 @@
 # Thay đổi
 
+## beta145.2
+
+- Sửa chờ đồng bộ và tăng thời gian lấy mẫu trong kiểm thử hệ thống.
+
 ## beta145.1
 
 - Agent dùng một cổng web tại /agent/, /agent/i/<interface>/ và /guide. API, SSE và tải file đi qua cùng cổng.
