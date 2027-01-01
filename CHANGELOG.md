@@ -1,5 +1,12 @@
 # Thay đổi
 
+## beta144.2
+
+- Controller phân phối endpoint theo bắt tay VPS, sau đó P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng; relay là đường cuối.
+- Tab Thiết bị không hiện nguồn endpoint. Xem nguồn và tuổi trong chi tiết Chẩn đoán route.
+- Chưa kiểm chứng điện thoại QR tĩnh punch trực tiếp qua NAT trên mạng WireGuard thật.
+- Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+
 ## beta144.1
 
 - Controller cấp endpoint công khai theo bắt tay VPS mới nhất, rồi bằng chứng P2P từ agent có quyền. Chỉ cấp cho peer được phép; LAN chỉ dùng khi xác nhận cùng mạng.
