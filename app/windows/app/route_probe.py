@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
+from flow import note_link
 
 MAX_RESULT = 16384
 PARALLEL = 12
@@ -290,6 +291,12 @@ class Worker:
                 result = self.cache.get(job['id'])
             if result is None:
                 result = run(job['target'], preview=preview) if live else run(job['target'])
+                if result.get('ping', {}).get('received', 0) > 0:
+                    target = result.get('exit_peer') if job['target'] in INTERNET else job['target']
+                    if target:
+                        times = result['ping']['ms']
+                        note_link(job['source'], target, time.time(), 'internet' if job['target'] in INTERNET else 'ping',
+                                  sum(times) / len(times) if job['target'] not in INTERNET else None)
                 with self.lock:
                     if len(self.cache) >= 32:
                         self.cache.pop(next(iter(self.cache)))

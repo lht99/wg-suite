@@ -17,10 +17,10 @@
       } else if (agent && agent !== "ready") {
         text="-";
       } else if (result && result !== seenBeforeDisconnect.get(n)) {
-        const times=result.times;
-        if (times?.length) text=Math.min(999,Math.round(times.reduce((a,b)=>a+b,0)/times.length))+" ms";
+        if (Number.isFinite(result.avg_ms)) text=Math.min(999,result.avg_ms)+" ms";
         else if (!["sent","new"].includes(result.status)) text="-";
       }
+      if (n.dataset.pingOnline !== "false" && text === "-" && n.dataset.proofMs) text=n.dataset.proofMs;
       if (n.textContent !== text) n.textContent=text;
     }
   }

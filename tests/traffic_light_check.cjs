@@ -18,15 +18,15 @@ function setup() {
     expire: () => { const pending = timers; timers = []; pending.forEach(fn => fn()); }};
 }
 
-test("traffic requires fresh handshake and both RX and TX", () => {
+test("traffic requires both RX and TX", () => {
   const {update, light} = setup(), slow = light(), fast = light();
-  for (const [online, rx, tx] of [[false, 100, 100], [true, 1000000, 0], [true, 0, 1000000], [true, 0, 0]]) {
-    update(slow, online, rx, tx);
+  for (const [rx, tx] of [[1000000, 0], [0, 1000000], [0, 0]]) {
+    update(slow, false, rx, tx);
     assert(!slow.classList.contains("active"));
   }
   update(slow, true, 10, 10); update(fast, true, 500000, 500000);
   assert(slow.classList.contains("active"));
   assert(parseFloat(fast.props["--traffic-period"]) < parseFloat(slow.props["--traffic-period"]));
-  update(fast, true, 0, 1000000);
+  update(fast, false, 0, 1000000);
   assert(!fast.classList.contains("active"));
 });

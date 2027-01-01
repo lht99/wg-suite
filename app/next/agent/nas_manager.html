@@ -27,6 +27,7 @@ table.peers td:first-child{width:22px;padding-right:4px;text-align:center}table.
 @media(max-width:560px){table.peers,table.peers tbody,table.peers tr,table.peers td{display:block;width:auto!important}table.peers tr{position:relative;padding:8px 0 8px 22px;border-bottom:1px solid #26354a}table.peers tr:last-child{border-bottom:0}table.peers td{padding:1px 0}table.peers td:first-child{position:absolute;left:0;top:9px}table.peers td.name{color:#e4eaf4;font-weight:500}table.peers td.flow{text-align:left;color:#8ea2bd}}
 .peer-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;flex:none;vertical-align:middle}
 .peer-dot.connected{background:#4ade80;box-shadow:0 0 7px #4ade8070}
+.ping-ms{display:inline-block;width:5ch;text-align:center;font-variant-numeric:tabular-nums}
 .peer-traffic{display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;vertical-align:middle;margin-left:3px}
 .peer-traffic.active{background:#38bdf8;box-shadow:0 0 7px #38bdf880;filter:brightness(var(--traffic-light,1));animation:traffic-pulse var(--traffic-period,2s) ease-in-out infinite}
 @keyframes traffic-pulse{0%,100%{opacity:.55}50%{opacity:1}}
@@ -232,11 +233,11 @@ const pace = n => n === null ? "…" : amount(n) + "/s";
 function showFlow() {
   const sums = {}, write = (key, [down, up, fast, slow], before, total) => { const line = document.querySelector(`[data-flow="${key}"]`); if (line) line.textContent = `${before}Tốc độ ↓ ${pace(fast)} ↑ ${pace(slow)} · ${total} ↓ ${amount(down)} ↑ ${amount(up)}`; };
   for (const [key, row] of Object.entries(flowing)) {
-    const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, "", "Tổng");
+    const name = key.split(" ")[0], sum = sums[name] ??= [0, 0, 0, 0]; row.slice(0, 4).forEach((n, k) => { sum[k] = n === null ? null : sum[k] + n; }); write(key, row, "", "Tổng");
   }
   for (const light of document.querySelectorAll("[data-traffic]")) {
     const row = flowing[light.dataset.traffic];
-    WGTraffic.update(light, light.dataset.online === "1", row?.[2], row?.[3]);
+    WGTraffic.update(light, row?.[4], row?.[2], row?.[3]);
   }
   for (const line of document.querySelectorAll("small[data-flow]")) sums[line.dataset.flow] ? write(line.dataset.flow, sums[line.dataset.flow], "", "Tổng từ lúc bật VPN") : line.textContent = "";
 }
@@ -246,6 +247,26 @@ function listen() {  // Only while someone looks. The agent sends new numbers ev
   else if (!flowLine || flowLine.readyState === 2) { flowLine?.close(); flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { const now = JSON.parse(e.data); flowing = now; showFlow(); }; }
 }
 document.addEventListener("visibilitychange", listen); setInterval(listen, 3000);
+let linksBusy = false;
+async function refreshLinks() {
+  if (document.hidden || linksBusy || !document.querySelector("[data-link-peer]")) return;
+  linksBusy = true;
+  try {
+    const data = await call("interfaces"), links = new Map();
+    for (const i of data.interfaces || []) for (const p of i.client?.peers || i.peers || [])
+      links.set(i.interface + " " + p.wg_ip, p);
+    for (const cell of document.querySelectorAll("[data-link-peer]")) {
+      const peer = links.get(cell.dataset.linkPeer);
+      if (!peer) continue;
+      cell.querySelector(".peer-dot").classList.toggle("connected", peer.connected === true);
+      const ms = peer.connected && Number.isFinite(peer.link?.ping_ms) ? Math.min(999, Math.round(peer.link.ping_ms)) + " ms" : "-";
+      cell.querySelector(".ping-ms").textContent = ms;
+    }
+  } catch { /* The next refresh will try again. */ }
+  finally { linksBusy = false; }
+}
+setInterval(refreshLinks, 10000);
+document.addEventListener("visibilitychange", refreshLinks);
 function block(title) { const b = el("div", "", "block"); b.append(el("div", title, "h")); return b; }
 function clientRow(i) {
   const card = el("div", "", "card"), c = i.client;
@@ -306,12 +327,14 @@ function clientRow(i) {
     const note = (p.internet ? " · ra Internet qua đây" : "") + (p.near ? " · nối thẳng trong mạng nhà" : "");
     const used = el("td", "", "flow"); used.dataset.flow = `${i.interface} ${p.wg_ip}`;
     const cell = el("td"), dot = el("span", "", "peer-dot" + (p.connected ? " connected" : ""));
-    const light = el("span", "", "peer-traffic"); light.dataset.traffic = `${i.interface} ${p.wg_ip}`; light.dataset.online = p.connected ? "1" : "0";
-    WGTraffic.update(light, p.connected, 0, 0); cell.append(dot, light);
+    cell.dataset.linkPeer = `${i.interface} ${p.wg_ip}`;
+    const light = el("span", "", "peer-traffic"); light.dataset.traffic = `${i.interface} ${p.wg_ip}`;
+    const ms = p.connected && Number.isFinite(p.link?.ping_ms) ? Math.min(999, Math.round(p.link.ping_ms)) + " ms" : "-";
+    WGTraffic.update(light, false, 0, 0); cell.append(dot, light, el("small", ms, "ping-ms"));
     const tr = el("tr"); tr.append(cell, el("td", p.name, "name"), el("td", p.wg_ip + note), el("td", p.allowed_ips.join(", ")), used); peerTable.append(tr);
   }
   list.append(peerTable);
-  list.append(el("small", "Đèn thứ nhất: bắt tay trong 30 giây. Đèn thứ hai nháy khi có dữ liệu hai chiều."));
+  list.append(el("small", "Đèn thứ nhất: có dấu hiệu kết nối trong 45 giây. Đèn thứ hai nháy khi có dữ liệu hai chiều."));
   if (c.missing.length) list.append(el("small", `Chưa thêm ${c.missing.join(", ")}: máy đó chưa kết nối tới VPS.`, "warn"));
   card.append(list);
 

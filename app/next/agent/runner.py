@@ -43,7 +43,6 @@ import store
 import flow
 import suite
 import wg_tunnel
-from flow import handshake_recent
 import main as launcher
 
 STATE = store.STATE
@@ -185,18 +184,25 @@ def console_snapshot():
                   "saved": saved.get(key, {}).get("controller_endpoint"),
                   "handshake": p["latest_handshake"],
                   "rx": p["transfer_rx"], "tx": p["transfer_tx"], "keepalive": p.get("persistent_keepalive"),
-                  "connected": handshake_recent(p["latest_handshake"], observed_at)}
+                  "connected": flow.link_recent(observed_at, p["latest_handshake"],
+                      flow.link_seen(agent.cfg["wg_ip"], key, host_address(p["allowed_ips"])))}
                  for key, p in current.items()]
     except Exception as exc:
         peers = {"error": type(exc).__name__}
     with LOCK:
         rates = dict(SNAPSHOT.get("rates", {}))
+        link_activity = dict(SNAPSHOT.get("link_activity", {}))
         activity = dict(SNAPSHOT.get("activity", {}))
         fresh = 0 <= int(time.time()) - SNAPSHOT.get("updated", 0) <= 6
         online_keys = set(SNAPSHOT.get("online_keys", ())) if fresh else set()
     if isinstance(peers, list):
         for p, key in zip(peers, current):
-            p.update(rates.get(key, {}))
+            p.update(rates.get(key, {}) if fresh else {})
+            activity_at = flow.wall_stamp(observed_at, time.monotonic(), link_activity.get(key))
+            p["link"] = flow.peer_link(observed_at, p["handshake"], activity_at, agent.cfg["wg_ip"],
+                                       key, p["ip"], rates=(p.get("rx_bps"), p.get("tx_bps")) if fresh else None)
+            p["connected"] = p["link"]["connected"]
+            p["traffic_active"] = p["link"]["traffic_active"]
             p["online"] = key in online_keys
             p["activity"] = activity.get(key, 0)
     status["wake"] = nas_wake.view() if INSTALLED_BY_WIZARD else []
@@ -441,12 +447,13 @@ def monitor():
                         peers.append({"ip": str(net.network_address), **rates.get(key, {}), "activity": activity.get(key, 0), "handshake": stamp,
                             "rx": counters[0], "tx": counters[1],
                             "online": key in online_keys,
-                            "connected": handshake_recent(stamp, now)})
+                            "connected": flow.peer_link(now, stamp, flow.wall_stamp(now, moment, link.activity.get(key)),
+                                agent.cfg["wg_ip"], key, str(net.network_address))["connected"]})
                         break
             previous = {k: (v["transfer_rx"], v["transfer_tx"]) for k, v in current.items()}
             activity = {k: v for k, v in activity.items() if k in previous}
             with LOCK:
-                SNAPSHOT = {"peers": peers, "updated": now, "rates": rates,
+                SNAPSHOT = {"peers": peers, "updated": now, "rates": rates, "link_activity": dict(link.activity),
                             "online_keys": online_keys, "activity": dict(activity)}
         except Exception as exc:
             with LOCK:

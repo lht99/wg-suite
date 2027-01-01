@@ -82,7 +82,11 @@ def at_gateways(now=None):
     except (OSError, ValueError, KeyError):
         return {}
     now = time.time() if now is None else now
-    return {gateway: {p['wg_ip']: [p['rx_bytes'], p['tx_bytes'], *((p.get('rx_speed'), p.get('tx_speed')) if now - r.get('peer_reported_at', 0) <= 10 else (0, 0))]
+    def rates(p, report):
+        rx, tx = ((p.get('rx_speed') or 0, p.get('tx_speed') or 0)
+                  if 0 <= now - report.get('peer_reported_at', 0) <= 10 else (0, 0))
+        return rx, tx, rx > 0 and tx > 0
+    return {gateway: {p['wg_ip']: [p['rx_bytes'], p['tx_bytes'], *rates(p, r)]
                       for p in r['peers'] if 'rx_bytes' in p} for gateway, r in reports.items() if r.get('peers')}
 
 

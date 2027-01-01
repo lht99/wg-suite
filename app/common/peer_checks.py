@@ -10,6 +10,7 @@ import threading
 import time
 
 import route_probe
+from flow import note_link
 
 LIMIT = 12
 HOPS = 20
@@ -154,6 +155,9 @@ def accept(envelope, key, source, nonce, send):
         try:
             result = trace(target) if kind == 'trace' else ping(target)
             if time.time() < job['expires']:
+                if kind == 'device' and result.get('times'):
+                    times = result['times']
+                    note_link(source, target, time.time(), ms=sum(times) / len(times))
                 send(job, result)
         finally:
             _slots[kind].release()

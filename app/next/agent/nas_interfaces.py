@@ -9,7 +9,7 @@ from html import escape
 
 from modules.wg_dump import dump
 from nas_link_activity import Bidirectional
-from flow import handshake_recent
+from flow import link_recent
 import nas_traffic_view
 
 
@@ -58,7 +58,8 @@ class InterfaceReader:
             if cached and 0 <= now - cached[0] < 2:
                 return cached[1]
             current = self.read(name)
-            online_keys = self.links.setdefault(name, Bidirectional()).sample(current, now)
+            link = self.links.setdefault(name, Bidirectional())
+            online_keys = link.sample(current, now)
             previous = self.activity.get(name, {})
             gap = now - cached[0] if cached and 0 < now - cached[0] <= 30 else 0
             observed = {}
@@ -77,7 +78,7 @@ class InterfaceReader:
                              'endpoint': p['endpoint'], 'handshake': handshake, 'keepalive': p.get('persistent_keepalive'),
                              'rx': counters[0], 'tx': counters[1], **({'rx_bps': (counters[0] - old[0][0]) / gap, 'tx_bps': (counters[1] - old[0][1]) / gap} if steady else {}), 'activity': last,
                              'online_estimate': key in online_keys,
-                             'connected_estimate': handshake_recent(handshake, stamp)})
+                             'connected_estimate': link_recent(stamp, handshake) or link_recent(now, link.activity.get(key))})
             result = {'interface': name, 'sampled_at': stamp, 'peers': rows}
             self.activity[name] = observed
             self.cache[name] = (now, result)
@@ -156,4 +157,4 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #304057;overflow-wrap
 </style></head><body><h1>WireGuard interfaces</h1><nav>'''
         + links + '</nav><h2>' + escape(selected or 'Không có interface') + '</h2><div class="scroll"><table>'
         + '<thead><tr><th>Peer</th><th>AllowedIPs</th><th>Endpoint</th><th>Trạng thái</th><th>Handshake</th><th>RX / TX (B)</th></tr></thead><tbody>'
-        + ''.join(rows) + '</tbody></table></div><p>Đèn kết nối xanh dựa riêng vào handshake trong 30 giây gần nhất. RX/TX hiển thị hoạt động hai chiều trong kỳ lấy mẫu.</p></body></html>').encode()
+        + ''.join(rows) + '</tbody></table></div><p>Đèn kết nối xanh khi có bắt tay hoặc dữ liệu hai chiều trong 45 giây gần nhất. RX/TX hiển thị hoạt động hai chiều trong kỳ lấy mẫu.</p></body></html>').encode()

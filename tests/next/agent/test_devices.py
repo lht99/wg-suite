@@ -35,7 +35,7 @@ class DeviceTests(unittest.TestCase):
         self.assertNotIn('Khớp', view.render([device(is_controller=True)], 1000))
 
     def test_numbers_are_from_the_side_of_the_device(self):
-        page = view.render([device(rx_bps=1024, tx_bps=2048, online=True)], 1000)
+        page = view.render([device(rx_bps=1024, tx_bps=2048, online=True, traffic_active=True)], 1000)
         self.assertIn('↓ 1.0 MB</span> <span>↑ 2.0 KB', page)
         self.assertIn('↓ 2.0 KB/s</span> <span>↑ 1.0 KB/s', page)
         self.assertIn('Đang truyền dữ liệu', page)

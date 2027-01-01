@@ -33,7 +33,8 @@ from nas_interfaces import READER
 import store
 import suite
 import wg_tunnel
-from flow import handshake_recent
+from flow import note_link, peer_link, wall_stamp
+from nas_link_activity import Bidirectional
 import route_probe
 import peer_checks
 from modules.wg_dump import dump
@@ -209,6 +210,7 @@ class Client(threading.Thread):
         self.using = ''  # The configuration that runs now, as the Controller calls it.
         self.version = ''  # Of the last answer.
         self.controller_version = ''  # The Controller's own software version, for the update check.
+        self.link_activity = Bidirectional()
         self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
         self.base = self.data['config']  # The configuration as the Controller gave it, before any local failover.
@@ -471,7 +473,14 @@ class Client(threading.Thread):
         def check():
             config = self.data['config']
             try:
-                found = internet(config, dump(self.label), time.time()) if self.wanted() else ''
+                def check_exit(address):
+                    if not connects(address):
+                        return False
+                    path = route_probe.exit_route(address, windows=os.name == 'nt')
+                    if path.get('exit_peer') and config == self.data['config'] and self.wanted():
+                        note_link(config['address'], path['exit_peer'], time.time(), 'internet')
+                    return True
+                found = internet(config, dump(self.label), time.time(), connects=check_exit) if self.wanted() else ''
             except (OSError, ValueError, subprocess.SubprocessError):
                 return
             if config != self.data['config'] or not self.wanted():
@@ -695,6 +704,13 @@ class Client(threading.Thread):
         except (OSError, ValueError, subprocess.SubprocessError):
             live = {}
         now = time.time()
+        moment = time.monotonic()
+        self.link_activity.sample(live, moment)
+        def peer_state(p):
+            key = p['public_key']
+            return peer_link(now, live.get(key, {}).get('latest_handshake'),
+                             wall_stamp(now, moment, self.link_activity.activity.get(key)),
+                             data['config']['address'], key, p['wg_ip'])
         exit_name = self.exit_name()
         exit_peer = next((p for p in self.base['peers'] if p['wg_ip'] == exit_name), None)
         if not self.failover:
@@ -704,7 +720,8 @@ class Client(threading.Thread):
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
                 'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'controller_version': self.controller_version,
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
-                           'connected': handshake_recent(live.get(p['public_key'], {}).get('latest_handshake'), now), 'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
+                           'link': peer_state(p), 'connected': peer_state(p)['connected'],
+                           'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}
                           for p in data['config']['peers']]}
 
 

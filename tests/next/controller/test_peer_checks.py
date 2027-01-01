@@ -15,6 +15,37 @@ from modules import peer_checks_api as api
 
 
 class Checks(unittest.TestCase):
+    def test_probe_cadence_recovers_from_offline(self):
+        case = fixture.RouteTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        source, owner, target = '10.8.0.2', case.public, '10.8.0.1'
+        api.note(dict(case.request(), checks_v=1), source, owner)
+        with closing(api.diag.db()) as con, con:
+            con.execute('CREATE TABLE gateways(wg_ip,public_key,role)')
+            con.execute("INSERT INTO gateways VALUES(?,?,'gateway')", (source, owner))
+        now = int(time.time())
+        links = {source: {'links': {target: {'ping_interval': 60}}}}
+        with patch.object(api.diag, 'inventory', return_value={source: {target}}), \
+                patch.object(api.time, 'time', side_effect=lambda: clock[0]):
+            clock = [now]
+            def count():
+                api.devices({'start': 'yes'}, links, target)
+                with closing(api.diag.db()) as con, con:
+                    return con.execute("SELECT count(*) FROM peer_checks WHERE kind='device'").fetchone()[0]
+            self.assertEqual(count(), 1)
+            with closing(api.diag.db()) as con, con:
+                con.execute("UPDATE peer_checks SET state='done'")
+            clock[0] += 59
+            self.assertEqual(count(), 1)
+            clock[0] += 1
+            self.assertEqual(count(), 2)
+            links[source]['links'][target]['ping_interval'] = 10
+            clock[0] += 9
+            self.assertEqual(count(), 2)
+            clock[0] += 1
+            self.assertEqual(count(), 3)
+
     def test_literals(self):
         self.assertEqual(checks.destination('10.8.0.3', {'10.8.0.3'}), '10.8.0.3')
         for ip in ('1.1.1.1', '8.8.8.8', '2606:4700:4700::1111'):
@@ -81,7 +112,7 @@ class Checks(unittest.TestCase):
             controller = '10.8.0.1'
             with patch.object(api.diag, 'inventory', return_value={source: {controller}, 'controller': targets | {controller}}):
                 dark = {source: {'controller_state': 'offline'}}
-                self.assertFalse(api.devices({'start':'yes'}, dark, controller)['controller'])
+                self.assertIn(source, api.devices({'start':'yes'}, dark, controller)['controller'])
                 dark[source]['controller_state'] = 'online'
                 self.assertIn(source, api.devices({'start':'yes'}, dark, controller)['controller'])
             self.assertEqual(sum(bool(api.next_job(source, owner, req, case.key)) for _ in range(15)), 12)
