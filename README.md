@@ -219,7 +219,7 @@ Phần Windows trong `windows/app/agent` và `app/windows` được tạo từ `
 
 Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại lệnh tạo phần Windows, commit, rồi gắn tag cùng số, ví dụ `v101`. GitHub Actions build image và tạo Release.
 
-Bản chính thức 140 dùng image `140` hoặc `latest`. Quy trình `v140` chạy kiểm thử trước khi đẩy image cho amd64 và arm64.
+Bản chính thức 141 dùng image `141` hoặc `latest`. Quy trình `v141` chạy kiểm thử trước khi đẩy image cho amd64 và arm64.
 
 ### Bản thử chẩn đoán route
 
