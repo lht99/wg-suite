@@ -392,6 +392,8 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         if store.session_ok(self.headers.get('Cookie', ''), os.environ.get('NAS_SESSION', '')):
             return True
+        if os.environ.get('NAS_WEB_PREFIX'):
+            return False
         header = self.headers.get('Authorization', '')
         LOGIN.use(store.manager()['auth'])
         return bool(header) and hmac.compare_digest(header.encode(), LOGIN.expected(header).encode())

@@ -128,7 +128,7 @@ class FrontTests(unittest.TestCase):
         self.assertIn('test.bin', response.getheader('Content-Disposition'))
         self.assertEqual(response.read(), bytes(range(4)))
         with socket.create_connection((web.LOOPBACK, self.front), timeout=3) as client:
-            client.sendall(b'GET /agent/i/wg0/api/idle HTTP/1.0\r\n\r\n')
+            client.sendall(b'GET /agent/i/wg0/api/idle HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n')
             data = b''
             while b'data: ready' not in data:
                 data += client.recv(4096)

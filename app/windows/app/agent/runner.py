@@ -521,6 +521,9 @@ def wizard_login():
     login, session = store.Login(store.manager()["auth"]), os.environ.get("NAS_SESSION", "")
     trusted = "Session " + base64.b64encode(os.urandom(24)).decode()
     def accept(headers):
+        if os.environ.get("NAS_WEB_PREFIX"):
+            import nas_web
+            return nas_web.shared_login(headers, session, trusted)
         if store.session_ok(headers.get("Cookie", ""), session):
             del headers["Authorization"]
             headers["Authorization"] = trusted  # The pages compare this header.

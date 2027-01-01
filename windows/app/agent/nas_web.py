@@ -1,9 +1,12 @@
 """Paths and streaming transport for the manager's private interface listeners."""
 import http.client
+import ipaddress
 import json
 import os
+import re
 import select
 import socket
+import ssl
 import threading
 from urllib.parse import quote, unquote, urlsplit
 
@@ -11,6 +14,114 @@ LOOPBACK = '127.0.0.1'
 MARK = '__WEB_BASE__'
 HOP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
        'te', 'trailer', 'transfer-encoding', 'upgrade'}
+
+
+def authority(value):
+    """Parse a Host or Origin authority without accepting userinfo or URLs."""
+    if not isinstance(value, str) or not value or re.search(r'[\s/@?#,\\]', value):
+        return None
+    try:
+        parsed = urlsplit('//' + value)
+        host, port = parsed.hostname, parsed.port
+        if not host or parsed.username or parsed.password or value.endswith(':'):
+            return None
+        try:
+            host = str(ipaddress.ip_address(host))
+        except ValueError:
+            if not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?', host):
+                return None
+            if any(not label or len(label) > 63 or label.startswith('-') or label.endswith('-')
+                   for label in host.split('.')):
+                return None
+            host = host.lower()
+        return host, port
+    except ValueError:
+        return None
+
+
+def setting(name, default=''):
+    return os.environ.get('NAS_' + name, os.environ.get(name, default))
+
+
+def trusted_proxy(address):
+    try:
+        peer = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    for item in re.split(r'[\s,;]+', setting('WEB_TRUSTED_PROXIES', '127.0.0.1/32,::1/128')):
+        try:
+            if item and peer in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def scheme(handler):
+    if isinstance(handler.connection, ssl.SSLSocket):
+        return 'https'
+    forwarded = handler.headers.get_all('X-Forwarded-Proto', [])
+    if trusted_proxy(handler.client_address[0]) and len(forwarded) == 1 and forwarded[0] in ('http', 'https'):
+        return forwarded[0]
+    return 'http'
+
+
+def host_allowed(handler):
+    values = handler.headers.get_all('Host', [])
+    parsed = authority(values[0]) if len(values) == 1 else None
+    if not parsed:
+        return False
+    host, _ = parsed
+    configured = re.split(r'[\s,;]+', setting('WEB_HOSTS'))
+    if any((entry := authority(item)) and entry[0] == host for item in configured if item):
+        return True
+    # Published container ports may have a different local socket address.
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return host == 'localhost' and ipaddress.ip_address(handler.client_address[0]).is_loopback
+
+
+def origin_allowed(handler):
+    if handler.headers.get('Sec-Fetch-Site', '').lower() == 'cross-site':
+        return False
+    origins = handler.headers.get_all('Origin', [])
+    if not origins:
+        return True  # Existing CSRF tokens and custom headers still protect non-browser requests.
+    if len(origins) != 1:
+        return False
+    try:
+        origin = urlsplit(origins[0])
+        actual = authority(origin.netloc)
+        expected = authority(handler.headers.get('Host', ''))
+        protocol = scheme(handler)
+        if origin.scheme != protocol or origin.path or origin.query or origin.fragment or not actual or not expected:
+            return False
+        default = 443 if protocol == 'https' else 80
+        return (actual[0], actual[1] or default) == (expected[0], expected[1] or default)
+    except ValueError:
+        return False
+
+
+def shared_login(headers, session, trusted):
+    """Only a valid manager cookie may authorize a managed interface."""
+    import store
+    valid = store.session_ok(headers.get('Cookie', ''), session)
+    if 'Authorization' in headers:
+        del headers['Authorization']
+    if valid:
+        headers['Authorization'] = trusted
+    return trusted
+
+
+def session_headers(handler, name, value=None):
+    """Expire the old root cookie without accepting it as a session."""
+    secure = '; Secure' if scheme(handler) == 'https' else ''
+    current = '%s=%s; Path=/agent; HttpOnly; SameSite=Strict%s' % (name, value or '', secure)
+    if value is None:
+        current += '; Max-Age=0'
+    return [('Set-Cookie', current), ('Set-Cookie', 'nas_agent_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' + secure)]
 
 
 def prefix():
@@ -97,7 +208,8 @@ def forward(handler, port, path, body=None):
         body = handler.rfile.read(int(length))
         if len(body) != int(length):
             return handler.send_error(400)
-    blocked = HOP | {'host', 'content-length'} | {
+    blocked = HOP | {'host', 'content-length', 'authorization', 'forwarded', 'x-forwarded-for',
+                     'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-user', 'x-remote-user'} | {
         x.strip().lower() for x in handler.headers.get('Connection', '').split(',')}
     headers = {k: v for k, v in handler.headers.items() if k.lower() not in blocked}
     if handler.headers.get('Host'):
