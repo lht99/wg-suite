@@ -15,20 +15,45 @@ class FlowTests(unittest.TestCase):
     def test_link_evidence_and_independent_traffic(self):
         now = 1000
         for age in (31, 119):
-            state = flow.link_state(now, {'handshake': now-age, 'ping': now-1}, (0, 0))
+            state = flow.link_state(now, {'handshake': now-age, 'ping': now-1})
             self.assertTrue(state['connected'])
             self.assertEqual(state['evidence_source'], 'ping')
             self.assertEqual(state['ping_interval'], 10)
-        state = flow.link_state(now, {'handshake': now-119}, (4, 8))
+        state = flow.link_state(now, {'handshake': now-119}, now-4, now-8)
         self.assertFalse(state['connected'])
         self.assertTrue(state['traffic_active'])
-        for rates in ((5, 0), (0, 5), (-1, 5), (0, 0)):
-            self.assertFalse(flow.link_state(now, {'handshake': now-2}, rates)['traffic_active'])
-        expired = flow.link_state(now, {'handshake': now-46}, (0, 0))
+        for marks in ((now, None), (None, now), (now+1, now), (now-16, now)):
+            self.assertFalse(flow.link_state(now, {'handshake': now-2}, *marks)['traffic_active'])
+        expired = flow.link_state(now, {'handshake': now-46})
         self.assertFalse(expired['connected'])
         self.assertEqual(expired['ping_interval'], 60)
-        self.assertTrue(flow.link_state(now, {'ping': now}, (0, 0))['connected'])
+        self.assertTrue(flow.link_state(now, {'ping': now})['connected'])
         self.assertFalse(flow.link_state(now, {'keepalive': 0})['connected'])
+
+    def test_staggered_traffic_keeps_light_for_a_minute(self):
+        clock = [0]
+        pair = [0, 0]
+        meter = flow.Meter(lambda: {'A': tuple(pair)}, lambda: clock[0])
+        self.assertFalse(meter.measure()['A'][4])
+        for second in range(1, 61):
+            clock[0] = second
+            direction = second % 2
+            pair[direction] += 1000 if direction else 1
+            active = meter.measure()['A'][4]
+            self.assertEqual(active, second >= 2)
+        clock[0] = 75
+        pair[1] += 1
+        self.assertTrue(meter.measure()['A'][4])  # RX last changed at 60.
+        clock[0] = 76
+        self.assertFalse(meter.measure()['A'][4])
+
+    def test_peer_link_staggered_rates_and_expiry(self):
+        for second in range(61):
+            rates = (1000, 0) if second % 2 else (0, 1)
+            link = flow.peer_link(1000 + second, 0, None, 'traffic-test', 'peer', rates=rates)
+            self.assertEqual(link['traffic_active'], second >= 1)
+            self.assertFalse(link['connected'])
+        self.assertFalse(flow.peer_link(1076, 0, None, 'traffic-test', 'peer', rates=(0, 1))['traffic_active'])
 
     def test_internet_evidence_is_bound_to_exit_and_source(self):
         flow.note_link('client-a', 'exit-a', 1000, 'internet')

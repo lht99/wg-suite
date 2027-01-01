@@ -19,6 +19,21 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(p.get("vps", 160, ip, 90, 160))
         self.assertIsNone(p.get("vps", 160, ip, 90, 251))
 
+    def test_staggered_directions_and_expiry(self):
+        p, ip = Presence(), "100.100.100.5"
+        p.observe("vps", 100, peer(0, 0), 90)
+        p.observe("vps", 105, peer(1000, 0), 90)
+        self.assertFalse(p.get("vps", 105, ip, 90, 105))
+        p.observe("vps", 110, peer(1000, 1), 90)
+        self.assertEqual(p.traffic_at("vps", ip), (105, 110))
+        self.assertTrue(p.get("vps", 110, ip, 90, 110))
+        p.observe("vps", 120, peer(2000, 1), 90)
+        self.assertTrue(p.get("vps", 120, ip, 90, 120))
+        p.observe("vps", 126, peer(3000, 1), 90)
+        self.assertFalse(p.get("vps", 126, ip, 90, 126))
+        p.observe("vps", 130, peer(0, 0), 90)
+        self.assertEqual(p.traffic_at("vps", ip), (None, None))
+
     def test_reset_gap_and_sources(self):
         p = Presence()
         ip = "100.100.100.5"
@@ -38,7 +53,7 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(p.get("vps", 110, ip, 90, 110))
         p.observe("vps", 120, peer(1000, 100000), 90)
         self.assertEqual(p.rate("vps", 120, ip, 90, 120), (0.0, 10000.0))
-        self.assertFalse(p.get("vps", 120, ip, 90, 120))
+        self.assertTrue(p.get("vps", 120, ip, 90, 120))
         p.observe("vps", 130, peer(1000, 100000), 90)
         self.assertEqual(p.rate("vps", 130, ip, 90, 130), (0.0, 0.0))
         self.assertIsNone(p.rate("vps", 130, ip, 10, 141))

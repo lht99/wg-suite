@@ -13,6 +13,7 @@ FREE = threading.BoundedSemaphore(24)
 
 
 LINK_WINDOW = 45
+TRAFFIC_WINDOW = 15
 PING_ONLINE, PING_OFFLINE = 10, 60
 
 
@@ -22,14 +23,56 @@ def link_recent(now, *stamps):
                for stamp in stamps)
 
 
-def link_state(now, evidence, rates=None):
+def traffic_recent(now, last_rx_at=None, last_tx_at=None):
+    """Both directions have been observed within the traffic window."""
+    return all(type(t) in (int, float) and 0 <= now - t <= TRAFFIC_WINDOW
+               for t in (last_rx_at, last_tx_at))
+
+
+def traffic_delta(prior, pair, marks, stamp):
+    """Keep the observation time of each direction; a counter reset clears both."""
+    if prior is None or any(a < b for a, b in zip(pair, prior)):
+        return (None, None)
+    return tuple(stamp if a > b else at for a, b, at in zip(pair, prior, marks))
+
+
+_samples, _rate_marks = {}, {}
+_traffic_lock = threading.Lock()
+
+
+def traffic_sample(key, stamp, pair):
+    """Observe raw counters, returning the last RX and TX change times."""
+    with _traffic_lock:
+        prior, marks = _samples.get(key, (None, (None, None)))
+        marks = traffic_delta(prior, pair, marks, stamp)
+        if len(_samples) >= 4096 and key not in _samples:
+            _samples.pop(next(iter(_samples)))
+        _samples[key] = pair, marks
+        return marks
+
+
+def rate_activity(key, now, rates):
+    """Track directions from a rate sample when raw counters are unavailable."""
+    with _traffic_lock:
+        marks = _rate_marks.get(key, (None, None))
+        if isinstance(rates, (list, tuple)) and len(rates) >= 2:
+            if all(type(v) in (int, float) and v >= 0 for v in rates[:2]):
+                marks = tuple(now if v > 0 else at for v, at in zip(rates, marks))
+            else:
+                marks = (None, None)
+        if len(_rate_marks) >= 4096 and key not in _rate_marks:
+            _rate_marks.pop(next(iter(_rate_marks)))
+        _rate_marks[key] = marks
+        return marks
+
+
+def link_state(now, evidence, last_rx_at=None, last_tx_at=None):
     """Resolve connection evidence and the latest traffic sample independently."""
     valid = [(stamp, kind) for kind, stamp in evidence.items()
              if type(stamp) in (int, float) and 0 < stamp <= now]
     at, kind = max(valid, default=(None, None))
     connected = link_recent(now, at)
-    traffic = (isinstance(rates, (list, tuple)) and len(rates) >= 2
-               and all(type(v) in (int, float) and v > 0 for v in rates[:2]))
+    traffic = traffic_recent(now, last_rx_at, last_tx_at)
     return {'connected': connected, 'last_evidence_at': at, 'evidence_source': kind,
             'traffic_active': traffic, 'ping_interval': PING_ONLINE if connected else PING_OFFLINE}
 
@@ -75,7 +118,7 @@ def peer_link(now, handshake, activity, source, *targets, rates=None):
                    if src == source and target in targets and link_recent(now, value[0])]
         if samples:
             ping = max(samples)[1]
-    result = link_state(now, marks, rates)
+    result = link_state(now, marks, *rate_activity((source, targets), now, rates))
     result['ping_ms'] = ping if result['connected'] else None
     return result
 
@@ -93,6 +136,7 @@ def transfer(interface):
 class Meter:
     def __init__(self, read, clock=time.monotonic):
         self.read, self.clock, self.readings = read, clock, []
+        self.traffic = {}
 
     def measure(self):
         """{name: [received, sent, received per second, sent per second]}. The first time there is no speed yet."""
@@ -104,8 +148,10 @@ class Meter:
         for name, pair in now.items():
             speeds = self.speed(name, moment, pair)
             prior = self.readings[-2][1].get(name) if len(self.readings) > 1 else None
-            active = prior is not None and pair[0] > prior[0] and pair[1] > prior[1]
-            result[name] = [*pair, *speeds, active]
+            marks = traffic_delta(prior, pair, self.traffic.get(name, (None, None)), moment)
+            self.traffic[name] = marks
+            result[name] = [*pair, *speeds, traffic_recent(moment, *marks)]
+        self.traffic = {name: self.traffic[name] for name in now}
         return result
 
     def speed(self, name, moment, pair):

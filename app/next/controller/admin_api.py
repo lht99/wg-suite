@@ -670,10 +670,11 @@ class Store:
 
         from flow import link_state as resolve_link
         controller = _controller_wg_ip()
-        evidence, rates, observed = {}, {}, set()
-        def sample(peer, target, handshake, activity, rate, stamp):
+        evidence, rates, traffic_marks, observed = {}, {}, {}, set()
+        def sample(peer, target, handshake, activity, rate, stamp, directions):
             pair = (peer, target)
             observed.add(pair)
+            traffic_marks[pair] = directions
             marks = evidence.setdefault(pair, {})
             if type(handshake) is int and 0 < handshake <= stamp:
                 marks["handshake"] = handshake
@@ -685,7 +686,7 @@ class Store:
             for ip, p in peers.items():
                 sample(ip, controller, p.get("handshake"), self.presence.activity_at("vps", ip),
                        self.presence.rate("vps", runtime["runtime_updated_at"], ip, 10, now),
-                       runtime["runtime_updated_at"])
+                       runtime["runtime_updated_at"], self.presence.traffic_at("vps", ip))
                 if runtime_age <= 10 and ip in presence:
                     public_endpoint(ip, p)
         active_gateways = set(gateway_ips)
@@ -701,7 +702,7 @@ class Store:
                     continue
                 source = "gateway:" + gateway
                 sample(ip, gateway, p.get("handshake"), self.presence.activity_at(source, ip),
-                       self.presence.rate(source, stamp, ip, 10, now), stamp)
+                       self.presence.rate(source, stamp, ip, 10, now), stamp, self.presence.traffic_at(source, ip))
                 if reported_age <= 10:
                     public_endpoint(ip, p)
         # A proof is bound to its authenticated source, target and original dispatch time.
@@ -721,7 +722,7 @@ class Store:
                 pair = (ip, target)
                 if pair not in observed:
                     continue
-                link = resolve_link(now, evidence.get(pair, {}), rates.get(pair))
+                link = resolve_link(now, evidence.get(pair, {}), *traffic_marks.get(pair, (None, None)))
                 proof = proofs.get(pair)
                 link["ping_ms"] = proof[1] if proof and proof[2] == "ping" else None
                 item["links"][target] = link
