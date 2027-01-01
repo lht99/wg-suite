@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta142.1
+
+- Đèn handshake chỉ sáng khi lần bắt tay gần nhất trong 30 giây. Quá ngưỡng, đèn tắt, ô ping hiện dấu - và không xếp lượt ping mới.
+- Đèn traffic chỉ nháy khi cả RX và TX cùng tăng. Lưu lượng một chiều không làm đèn sáng.
+- Quay về 141 bằng image `lht99/wg-suite:141` cho Controller và NAS hoặc bộ cài Windows 141. Sao lưu trạng thái trước khi nâng phiên bản.
+
 ## 141
 
 - Ô ping cạnh đèn kết nối hiện ms nguyên tối đa 999 khi đèn sáng. Khi đèn tắt, ô chỉ hiện dấu - và xóa số đo cũ. Ô căn giữa, giữ nguyên chiều rộng khi số thay đổi.
