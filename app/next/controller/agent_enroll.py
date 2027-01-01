@@ -219,8 +219,9 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
                         raise ValueError('Public key này đã thuộc về IP khác trên interface Controller.')
                     exact = row['public_key'] in current and any(
                         ipaddress.ip_address(row['wg_ip']) in net for net in current[row['public_key']])
+                    # Keep the adopted peer durable even when WireGuard already has it.
+                    peer_issue.adopt(target, row['wg_ip'], row['public_key'], 'agent')
                     if not exact:
-                        peer_issue.adopt(target, row['wg_ip'], row['public_key'], 'agent')
                         host.output('wg', 'set', interface, 'peer', row['public_key'], 'allowed-ips', row['wg_ip'] + '/32')
                     now = int(time.time())
                     target.execute(
@@ -228,11 +229,17 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
                         'VALUES(?,?,NULL,1,?,NULL) ON CONFLICT(public_key) DO UPDATE SET wg_ip=excluded.wg_ip,active=1,last_seen=excluded.last_seen,removed_at=NULL',
                         (row['public_key'], row['wg_ip'], now))
                     if grant_all:
+                        assignments = {(gateway, client) for gateway, client in target.execute(
+                            'SELECT gateway_ip,client_ip FROM gateway_peers').fetchall()}
+                        denials = {(gateway, key) for gateway, key in target.execute(
+                            'SELECT gateway_ip,peer_public_key FROM gateway_peer_denials').fetchall()}
                         for client_ip, client_key in target.execute(
                                 'SELECT wg_ip,public_key FROM wg_peer_registry WHERE active=1 AND wg_ip<>?',
                                 (row['wg_ip'],)).fetchall():
+                            if (row['wg_ip'], client_key) in denials or (row['wg_ip'], client_ip) in assignments:
+                                continue
                             target.execute(
                                 'INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips,public_key) '
-                                'VALUES(?,?,1,?,?,?) ON CONFLICT(gateway_ip,client_ip) DO UPDATE SET enabled=1,updated=excluded.updated,allowed_ips=excluded.allowed_ips,public_key=excluded.public_key',
+                                'VALUES(?,?,1,?,?,?)',
                                 (row['wg_ip'], client_ip, now, client_ip + '/32', client_key))
         con.execute('UPDATE enroll SET state=? WHERE id=?', ('approved' if approve else 'rejected', identifier))

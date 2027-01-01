@@ -164,6 +164,10 @@ class EnrollTests(unittest.TestCase):
                 patch.object(enroll.host, 'output') as output:
             enroll.decide(waiting['id'], True, self.gateways)
         output.assert_not_called()
+        con = sqlite3.connect(self.gateways)
+        self.assertEqual(con.execute('SELECT wg_ip,public_key,kind FROM issued_peers').fetchone(),
+                         ('100.100.100.100', KEY, 'agent'))
+        con.close()
         pairing2 = self.ask(key='B' * 42 + 'A=', ip='100.100.100.101')
         waiting2 = enroll.pending()[-1]
         with patch.object(enroll.peer_issue, 'live', return_value={'C' * 43 + '=': [ipaddress.ip_network('100.100.100.101/32')]}), \
@@ -184,6 +188,29 @@ class EnrollTests(unittest.TestCase):
         con = sqlite3.connect(self.gateways)
         self.assertEqual(con.execute('SELECT COUNT(*) FROM gateways').fetchone()[0], 0)
         self.assertEqual(con.execute('SELECT COUNT(*) FROM wg_peer_registry').fetchone()[0], 0)
+        con.close()
+
+    def test_grant_all_preserves_denial_and_disabled_assignment(self):
+        self.registry_schema()
+        denied_key, disabled_key, new_key = ('C' * 43 + '=', 'D' * 43 + '=', 'E' * 43 + '=')
+        con = sqlite3.connect(self.gateways)
+        con.executemany(
+            'INSERT INTO wg_peer_registry(public_key,wg_ip,active,last_seen) VALUES(?,?,1,1)',
+            [(denied_key, '100.100.100.50'), (disabled_key, '100.100.100.51'), (new_key, '100.100.100.52')])
+        con.execute('INSERT INTO gateway_peer_denials VALUES(?,?,?,?)',
+                    ('100.100.100.100', denied_key, 1, 'manual_unregister'))
+        con.execute('INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips,public_key) '
+                    'VALUES(?,?,?,?,?,?)',
+                    ('100.100.100.100', '100.100.100.51', 0, 1, '100.100.100.51/32', disabled_key))
+        con.commit(); con.close()
+        pairing = self.ask()
+        waiting, = enroll.pending()
+        with patch.object(enroll.peer_issue, 'live', return_value={}), patch.object(enroll.host, 'output'):
+            enroll.decide(waiting['id'], True, self.gateways)
+        con = sqlite3.connect(self.gateways)
+        rows = con.execute('SELECT client_ip,enabled,public_key FROM gateway_peers WHERE gateway_ip=? ORDER BY client_ip',
+                           ('100.100.100.100',)).fetchall()
+        self.assertEqual(rows, [('100.100.100.51', 0, disabled_key), ('100.100.100.52', 1, new_key)])
         con.close()
 
     def test_limits(self):
