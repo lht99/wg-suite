@@ -259,7 +259,7 @@ def page(handler, state, cfg, mode, message=''):
     enabled = mode == 'active' and os.environ.get('NAS_GATEWAY_MANAGEMENT') == '1'
     csrf = '<input type="hidden" name="csrf" value="' + CSRF + '">'
     def form(action, content):
-        return '<form method="post" action="/gateway/rules">' + csrf + (
+        return '<form method="post" action="__WEB_BASE__/gateway/rules">' + csrf + (
             '<input type="hidden" name="action" value="%s">' % action) + content + '</form>'
     rows = []
     legacy_html = ''
@@ -307,7 +307,7 @@ def page(handler, state, cfg, mode, message=''):
     <title>Rule gateway</title><style>body{font:16px system-ui;background:#0b1220;color:#e4eaf4;max-width:900px;margin:24px auto;padding:16px}
     a{color:#91c5ff}section{background:#18263a;border-radius:10px;padding:12px;margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}
     button,input,select{font:inherit;padding:7px;margin:4px;max-width:100%}button{cursor:pointer}</style>
-    <p><a href="/gateway">← Internet và firewall</a></p><h1>Rule của interface</h1>'''
+    <p><a href="__WEB_BASE__/gateway">← Internet và firewall</a></p><h1>Rule của interface</h1>'''
     + '<p>Interface ' + escape(cfg['interface']) + '</p><p role="status">' + escape(message) + '</p>'
     + form('refresh', '<button>Nhập và kiểm tra lại rule hiện có</button>')
     + '<p>nft hỗ trợ quản lý rule khớp interface. iptables legacy chỉ hiển thị.</p>'
@@ -361,6 +361,6 @@ def post(handler, expected, state, cfg, mode):
         suite.tell('sửa rule Internet và firewall', '', 'lệnh thất bại')
         return page(handler, state, cfg, mode, 'Thao tác thất bại hoặc bị gián đoạn. Kiểm tra trạng thái và bản sao trước khi thử lại.')
     handler.send_response(303)
-    handler.send_header('Location', '/gateway/rules')
+    handler.send_header('Location', __import__('nas_web').url('/gateway/rules'))
     handler.send_header('Content-Length', '0')
     handler.end_headers()

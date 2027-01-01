@@ -16,8 +16,8 @@ ASKED, CHANGED = ('settings',), ('two-factor', 'password', 'rdp', 'tune')
 
 def panel():
     return ('<section class="panel"><div class="head"><h2>Cài đặt chung</h2></div><div id="machine"></div>'
-            '<small>Remote Desktop, đăng nhập hai lớp và mật khẩu dùng chung cho mọi interface trên máy này.</small></section><script src="/settings.js"></script><script>'
-            '(()=>{const call=async(path,body)=>{const r=await fetch("/settings/machine/"+path,body?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":"' + nas_console.CSRF + '"},body:JSON.stringify(body)}:{cache:"no-store"});'
+            '<small>Remote Desktop, đăng nhập hai lớp và mật khẩu dùng chung cho mọi interface trên máy này.</small></section><script src="__WEB_BASE__/settings.js"></script><script>'
+            '(()=>{const call=async(path,body)=>{const r=await fetch("__WEB_BASE__/settings/machine/"+path,body?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":"' + nas_console.CSRF + '"},body:JSON.stringify(body)}:{cache:"no-store"});'
             'const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||"Lỗi "+r.status),{away:r.status===502});return d};machineSettings(document.getElementById("machine"),call)().catch(e=>{document.getElementById("machine").textContent=e.message})})()</script>')
 
 
@@ -47,10 +47,10 @@ def handle(handler, expected, interface):
                 body = json.dumps(dict(json.loads(body), interface=interface)).encode()
             except (ValueError, TypeError):
                 return answer(handler, 400, '{"error":"Dữ liệu không hợp lệ"}'.encode())
-    host = os.environ.get('NAS_WEB_BIND', '127.0.0.1')
+    host = os.environ.get('NAS_MANAGER_BIND', '127.0.0.1')
     main = http.client.HTTPConnection('127.0.0.1' if host == '0.0.0.0' else host, int(os.environ.get('NAS_MANAGER_PORT') or 0), timeout=45)
     try:
-        main.request(handler.command, '/api/' + name + ('' if change else '?interface=' + quote(interface)), body, {'Cookie': handler.headers.get('Cookie', ''), 'X-Setup': '1', 'Content-Type': 'application/json'})
+        main.request(handler.command, '/agent/api/' + name + ('' if change else '?interface=' + quote(interface)), body, {'Cookie': handler.headers.get('Cookie', ''), 'X-Setup': '1', 'Content-Type': 'application/json'})
         reply = main.getresponse()
         answer(handler, reply.status, reply.read(), reply.headers.get_all('Set-Cookie') or ())
     except (OSError, http.client.HTTPException):

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from urllib.parse import quote
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -70,19 +71,37 @@ class Refused(AssertionError):
 
 
 class Browser:
+    front_ports = set()
+
     def __init__(self, port):
         self.port, self.cookie, self.headers = port, '', {}
+        self.front, self.interfaces = port in self.front_ports, {}
+
+    def endpoint(self, path, port=None):
+        if not self.front:
+            return 'http://127.0.0.1:%d%s' % (port or self.port, path)
+        if port and port != self.port:
+            if port not in self.interfaces:
+                self('/api/interfaces')
+            name = self.interfaces[port]
+            path = '/agent/i/' + quote(name, safe='') + path
+        elif path.startswith('/api/') or path in ('/suite.js', '/settings.js'):
+            path = '/agent' + path
+        return 'http://127.0.0.1:%d%s' % (self.port, path)
 
     def __call__(self, path, body=None, port=None, method=None, **headers):
         """The answer, or Refused."""
         given = {'X-Setup': '1', 'X-Admin-Request': '1', 'Content-Type': 'application/json', 'Cookie': self.cookie, **self.headers, **{k.replace('_', '-'): v for k, v in headers.items()}}
-        request = urllib.request.Request('http://127.0.0.1:%d%s' % (port or self.port, path), headers=given, method=method, data=None if body is None else json.dumps(body).encode())
+        request = urllib.request.Request(self.endpoint(path, port), headers=given, method=method, data=None if body is None else json.dumps(body).encode())
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
                 if answer.headers.get('Set-Cookie'):
                     self.cookie = answer.headers['Set-Cookie'].split(';')[0]
                 self.etag, text = answer.headers.get('ETag'), answer.read()
-                return json.loads(text) if 'json' in answer.headers['Content-Type'] else text.decode('utf-8', 'replace')
+                result = json.loads(text) if 'json' in answer.headers['Content-Type'] else text.decode('utf-8', 'replace')
+                if self.front and path == '/api/interfaces' and isinstance(result, dict):
+                    self.interfaces.update({i['port']: i['interface'] for i in result.get('interfaces', ()) if i.get('port')})
+                return result
         except urllib.error.HTTPError as exc:
             text = exc.read().decode('utf-8', 'replace')
             raise Refused(path, exc.code, json.loads(text) if text.startswith('{') else text) from None
@@ -90,7 +109,7 @@ class Browser:
     def listen(self, path, count, port=None):
         """The next events of a page that is pushed to, with the seconds until each."""
         start, found = time.monotonic(), []
-        request = urllib.request.Request('http://127.0.0.1:%d%s' % (port or self.port, path), headers={'Cookie': self.cookie})
+        request = urllib.request.Request(self.endpoint(path, port), headers={'Cookie': self.cookie})
         with urllib.request.urlopen(request, timeout=20) as answer:
             assert answer.headers['Content-Type'].startswith('text/event-stream')
             while len(found) < count:
@@ -125,6 +144,9 @@ class Machine:
         self.web = Browser(self.port)
 
     def start(self):
+        self.web.front = self.now and self.name != 'vps'
+        if self.web.front:
+            Browser.front_ports.add(self.port)
         temporary = self.folder / (self.name + '-tmp')
         temporary.mkdir(exist_ok=True)
         (self.folder / (self.name + '.pids')).mkdir(exist_ok=True)
@@ -304,6 +326,7 @@ class Gateway:
 
     def wait_ok(self):
         wait(self.ok, 60, 'agent đồng bộ')
+        wait(lambda: self.web('/console', port=self.page), 60, 'trang interface sẵn sàng')
 
     def restart(self, password=PASSWORD):
         self.machine.stop()

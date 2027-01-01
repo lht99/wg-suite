@@ -90,8 +90,9 @@ def register():
     options = registration_options()
     sync_relay.configure()
     ae_private, ae_public = pairing_crypto.new_key()
-    relay_port = sync_relay.advertised_port(os.environ.get('NAS_WEB_BIND', '127.0.0.1'),
-                                            os.environ.get('NAS_WEB_PORT', '44344'), cfg['wg_ip'])
+    relay_port = sync_relay.advertised_port(
+        os.environ.get('NAS_MANAGER_BIND', os.environ.get('NAS_WEB_BIND', '127.0.0.1')),
+        os.environ.get('NAS_MANAGER_PORT', os.environ.get('NAS_WEB_PORT', '44344')), cfg['wg_ip'])
 
     def signed(cmd, **extra):
         return signed_request({

@@ -376,7 +376,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, code, body, kind='application/json', headers=()):
+        import nas_web
         body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        if kind == 'text/html':
+            body = nas_web.expand(body)
+        headers = [(k, nas_web.url(v) if k == 'Location' else v) for k, v in headers]
         self.send_response(code)
         for name, value in (('Content-Type', kind + '; charset=utf-8'), ('Content-Length', str(len(body))),
                             ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
@@ -488,7 +492,10 @@ def serve():
             time.sleep(15)
             writer.write({'status': 'setup', 'max_age': 120})
     threading.Thread(target=beat, daemon=True).start()
-    suite.WebServer((os.environ.get('NAS_WEB_BIND', '127.0.0.1'), PORT), Handler).serve_forever()
+    server = suite.WebServer((os.environ.get('NAS_WEB_BIND', '127.0.0.1'), PORT), Handler)
+    import nas_web
+    nas_web.announce(server)
+    server.serve_forever()
 
 
 if __name__ == '__main__':

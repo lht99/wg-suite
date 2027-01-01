@@ -143,14 +143,14 @@ def page(directory, mode, cfg):
 <title>Windows Agent Install</title><style>body{font:16px system-ui;background:#0b1220;color:#e4eaf4;max-width:720px;margin:24px auto;padding:0 16px}
 section{background:#18263a;border:1px solid #304057;padding:18px;border-radius:12px;margin:14px 0}a{color:#91c5ff}
 select,button{font:inherit;padding:9px;border-radius:8px;margin:5px;max-width:100%}button{cursor:pointer;background:#12664f;color:white;border:0}</style></head><body>
-<a href="/console">← Console</a><h1>Chọn WireGuard interface</h1>'''
+<a href="__WEB_BASE__/console">← Console</a><h1>Chọn WireGuard interface</h1>'''
         + '<section><p>Đang chạy: <b>' + escape(str(cfg['interface'])) + ' · ' + escape(str(cfg['wg_ip']))
         + '</b></p><p>Đã lưu chờ: ' + escape(label) + '</p><p>Mode: ' + escape(mode) + '</p></section>'
-        + '<section><form method="post" action="/install"><input type="hidden" name="csrf" value="' + CSRF + '">'
+        + '<section><form method="post" action="__WEB_BASE__/install"><input type="hidden" name="csrf" value="' + CSRF + '">'
         + '<label>Interface và IPv4 <select name="selection" required>' + ''.join(options) + '</select></label>'
         + '<button name="action" value="save">Lưu lựa chọn</button></form>'
         + '<p>Sau khi lưu, khởi động ở shadow để kiểm tra lựa chọn.</p></section>'
-        + '<section><form method="post" action="/install"><input type="hidden" name="csrf" value="' + CSRF + '">'
+        + '<section><form method="post" action="__WEB_BASE__/install"><input type="hidden" name="csrf" value="' + CSRF + '">'
         + '<button name="action" value="approve">Xác nhận sau khi shadow PASS</button></form></section></body></html>').encode()
 
 

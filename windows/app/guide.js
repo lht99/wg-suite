@@ -2,6 +2,7 @@
 // Instructions, quick check and description. One page for the VPS, the NAS and Windows; after signing in it shows
 // the real addresses and ports of this installation.
 (() => {
+  const guideApi = document.currentScript?.dataset.api || "/api/guide";
   const $ = id => document.getElementById(id);
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
   // Text with **bold** and `code`; never read as HTML.
@@ -323,7 +324,7 @@
     shown = key;
   }
   async function load() {
-    const r = await fetch("/api/guide", {cache: "no-store"}); if (!r.ok) throw new Error("Lỗi " + r.status);
+    const r = await fetch(guideApi, {cache: "no-store"}); if (!r.ok) throw new Error("Lỗi " + r.status);
     data = await r.json(); role = role || data.role; $("title").textContent = `Hướng dẫn · ${NAMES[data.role]}` + (data.version ? ` · bản ${data.version}` : "");
     if (!data.signed) $("home").textContent = "← Về trang đăng nhập";
   }

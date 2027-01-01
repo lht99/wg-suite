@@ -39,12 +39,15 @@ import win_legacy
 import win_routes
 nas_client.BESIDE = win_routes.beside
 nas_client.LET_IN = win.let_in
+import nas_web
 
 HERE = Path(__file__).resolve().parent
 BIND = os.environ.get('NAS_WEB_BIND', '127.0.0.1')
 PORT = int(os.environ.get('NAS_WEB_PORT', '44344'))
 SESSION = secrets.token_urlsafe(32)  # Signs the cookies. New on every container start; shared with the agents.
 LOCK = threading.RLock()
+REQUESTS = threading.Condition()
+POSTS_IN_FLIGHT = {}
 STOPPING = threading.Event()
 CHILDREN = {}
 CODE, FAILURES = '', 0
@@ -84,7 +87,8 @@ def write(data):
 
 def child_environment(name, port):
     return dict(os.environ, NAS_CHILD='1', NAS_INTERFACE=name, NAS_WEB_PORT=str(port),
-                NAS_MANAGER_PORT=str(PORT), NAS_SESSION=SESSION, NAS_ROOT=str(store.ROOT),
+                NAS_WEB_BIND=nas_web.LOOPBACK, NAS_WEB_PREFIX=nas_web.interface_path(name).rstrip('/'),
+                NAS_MANAGER_BIND=BIND, NAS_MANAGER_PORT=str(PORT), NAS_SESSION=SESSION, NAS_ROOT=str(store.ROOT),
                 NAS_STATE_DIR=str(store.ROOT / name))
 
 
@@ -92,7 +96,8 @@ class Child(threading.Thread):
     """Keep one interface running. A failure here never touches the others."""
     def __init__(self, name, port):
         super().__init__(daemon=True)
-        self.label, self.port, self.process = name, port, None
+        self.label, self.port, self.process = name, None, None
+        self.ready = threading.Event()
         self.stopping, self.lock = threading.Event(), threading.Lock()
         self.environment = child_environment(name, port)
 
@@ -107,8 +112,17 @@ class Child(threading.Thread):
                                                 env=self.environment, stdout=subprocess.PIPE, encoding='utf-8',
                                                 stderr=subprocess.STDOUT, errors='replace')
             for line in self.process.stdout:
+                marker = line.strip().split()
+                if len(marker) == 2 and marker[0] == 'NAS_WEB_READY' and marker[1].isdigit():
+                    port = int(marker[1])
+                    if 0 < port < 65536:
+                        self.port = port
+                        self.ready.set()
+                    continue
                 print('[%s] %s' % (self.label, line.rstrip()), flush=True)
             code = self.process.wait()
+            self.ready.clear()
+            self.port = None
             if self.stopping.is_set():
                 return
             # A planned restart ends with 0; only failures wait longer each time.
@@ -128,9 +142,9 @@ class Child(threading.Thread):
 
 def start(name, port):
     (store.ROOT / name).mkdir(mode=0o700, exist_ok=True)
-    CHILDREN[name] = Child(name, port)
+    CHILDREN[name] = Child(name, 0)
     CHILDREN[name].start()
-    print('[%s] Trang quản lý ở port %d' % (name, port), flush=True)
+    print('[%s] Trang quản lý ở %s' % (name, nas_web.interface_path(name)), flush=True)
 
 
 def port_free(port):
@@ -138,7 +152,7 @@ def port_free(port):
     if os.name == 'posix':
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        probe.bind((BIND, port))
+        probe.bind((nas_web.LOOPBACK, port))
         return True
     except OSError:
         return False
@@ -260,20 +274,33 @@ def add(form):
         data['instances'].append({'interface': name, 'port': port})
         write(data)
         start(name, port)
-    if not opened(port):
+    if not opened(CHILDREN[name]):
         raise Invalid('Đã thêm %s nhưng trang chưa mở được. Xem file log.' % name)
     return {'port': port}
 
 
-def opened(port):
-    """Whether the page of an interface can be opened, after waiting for it."""
-    for _ in range(100):  # Looking for the earlier agent takes some seconds. Answer once the new page is there.
-        try:
-            socket.create_connection(('127.0.0.1' if BIND == '0.0.0.0' else BIND, port), 1).close()
-            return True
-        except OSError:
-            time.sleep(0.25)
-    return False
+def opened(child):
+    # Windows may take longer to start the first process.
+    return child.ready.wait(25 if os.name == 'nt' else 10)
+
+
+def restart_after_posts(name, child):
+    """Let an interface finish its response before replacing its process."""
+    def restart_child():
+        while not STOPPING.is_set():
+            with LOCK:
+                if CHILDREN.get(name) is not child:
+                    return
+                with REQUESTS:
+                    idle = not POSTS_IN_FLIGHT.get(name, 0)
+                if idle:
+                    CHILDREN.pop(name)
+                    child.stop()
+                    start(name, 0)
+                    return
+            with REQUESTS:
+                REQUESTS.wait(1)
+    threading.Thread(target=restart_child, daemon=True).start()
 
 
 def remove(form):
@@ -428,10 +455,7 @@ def tune(form):
         except wg_tunnel.Failed as exc:
             raise Invalid(str(exc)) from None
         if store.set_keepalive(store.ROOT / name / 'agent.db', keepalive) and name in CHILDREN:
-            child = CHILDREN.pop(name)
-            child.stop()
-            start(name, child.port)
-            opened(child.port)
+            restart_after_posts(name, CHILDREN[name])
     print('[%s] Port UDP %d, keepalive tới client %d giây%s' % (name, port, keepalive, ', địa chỉ VPS ' + str(form['vps']) if form.get('vps') else ''), flush=True)
     return {'ok': True}
 
@@ -763,12 +787,72 @@ class Handler(BaseHTTPRequestHandler):
     def signed_in(self):
         return store.manager() is not None and store.session_ok(self.headers.get('Cookie', ''), SESSION)
 
+    def route(self):
+        raw = self.path
+        if raw.partition('?')[0].startswith('/agent/i/'):
+            with LOCK:
+                match = nas_web.target(raw, CHILDREN)
+                child = CHILDREN.get(match[0]) if match else None
+            if child and not child.port:
+                child.ready.wait(25 if os.name == 'nt' else 10)
+            with LOCK:
+                child = CHILDREN.get(match[0]) if match else None
+                port = child.port if child else None
+                track = bool(port and self.command == 'POST')
+                if track:
+                    with REQUESTS:
+                        POSTS_IN_FLIGHT[match[0]] = POSTS_IN_FLIGHT.get(match[0], 0) + 1
+            if not port:
+                self.send_error(503 if child else 404)
+            else:
+                try:
+                    nas_web.forward(self, port, match[1])
+                finally:
+                    if track:
+                        with REQUESTS:
+                            POSTS_IN_FLIGHT[match[0]] -= 1
+                            if not POSTS_IN_FLIGHT[match[0]]:
+                                del POSTS_IN_FLIGHT[match[0]]
+                            REQUESTS.notify_all()
+            return False
+        if raw.partition('?')[0] == '/api/sync-relay-v1' and self.command == 'POST':
+            self.relay_request()
+            return False
+        if self.command == 'GET' and raw.partition('?')[0] in ('/', '/agent'):
+            self.reply(303, b'', headers=[('Location', '/agent/')])
+            return False
+        path = nas_web.manager_path(raw)
+        if path is None:
+            self.send_error(404)
+            return False
+        self.path = path
+        return True
+
+    def relay_request(self):
+        import sync_relay_frame as wire
+        size = self.headers.get('Content-Length', '0')
+        if self.headers.get('Transfer-Encoding') or not size.isdigit() or not 0 < int(size) <= 2 + wire.MAX_TICKET + wire.MAX_FRAME:
+            return self.send_error(400)
+        self.connection.settimeout(40)
+        body = self.rfile.read(int(size))
+        node = nas_web.relay_target(body) if len(body) == int(size) else None
+        with LOCK:
+            children = list(CHILDREN.items())
+        for name, child in children:
+            config = store.saved_config(store.ROOT / name / 'agent.db') if node else None
+            if config and config.get('wg_ip') == node:
+                return nas_web.forward(self, child.port, '/api/sync-relay-v1', body)
+        self.send_error(403)
+
     def do_GET(self):
+        if not self.route():
+            return
         path = self.path.partition('?')[0]
         if path in ('/', '/install'):
             return self.html((HERE / 'nas_manager.html').read_bytes())
         if path == '/guide':
-            return self.html(suite.shared('guide.html'))
+            return self.html(suite.shared('guide.html').replace(
+                b'src="/guide.js"', b'data-api="/agent/api/guide" src="/guide.js"'))
         if path == '/guide.js':
             return self.reply(200, suite.shared('guide.js'), 'application/javascript')
         if path == '/api/guide':
@@ -803,6 +887,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'error': 'Không tìm thấy'})
 
     def do_POST(self):
+        if not self.route():
+            return
         # A custom header cannot be sent by a form or another site without a CORS preflight; a browser that marks the
         # request cross-site is refused outright as well. Both on top of the SameSite=Strict cookie.
         if self.headers.get('Sec-Fetch-Site') == 'cross-site' or self.headers.get('X-Setup') != '1':

@@ -197,11 +197,11 @@ def page(handler, cfg, state, mode, message=''):
     controls = '<p>Bật NAS_GATEWAY_MANAGEMENT=1 khi muốn quản lý bảng riêng.</p>'
     if enabled:
         if managed.get('managed'):
-            controls = ('<form method="post" action="/gateway"><input type="hidden" name="csrf" value="' + CSRF +
+            controls = ('<form method="post" action="__WEB_BASE__/gateway"><input type="hidden" name="csrf" value="' + CSRF +
                         '"><input type="hidden" name="action" value="delete"><label>Nhập DELETE '
                         '<input name="confirm" required></label><button>Xóa bảng agent</button></form>')
         elif not managed.get('error'):
-            controls = ('<form method="post" action="/gateway"><input type="hidden" name="csrf" value="' + CSRF +
+            controls = ('<form method="post" action="__WEB_BASE__/gateway"><input type="hidden" name="csrf" value="' + CSRF +
                         '"><input type="hidden" name="action" value="install"><label>CIDR client '
                         '<input name="source" placeholder="100.100.100.0/24" required></label> '
                         '<label>Nhập INSTALL <input name="confirm" required></label> '
@@ -218,12 +218,12 @@ def page(handler, cfg, state, mode, message=''):
     details{margin:12px 0;padding:10px;background:#18263a;border-radius:8px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
     h1{font-size:22px;margin:8px 0}p{color:#bac7da}
     a{color:#91c5ff}</style><h1>Internet và firewall</h1><p>Đường đi của thiết bị qua NAS ra Internet.</p>
-    <form method="get" action="/gateway"><button>Kiểm tra lại</button></form>'''
+    <form method="get" action="__WEB_BASE__/gateway"><button>Kiểm tra lại</button></form>'''
     + ('<p class="review"><b>Tường lửa của NAS đang chặn dải ' + escape(refused['network']) + '.</b> Cho phép dải này trong DSM. Hướng dẫn từng bước ở trang Tất cả interface.</p>' if refused else '')
     + '<p role="status">' + escape(message) + '</p><table>' + compact_rows + '</table>'
     + '<details><summary>Chi tiết route và firewall</summary><pre>' + evidence + '</pre></details>'
     + '<p>✓ Đã đối chiếu · • Cần xem xét. Rule liên quan cần kiểm tra thứ tự và policy. Thử Internet từ client để xác nhận đầu cuối.</p>'
-    + '<p><a href="/gateway/rules">Xem từng rule của interface (nâng cao)</a></p>'
+    + '<p><a href="__WEB_BASE__/gateway/rules">Xem từng rule của interface (nâng cao)</a></p>'
     + '<details><summary>Quản lý bảng riêng (nâng cao)</summary><pre>' + escape(str(managed)) + '</pre>'
     + '<p>' + escape(str(review)) + '</p>' + controls + '</details></html>').encode()
     return respond(handler, 200, body, 'text/html; charset=utf-8')
@@ -256,6 +256,6 @@ def post(handler, expected, state, cfg, mode):
         suite.tell('sửa rule Internet và firewall', '', 'lệnh thất bại')
         return page(handler, cfg, state, mode, 'Lệnh thất bại. Kiểm tra nhật ký bảng trước khi thử lại.')
     handler.send_response(303)
-    handler.send_header('Location', '/gateway')
+    handler.send_header('Location', __import__('nas_web').url('/gateway'))
     handler.send_header('Content-Length', '0')
     handler.end_headers()

@@ -2,7 +2,6 @@
 import base64
 import msvcrt
 import hmac
-import http.client
 from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
@@ -513,8 +512,9 @@ def siblings():
     if not INSTALLED_BY_WIZARD:
         return []
     current = os.environ.get("NAS_INTERFACE")
-    return [("← Tất cả interface", int(os.environ["NAS_MANAGER_PORT"]), False)] + [
-        (i["interface"], i["port"], i["interface"] == current) for i in store.manager()["instances"]]
+    import nas_web
+    return [("← Tất cả interface", "/agent/", False)] + [
+        (i["interface"], nas_web.interface_path(i["interface"]), i["interface"] == current) for i in store.manager()["instances"]]
 
 def wizard_login():
     """Accept the manager's session cookie or the shared account."""
@@ -528,33 +528,6 @@ def wizard_login():
         login.use(store.manager()["auth"])
         return login.expected(headers.get("Authorization", ""))
     return accept
-
-def proxy_guide(handler):
-    """Serve /guide, /guide.js and /api/guide from the manager over loopback, so the link stays on this interface's port instead of jumping to the manager port. The manager keeps its CSP nonce in step with the page, so the body and that header are relayed together."""
-    host = os.environ.get("NAS_WEB_BIND", "127.0.0.1")
-    conn = http.client.HTTPConnection("127.0.0.1" if host == "0.0.0.0" else host,
-                                      int(os.environ.get("NAS_MANAGER_PORT") or 0), timeout=10)
-    passed = {name: handler.headers[name] for name in ("Cookie", "Authorization") if handler.headers.get(name)}
-    try:
-        conn.request("GET", handler.path, None, passed)
-        reply = conn.getresponse()
-        status, body = reply.status, reply.read()
-        headers = [(name, reply.headers[name]) for name in
-                   ("Content-Type", "Content-Security-Policy", "X-Frame-Options", "Referrer-Policy")
-                   if reply.headers.get(name)]
-    except (OSError, http.client.HTTPException):
-        status, body = 502, "Trang chính của agent chưa trả lời, thử lại sau vài giây.".encode()
-        headers = [("Content-Type", "text/plain; charset=utf-8")]
-    finally:
-        conn.close()
-    handler.send_response(status)
-    for name, value in headers:
-        handler.send_header(name, value)
-    handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Cache-Control", "no-store")
-    handler.send_header("X-Content-Type-Options", "nosniff")
-    handler.end_headers()
-    handler.wfile.write(body)
 
 def serve():
     accept = wizard_login() if INSTALLED_BY_WIZARD else legacy_login()
@@ -587,6 +560,8 @@ def serve():
             expected = accept(self.headers)
             if not hmac.compare_digest(self.headers.get("Authorization", ""), expected):
                 host = re.fullmatch(r"([A-Za-z0-9.-]{1,253})(:\d+)?", self.headers.get("Host", ""))
+                if INSTALLED_BY_WIZARD and os.environ.get("NAS_WEB_PREFIX") and self.path.partition("?")[0] == "/" and not self.headers.get("Authorization"):
+                    return console_send(self, 303, location="/")
                 if INSTALLED_BY_WIZARD and host and self.path.partition("?")[0] == "/" and not self.headers.get("Authorization"):
                     # The sign-in page is on the shared port; its cookie is valid here too.
                     return console_send(self, 303, location="http://%s:%s/" % (host[1], os.environ["NAS_MANAGER_PORT"]))
@@ -613,6 +588,13 @@ def serve():
                 return nas_switch.respond(self, 200, SWITCH.view())
             if path.startswith("/settings/machine/") and INSTALLED_BY_WIZARD:
                 return nas_machine.handle(self, expected, agent.cfg["interface"])
+            if path == "/suite.js":
+                body = suite.script()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                return self.wfile.write(body)
             if path == "/settings.js":
                 body = (Path(__file__).parent / "nas_settings.js").read_bytes()
                 self.send_response(200)
@@ -620,8 +602,8 @@ def serve():
                     self.send_header(name, value)
                 self.end_headers()
                 return self.wfile.write(body)
-            if path in ("/guide", "/guide.js", "/api/guide"):
-                return proxy_guide(self)
+            if path == "/guide" and INSTALLED_BY_WIZARD:
+                return console_send(self, 303, location="/guide")
             if path == "/settings/routes" and INSTALLED_BY_WIZARD:
                 return nas_manual.respond(self, 200, nas_manual.listing(agent, device_names(), PAUSE_FILE.exists()))
             if path == "/database" and INSTALLED_BY_WIZARD:
@@ -635,6 +617,8 @@ def serve():
             self.send_error(404)
     server = suite.WebServer((os.environ.get("NAS_WEB_BIND", "127.0.0.1"),
                                   int(os.environ.get("NAS_WEB_PORT", "44344"))), Handler)
+    import nas_web
+    nas_web.announce(server)
     server.serve_forever()
 
 def shadow():

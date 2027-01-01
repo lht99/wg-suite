@@ -16,21 +16,22 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
         selected = 'dashboard'
     if selected not in tabs:
         selected = 'dashboard'
-    src = tabs[selected][1]
+    import nas_web
+    src = nas_web.url(tabs[selected][1])
     notice = ('<div role="status" style="padding:8px 16px;background:#163b32;color:#9ff2c6">'
               'Cài đặt đã hoàn tất.</div>' if selected == 'dashboard' and
               parse_qs(urlsplit(query).query).get('notice') == ['installed'] else '')
     def link(key):
         label = tabs[key][0]
-        return ('<a data-tab="' + key + '" class="' + ('active' if key == selected else '') + '" href="/?tab=' + key +
+        return ('<a data-tab="' + key + '" class="' + ('active' if key == selected else '') + '" href="' + nas_web.url('/?tab=') + '' + key +
                 '">' + escape(label) + '</a>')
     links = ''.join(map(link, tabs))
     if siblings:  # Only wizard installs have a manager to reach; the guide now lives on this same port, so it does not jump.
         links += '<a target="_blank" rel="noopener" href="/guide">Hướng dẫn</a>'  # New tab so the current page and its login stay.
     ports = '' if len(siblings) < 2 else ('<nav id="ports" aria-label="Interface">' + ''.join(
-        '<a data-port="%d" class="%s" href="#">%s</a>' % (port, 'active' if current else '', escape(name))
+        '<a class="%s" href="%s">%s</a>' % ('active' if current else '', escape(port, quote=True), escape(name))
         for name, port, current in siblings) + '</nav>')
-    paths = json.dumps({key: path for key, (_, path) in tabs.items()})
+    paths = json.dumps({key: nas_web.url(path) for key, (_, path) in tabs.items()})
     return ('''<!doctype html><html lang="vi"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows Agent</title>
     <style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1220;color:#e4eaf4;font:15px system-ui}
@@ -46,18 +47,17 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
     <header><div class="bar"><strong>Windows Agent <small style="font-weight:400;color:#9baac0">bản ''' + escape(version.VERSION.replace('-win', '')) + '''</small></strong>''' + ports + '''<nav aria-label="Menu chính">''' + links + '''</nav></div></header>''' + notice + '''
     <iframe id="panel" title="Nội dung tab" src="''' + escape(src, quote=True) + '''"></iframe>
     <script>const paths=''' + paths + ''';
-    document.querySelectorAll('[data-port]').forEach(a=>{const u=new URL(location.origin);u.port=a.dataset.port;u.pathname=a.dataset.path||'/';a.href=u.href});
     const frame=document.getElementById('panel'), links=[...document.querySelectorAll('[data-tab]')];
     function mark(key){links.forEach(a=>{a.classList.toggle('active',a.dataset.tab===key);
       if(a.dataset.tab===key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')})}
     function go(key,push){if(!paths[key])key='dashboard';mark(key);frame.src=paths[key];
-      if(push)history.pushState({tab:key},'', '/?tab='+key)}
+      if(push)history.pushState({tab:key},'', ''' + nas_web.url('/') + '''?tab='+key)}
     links.forEach(a=>a.addEventListener('click',e=>{if(e.ctrlKey||e.metaKey||e.shiftKey)return;
       e.preventDefault();go(a.dataset.tab,true)}));
     addEventListener('popstate',()=>go(new URLSearchParams(location.search).get('tab')||'dashboard',false));
     frame.addEventListener('load',()=>{try{const u=new URL(frame.contentWindow.location.href);
       if(u.origin!==location.origin)return;
       const key=Object.keys(paths).find(k=>new URL(paths[k],location.origin).pathname===u.pathname);
-      if(key){mark(key);history.replaceState({tab:key},'', '/?tab='+key)}
+      if(key){mark(key);history.replaceState({tab:key},'', ''' + nas_web.url('/') + '''?tab='+key)}
     }catch(e){}});
     </script></body></html>''').encode()
