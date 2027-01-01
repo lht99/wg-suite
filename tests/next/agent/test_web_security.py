@@ -148,6 +148,12 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIn('WEB_TRUSTED_PROXIES', json.loads(raw)['error'])
 
+    def test_missing_interface_api_is_json(self):
+        status, headers, raw = self.request('GET', '/agent/i/missing/api/v1/flow')
+        self.assertEqual(status, 404)
+        self.assertEqual(headers.get_content_type(), 'application/json')
+        self.assertIn('interface', json.loads(raw)['error'].lower())
+
     def test_legacy_opt_in_and_opaque_relay(self):
         manager.legacy_start('wg0', 12345)
         self.assertFalse(manager.LEGACY)

@@ -748,7 +748,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self):
         raw = self.path
-        api = raw.partition('?')[0].startswith('/agent/api/')
+        clean = raw.partition('?')[0]
+        api = clean.startswith('/agent/api/') or (clean.startswith('/agent/i/') and '/api/' in clean)
         if not nas_web.host_allowed(self):
             if api:
                 self.reply(403, {'error': 'Tên miền không được phép. Kiểm tra WEB_HOSTS.'})
@@ -776,7 +777,11 @@ class Handler(BaseHTTPRequestHandler):
                     with REQUESTS:
                         POSTS_IN_FLIGHT[match[0]] = POSTS_IN_FLIGHT.get(match[0], 0) + 1
             if not port:
-                self.send_error(503 if child else 404)
+                if api:
+                    self.reply(503 if child else 404,
+                               {'error': 'Interface chưa sẵn sàng.' if child else 'Không tìm thấy interface hoặc API.'})
+                else:
+                    self.send_error(503 if child else 404)
             else:
                 try:
                     nas_web.forward(self, port, match[1])

@@ -325,7 +325,9 @@
   }
   async function load() {
     const r = await fetch(guideApi, {cache: "no-store"}); if (!r.ok) throw new Error("Lỗi " + r.status);
-    data = await r.json(); role = role || data.role; $("title").textContent = `Hướng dẫn · ${NAMES[data.role]}` + (data.version ? ` · bản ${data.version}` : "");
+    try { data = await r.json(); } catch { throw new Error(`Phản hồi không hợp lệ (${r.status})`); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error(`Phản hồi không hợp lệ (${r.status})`);
+    role = role || data.role; $("title").textContent = `Hướng dẫn · ${NAMES[data.role]}` + (data.version ? ` · bản ${data.version}` : "");
     if (guideApi === "/controller/api/guide") $("home").href = "/controller/";
     if (guideApi === "/agent/api/guide") {
       $("home").href = "/agent/";
