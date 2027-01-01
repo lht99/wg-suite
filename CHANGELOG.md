@@ -1,5 +1,13 @@
 # Thay đổi
 
+## Chưa phát hành
+
+- Controller dùng một cổng web với tiền tố /controller/, Hướng dẫn tại /guide. Cloudflare Tunnel dùng một hostname và một upstream.
+- Cookie quản trị giới hạn tại /controller. Đường dẫn cũ chuyển tiếp trong một bản, gồm link chia sẻ đã gửi.
+- Healthcheck dùng /controller/ready. Đồng bộ và WireGuard giữ cổng riêng.
+- Sao lưu trạng thái trước khi quay về bản 144.
+
+
 ## beta145.2
 
 - Sửa chờ đồng bộ và tăng thời gian lấy mẫu trong kiểm thử hệ thống.

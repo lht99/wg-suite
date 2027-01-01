@@ -1,5 +1,12 @@
 # Kiểm thử
 
+## Web Controller một cổng
+
+- Kiểm tra /controller/ready, /guide, API, SSE, tải gói Windows và bản sao lưu qua một upstream. Mở link chia sẻ cũ và mới bằng trình duyệt chưa đăng nhập.
+- Kiểm tra cookie, Host và Origin, proxy HTTPS tin cậy và proxy ngoài. Kiểm tra tách /agent/ và /controller/.
+- Thử Edge 375px và desktop ở chế độ sáng/tối. Giữ cổng và bind đã lưu khi nâng cấp.
+
+
 ## Endpoint beta144.1
 
 - Kiểm tra ưu tiên bắt tay VPS, bằng chứng P2P còn mới và đúng quyền, từ chối endpoint LAN cho peer ngoài mạng và báo cáo cũ.

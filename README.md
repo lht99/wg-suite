@@ -68,6 +68,12 @@ Log hiện địa chỉ trang web và mã cài đặt. Trang web chỉ mở tron
 
 Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng bộ) và port UDP của WireGuard mà trang hiện ra.
 
+### Một cổng web cho Controller
+
+Trang quản trị mở tại `/controller/`, cài đặt tại `/controller/install` và `/controller/settings`. Hướng dẫn tại `/guide`, link chia sẻ tại `/controller/share`. Các đường dẫn cũ chuyển sang đường mới trong một bản. Healthcheck dùng `/controller/ready`.
+
+Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_PORT`. Khai hostname trong `VPS_WEB_HOSTS`. Khi cloudflared chạy cùng máy, giữ bind loopback và trỏ upstream tới cổng đang nghe. Controller tin `X-Forwarded-Proto` từ kết nối loopback. Cổng đồng bộ TCP và WireGuard UDP giữ riêng.
+
 ### Một cổng web cho agent
 
 Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` nếu proxy truy cập được listener qua loopback. Khai hostname trong `WEB_HOSTS`. Nếu proxy chạy ở địa chỉ khác, khai địa chỉ proxy trong `WEB_TRUSTED_PROXIES` và trỏ upstream đến listener mà proxy truy cập được.

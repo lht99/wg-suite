@@ -326,6 +326,7 @@
   async function load() {
     const r = await fetch(guideApi, {cache: "no-store"}); if (!r.ok) throw new Error("Lỗi " + r.status);
     data = await r.json(); role = role || data.role; $("title").textContent = `Hướng dẫn · ${NAMES[data.role]}` + (data.version ? ` · bản ${data.version}` : "");
+    if (guideApi === "/controller/api/guide") $("home").href = "/controller/";
     if (guideApi === "/agent/api/guide") {
       $("home").href = "/agent/";
       const nav = $("interfaces");
