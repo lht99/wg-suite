@@ -83,7 +83,7 @@ class WebServer(ThreadingHTTPServer):
 
 def put_in_place(temporary, path):
     """Replace a file at once. Linux never refuses this; Windows does while another process is reading the file."""
-    for _ in range(100 if os.name == 'nt' else 0):
+    for _ in range(500 if os.name == 'nt' else 0):
         try:
             return os.replace(temporary, path)
         except PermissionError:
@@ -93,7 +93,7 @@ def put_in_place(temporary, path):
 
 def read_text(path, encoding='utf-8'):
     """Of a file that another process may replace just now. Windows refuses to open it in that moment."""
-    for _ in range(100 if os.name == 'nt' else 0):
+    for _ in range(500 if os.name == 'nt' else 0):
         try:
             return Path(path).read_text(encoding=encoding)
         except PermissionError:
