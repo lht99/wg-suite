@@ -1,5 +1,9 @@
 # Thay đổi
 
+## beta146.2
+
+- Sửa kiểm thử chuyển tiếp cổng trong bản 145 và chọn đúng bản ổn định 144 khi kiểm thử nâng cấp.
+
 ## beta146.1
 
 - Controller dùng một cổng web với tiền tố /controller/, Hướng dẫn tại /guide. Cloudflare Tunnel dùng một hostname và một upstream.
