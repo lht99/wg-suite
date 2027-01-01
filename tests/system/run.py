@@ -23,8 +23,8 @@ def before(folder):
     """The source of the version before this one."""
     source = (REPO / 'app/common/version.py').read_text(encoding='utf-8')
     version = re.search(r"^VERSION = '(beta)?(\d+)", source, re.M)
-    # Betas upgrade from the last stable release, which may be several numbers behind.
-    number = int(re.search(r"^BETA_BASE = '(\d+)'", source, re.M)[1]) if version[1] else int(version[2]) - 1
+    # Compatibility always uses the recorded stable rollback baseline.
+    number = int(re.search(r"^BETA_BASE = '(\d+)'", source, re.M)[1])
     packed = subprocess.run(['git', '-C', str(REPO), 'archive', 'v%d' % number, 'app', 'windows'], capture_output=True, check=True).stdout
     tarfile.open(fileobj=io.BytesIO(packed)).extractall(folder, filter='data')
     return folder
