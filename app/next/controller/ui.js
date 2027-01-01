@@ -98,8 +98,12 @@ function renderSources(node, p) {
     WGTraffic.update(flow, traffic, rate?.[0], rate?.[1]);
     flow.title = "Lưu lượng RX/TX";
     const description = state === "online" ? "Đã kết nối" : state === "offline" ? "Mất kết nối" : "Chưa xác nhận";
-    item.title = label + " · " + description;
-    const text = label + (state === "unknown" || !state ? " ?" : "");
+    const endpoint = p.endpoint_sources?.[gateway];
+    const names = {handshake_vps: "Bắt tay VPS", p2p_agent: "P2P qua agent", lan: "LAN", ddns: "DDNS", relay: "Qua gateway/VPS"};
+    const endpointText = endpoint ? " · " + (names[endpoint.source] || "Chưa xác định") +
+      (Number.isFinite(endpoint.age_seconds) ? " · " + endpoint.age_seconds + " giây" : "") : "";
+    item.title = label + " · " + description + endpointText;
+    const text = label + (state === "unknown" || !state ? " ?" : "") + endpointText;
     if (caption.textContent !== text) caption.textContent = text;
     let ms = item.querySelector("[data-ping-gateway]");
     if (gateway) {

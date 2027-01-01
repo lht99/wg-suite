@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta144.1
+
+- Controller cấp endpoint công khai theo bắt tay VPS mới nhất, rồi bằng chứng P2P từ agent có quyền. Chỉ cấp cho peer được phép; LAN chỉ dùng khi xác nhận cùng mạng.
+- Giữ endpoint roaming còn hoạt động, hiển thị nguồn và tuổi endpoint trong chẩn đoán. QR tĩnh, fallback và đồng bộ giữ nguyên.
+- Chưa kiểm chứng WireGuard trên mạng thật. Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+
 ## 143
 
 - Đèn kết nối dùng bằng chứng trong 45 giây từ bắt tay, lưu lượng hai chiều, ping peer hoặc Internet qua đúng gateway. Ping mỗi 10 giây khi có bằng chứng, thăm dò mỗi 60 giây khi mất kết nối.

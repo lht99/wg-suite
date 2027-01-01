@@ -398,10 +398,12 @@ def build_desired(resp):
             "endpoint": endpoint,
             "allowed_ips": ",".join(map(str, allowed)),
             "persistent_keepalive": keepalive,
+            "endpoint_source": peer.get("endpoint_source") if peer.get("endpoint_source") in
+                               ("handshake_vps", "p2p_agent", "lan", "ddns", "relay") else None,
         }
 
     settle_conflicts(desired)
-    log("DESIRED", desired, level="debug")
+    log("DESIRED", {"count": len(desired)}, level="debug")
     return desired
 
 
@@ -531,9 +533,10 @@ def sync():
     # The first observation establishes a baseline, preserving live roaming.
     updated_controller_endpoints = {
         key for key, peer in desired.items()
-        if peer.get("endpoint") and key in endpoint_history
+        if not peer.get("endpoint_source") and peer.get("endpoint") and key in endpoint_history
         and endpoint_history[key].get("controller_endpoint") != peer["endpoint"]
     }
+    observed_endpoint_keys = {key for key, peer in desired.items() if peer.get("endpoint_source")}
     # Only keys previously recorded as managed on this interface may be removed.
     # A completely empty export needs confirmation before bulk removal.
     from nas_revocation import scope
@@ -556,6 +559,7 @@ def sync():
         endpoint_stale_after=stale_after,
         rx_idle_after=rx_after,
         force_endpoint_keys=updated_controller_endpoints,
+        observed_endpoint_keys=observed_endpoint_keys,
     )
     if any(result.values()):
         log("PLAN", {name: len(items) for name, items in result.items()})
@@ -573,8 +577,7 @@ def sync():
         key for key, peer in desired.items()
         if key in actual and not compare_peer(
             actual[key], peer,
-            manage_endpoints=cfg.get("manage_endpoints", False)
-                             or key in updated_controller_endpoints,
+            manage_endpoints=(cfg.get("manage_endpoints", False) or key in updated_controller_endpoints) and key not in observed_endpoint_keys,
             refresh_stale_endpoints=False,
             endpoint_stale_after=stale_after,
             rx_idle_after=rx_after,
@@ -602,11 +605,8 @@ def sync():
         new_record = dict(old_record)
         controller_endpoint = desired[key].get("endpoint")
         if controller_endpoint and new_record.get("controller_endpoint") != controller_endpoint:
-            old_controller_endpoint = new_record.get("controller_endpoint")
             new_record["controller_endpoint"] = controller_endpoint
-            log("CONTROLLER ENDPOINT", {"wg_ip": desired[key]["wg_ip"], "name": desired[key].get("name"),
-                                        "old_endpoint": old_controller_endpoint,
-                                        "endpoint": controller_endpoint})
+            log("CONTROLLER ENDPOINT", {"wg_ip": desired[key]["wg_ip"], "name": desired[key].get("name")})
         handshake = actual[key].get("latest_handshake")
         if (isinstance(handshake, int) and not isinstance(handshake, bool)
                 and handshake > new_record.get("last_handshake", 0)):
@@ -687,6 +687,7 @@ def observed_peers():
             peer["allowed_ips"] = routes
         if stamp and item.get("endpoint"):
             peer["endpoint"] = item["endpoint"]
+        peer["_public_key"] = item["public_key"]
         peers.append(peer)
     return peers[:256]
 
@@ -729,10 +730,13 @@ def report_peer_status():
     """What WireGuard of this machine uses now, and what became of the orders of the Controller."""
     version, peers = CONTROLLER["version"], observed_peers()
     endpoints = {p["wg_ip"]: p.pop("endpoint") for p in peers if "endpoint" in p}
+    identities = {p["wg_ip"]: p.pop("_public_key") for p in peers}
+    observed_at = int(time.time() - max(0, time.monotonic() - MEASURED)) if MEASURED else 0
     request = signed_request({
         "cmd": "agent_peer_status_v1", "state": "peer_status",
         "gateway_ip": cfg["wg_ip"], "session_id": SESSION["id"],
         "timestamp": int(time.time()), "nonce": secrets.token_hex(16), "peers": peers, "endpoints": endpoints, "measured": int(MEASURED * 1000),
+        **({"endpoint_observation_v1": {"at": observed_at, "peers": identities}} if observed_at else {}),
         "problems": problems(), "relay": relays(), "udp": udp_report(), "address": address_report(), "wake": wake_report(),
         **({"manual": manual_report(), **password_report()} if number(version) >= 114 else {}),  # 113 leaves it out.
     }, SESSION["key"])

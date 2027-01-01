@@ -53,7 +53,16 @@ def export_gateway(gateway_ip, *, read_only=True):
         data = saved()
         through = sent_through(con, gateway_ip, data)
         address = {**gateway_address.order(con, own[0]), **wake.order(con, own[0]), **agent_password.order(con, own[0]), **agent_backup.order(con, own[0])} if own else {}
-    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **agent_password.policy(data, own[0] if own else ''), **(mover.instruction(gateway_ip) or {}), **(gateway_port.order(gateway_ip, own[0]) if own else {}), **address, 'peers': [
-        {'wg_ip': ip, 'public_key': key, 'endpoint': endpoint, 'allowed_ips': allowed or ip + '/32',
-         'label': names.get(key, ''), 'through': ','.join(through.get(key, ()))}
-        for ip, key, endpoint, allowed in rows]}
+    from modules.endpoint_discovery import catalog, reports
+    report = reports().get(gateway_ip, {})
+    capable = bool(own and isinstance(report, dict) and report.get('reporter_key') == own[0]
+                   and isinstance(report.get('endpoint_evidence'), dict))
+    endpoints = catalog(data) if capable else None
+    peers = []
+    for ip, key, endpoint, allowed in rows:
+        choice = endpoints.select(gateway_ip, ip) if endpoints else {}
+        peers.append({'wg_ip': ip, 'public_key': key, 'endpoint': choice.get('endpoint', '') if capable else endpoint,
+                      **({'endpoint_source': choice.get('endpoint_source', 'relay')} if capable else {}),
+                      'allowed_ips': allowed or ip + '/32', 'label': names.get(key, ''),
+                      'through': ','.join(through.get(key, ()))})
+    return {'status': 'ok', 'gateway': gateway_ip, 'removed': gone, **agent_password.policy(data, own[0] if own else ''), **(mover.instruction(gateway_ip) or {}), **(gateway_port.order(gateway_ip, own[0]) if own else {}), **address, 'peers': peers}

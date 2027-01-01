@@ -738,6 +738,16 @@ class Store:
                     item.setdefault("gateway_ping_ms", {})[target] = link["ping_ms"]
             sources = [v["connected"] for v in item["links"].values()]
             item["state"] = "online" if any(sources) else "offline" if sources else "unknown"
+        from modules.endpoint_discovery import catalog
+        from modules.gateway_manager import saved
+        endpoints = catalog(saved())
+        for gateway, peer, _, _ in configured:
+            if peer in presence:
+                choice = endpoints.select(gateway, peer)
+                stamp = choice.get("endpoint_seen_at")
+                presence[peer].setdefault("endpoint_sources", {})[gateway] = {
+                    "source": choice.get("endpoint_source", "relay"),
+                    "age_seconds": max(0, now - stamp) if type(stamp) is int else None}
         mismatches = []
         for gateway, peer, allowed_ips, updated in configured:
             if peer in presence:

@@ -71,7 +71,7 @@ const server = http.createServer((req, res) => {
       const presence={p:{state:"online",public_ip:"203.0.113.1",public_handshake:123,
         gateways:["g","dark"],gateway_states:{g:"online",dark:"offline"},controller_state:"online",
         controller_rate:[500000,500000],controller_traffic:true,gateway_traffic:{g:true,dark:false},
-        gateway_rates:{g:[1,1],dark:[0,0]}}};
+        gateway_rates:{g:[1,1],dark:[0,0]},endpoint_sources:{g:{source:"p2p_agent",age_seconds:12}}}};
       ${filterCode}
       ${sourceCode}
       applyPeerFilters();
@@ -89,6 +89,7 @@ const server = http.createServer((req, res) => {
         return [box.width,box.left,box.top,row.getBoundingClientRect().height].join(",");
       });
       const fixed=ms.getBoundingClientRect().width>0 && new Set(widths).size===1;
+      const endpointSourceOK=gateway.textContent.includes("P2P qua agent") && gateway.textContent.includes("12 giây");
       row.remove();ms.textContent="18 ms";
       const speedOK=fast.classList.contains("active") && slow.classList.contains("active") &&
         parseFloat(fast.style.getPropertyValue("--traffic-period"))<parseFloat(slow.style.getPropertyValue("--traffic-period")) &&
@@ -106,7 +107,7 @@ const server = http.createServer((req, res) => {
       presence.p.gateway_states.g="offline"; presence.p.state="offline"; applyPeerFilters();
       const cleared=ms.textContent==="-" && !gateway.querySelector(".presenceDot").classList.contains("online");
       return endpoint==="203.0.113.1" && ping.includes("g") && ping.includes("controller") &&
-        ping.includes("dark") && fixed && offlineInitial && cleared && speedOK && stable && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
+        ping.includes("dark") && fixed && endpointSourceOK && offlineInitial && cleared && speedOK && stable && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
     };
     </script></body></html>`);
 });

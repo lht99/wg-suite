@@ -67,11 +67,12 @@ def compare_peer(current, desired, manage_endpoints=False,
 
 def plan(current, desired, remove_keys=None, manage_endpoints=False,
          refresh_stale_endpoints=True, endpoint_stale_after=120,
-         rx_idle_after=45, now=None, force_endpoint_keys=None):
+         rx_idle_after=45, now=None, force_endpoint_keys=None, observed_endpoint_keys=None):
     """Only keys explicitly included in remove_keys may be deleted."""
     result = {"add": [], "update": [], "remove": []}
     removable = set(remove_keys or ())
     force_endpoint_keys = set(force_endpoint_keys or ())
+    observed_endpoint_keys = set(observed_endpoint_keys or ())
 
     for key, peer in desired.items():
         old = current.get(key)
@@ -80,8 +81,8 @@ def plan(current, desired, remove_keys=None, manage_endpoints=False,
             log("PEER ADD", {"wg_ip": peer.get("wg_ip"), "name": peer.get("name"), "allowed_ips": peer.get("allowed_ips")})
             continue
         changes = compare_peer(
-            old, peer, manage_endpoints=manage_endpoints or key in force_endpoint_keys,
-            refresh_stale_endpoints=refresh_stale_endpoints,
+            old, peer, manage_endpoints=(manage_endpoints or key in force_endpoint_keys) and key not in observed_endpoint_keys,
+            refresh_stale_endpoints=refresh_stale_endpoints or key in observed_endpoint_keys,
             endpoint_stale_after=endpoint_stale_after,
             rx_idle_after=rx_idle_after, now=now,
         )
@@ -92,12 +93,15 @@ def plan(current, desired, remove_keys=None, manage_endpoints=False,
             # Without a session there is nothing to lose by starting afresh; see wg_apply.
             item["silent"] = type(handshake) is int and (time.time() if now is None else now) - handshake > 180
             result["update"].append(item)
-            log("PEER UPDATE", {"wg_ip": peer.get("wg_ip"), "name": peer.get("name"), "changes": changes})
+            safe = {k: v for k, v in changes.items() if k != "endpoint"}
+            if "endpoint" in changes:
+                safe["endpoint"] = {"old": bool(changes["endpoint"]["old"]), "new": True}
+            log("PEER UPDATE", {"wg_ip": peer.get("wg_ip"), "name": peer.get("name"), "changes": safe})
 
     for key, peer in current.items():
         if key not in desired and key in removable:
             result["remove"].append(peer)
             log("PEER REMOVE", {"allowed_ips": peer.get("allowed_ips")})
 
-    log("PLAN RESULT", result, level="debug")
+    log("PLAN RESULT", {kind: len(rows) for kind, rows in result.items()}, level="debug")
     return result

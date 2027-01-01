@@ -27,8 +27,8 @@ class LogTests(unittest.TestCase):
         self.assertIn('Đang đặt cho Phone (10.9.9.3): AllowedIPs 10.9.9.3/32 → 10.9.9.3/32, 192.168.5.0/24', self.lines[0])
         with patch.object(wg_apply.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'wg', stderr='Unable to modify interface: x\n')):
             self.assertEqual(wg_apply.apply('wgs0', plan)['failed'], [KEY])
-        self.assertIn('LỖI: không đặt được tham số cho Phone (10.9.9.3): Unable to modify interface: x', self.lines[1])
-        self.assertEqual(wg_apply.ERRORS, {KEY: 'Unable to modify interface: x'})
+        self.assertIn('LỖI: không đặt được tham số cho Phone (10.9.9.3): WireGuard từ chối thay đổi (CalledProcessError)', self.lines[1])
+        self.assertEqual(wg_apply.ERRORS, {KEY: 'WireGuard từ chối thay đổi (CalledProcessError)'})
 
     def test_success_names_device_and_value(self):
         data = {'wg_ip': '10.9.9.3', 'name': 'Phone', 'allowed_ips': '10.9.9.3/32'}

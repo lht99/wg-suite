@@ -43,7 +43,9 @@ def glance(con):
             return path.stat().st_mtime_ns
         except OSError:
             return 0
-    return con.execute('PRAGMA data_version').fetchone()[0], *(moment(p) for p in (STATE / 'settings.json', MINE, SEEN))
+    from modules.endpoint_discovery import report_revision
+    return con.execute('PRAGMA data_version').fetchone()[0], *(moment(p) for p in
+        (STATE / 'settings.json', MINE, SEEN)), report_revision()
 
 
 _CHANGED = threading.Condition()

@@ -62,7 +62,7 @@ def tell(public, answer, req):
     _KNOWN[public] = shape if using or before[0] is None else before[0], problem
 
 
-def state(public):
+def state(public, discover=False):
     direction = mover.direction()
     if direction['state'] != 'here':
         return {'state': 'moved', 'move': direction['move']}
@@ -74,13 +74,13 @@ def state(public):
             return {'state': 'paused'}
         password = agent_password.order(con, public)
     data = settings.read('settings.json')
-    config = peer_issue.for_machine(data, row['wg_ip'], public)
+    config = peer_issue.for_machine(data, row['wg_ip'], public, discover=discover)
     return {'state': 'ok', 'host': data['public_host'], 'port': data['port'], 'vps_ip': data['address'], 'config': config, **agent_password.policy(data, public), **password}
 
 
-def described(public, agent_version=None):
+def described(public, agent_version=None, discover=False):
     """The answer for this computer, with `version` that changes with it."""
-    answer = state(public)
+    answer = state(public, discover=discover)
     if answer['state'] == 'ok':
         c = answer['config']
         answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
@@ -132,12 +132,12 @@ def client_wait(req, **timing):
         if source and peer_checks_api.next_job(source, who[0], req):
             return 'route-pending'
         try:
-            return described(who[0])['version']
+            return (described(who[0], discover=True) if req.get('endpoint_v') == 1 else described(who[0]))['version']
         except ValueError:  # The device is being changed or removed right now: look unchanged and re-check next tick.
             return req.get('version') or ''
     try:
         found = agent_wait.hold(req.get('version'), current, look=5, **timing)
-        answer = {'status': 'ok', 'version': described(who[0])['version'] if found == 'route-pending' else found}
+        answer = {'status': 'ok', 'version': (described(who[0], discover=True) if req.get('endpoint_v') == 1 else described(who[0]))['version'] if found == 'route-pending' else found}
         if found == 'route-pending':
             answer.update(route_diagnostics.response(req, source, who[1], who[0]))
             answer.update(peer_checks_api.next_job(source, who[0], req, who[1]))
@@ -167,7 +167,7 @@ def client_config(req):
     except Exception as exc:  # The next question says it again.
         print('CLIENT PASSWORD ERROR', type(exc).__name__, flush=True)
     try:
-        answer, nonce = described(public, req.get('agent_version')), req['nonce']
+        answer, nonce = described(public, req.get('agent_version'), discover=req.get('endpoint_v') == 1), req['nonce']
     except settings.Invalid:
         # A gateway can change while the client asks. Never send a partial configuration.
         return {'status': 'error', 'message': 'Cấu hình đang thay đổi, hãy thử lại.'}

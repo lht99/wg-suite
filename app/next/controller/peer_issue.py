@@ -478,7 +478,7 @@ def follow_default(data, kept, own, active):
     return dict(kept, gateway=now, through=[now + '/32'] + routes, endpoint=''), {before: [local]} if stays and before in [g['wg_ip'] for g in own] else {}
 
 
-def parts(data, kept, own, active):
+def parts(data, kept, own, active, requester=None):
     """(settings, peers, addresses of gateways that cannot be reached yet) as they should be now."""
     vps, missing = server(data), []
     old = kept
@@ -494,15 +494,24 @@ def parts(data, kept, own, active):
         own = [main] + [g for g in own if g != main and (g['wg_ip'] in extra or g['wg_ip'] in kept.get('backup_exits', []))]
         kept = dict(kept, allowed=[data['address'] + '/32'] + there, through=kept['through'] + [data['network']])
     peers = [{'wg_ip': data['address'], 'label': 'VPS', 'internet': False, 'live': True, 'public_key': vps['public_key'], 'endpoint': vps['endpoint'], 'allowed_ips': kept['allowed'], 'keepalive': 25}]
+    if requester:
+        from modules.endpoint_discovery import catalog
+        endpoints = catalog(data)
+    else:
+        endpoints = None
     for gateway in sorted(own, key=lambda g: g['wg_ip'] != kept['gateway']):  # The one for the Internet first.
-        internet, endpoint = gateway['wg_ip'] == kept['gateway'], gateway['endpoint'] or known.get(gateway['wg_ip'], '')
+        choice = endpoints.select(requester, gateway['wg_ip']) if endpoints else {}
+        internet = gateway['wg_ip'] == kept['gateway']
+        endpoint = choice.get('endpoint', '') if endpoints else gateway['endpoint'] or known.get(gateway['wg_ip'], '')
         if not endpoint:
             missing.append(gateway['wg_ip'])
-            continue
+            if not endpoints:
+                continue
         # Short keepalive there, so the direct path stays open and comes back quickly.
-        peers.append({'wg_ip': gateway['wg_ip'], 'label': gateway['label'] or gateway.get('machine', ''), 'internet': internet, 'live': bool(gateway['endpoint']), 'public_key': gateway['public_key'], 'endpoint': endpoint,
+        peers.append({'wg_ip': gateway['wg_ip'], 'label': gateway['label'] or gateway.get('machine', ''), 'internet': internet, 'live': bool(endpoint), 'public_key': gateway['public_key'], 'endpoint': endpoint,
                       'allowed_ips': kept['through'] if internet else [gateway['wg_ip'] + '/32'] + extra.get(gateway['wg_ip'], []), 'keepalive': 2 if internet else 25,
-                      'lan': gateway.get('lan', []), 'lan_port': gateway.get('lan_port', 0)})
+                      'lan': gateway.get('lan', []), 'lan_port': gateway.get('lan_port', 0),
+                      **({'endpoint_source': choice.get('endpoint_source', 'relay')} if endpoints else {})})
     if kept.get('internet_via_vps'):  # Carry all Internet over the VPS by hand, not through the gateway.
         for p in peers[1:]:
             if '0.0.0.0/0' in p['allowed_ips']:
@@ -524,10 +533,10 @@ def once(peers, vps):
     return peers
 
 
-def for_machine(data, ip, key):
+def for_machine(data, ip, key, discover=False):
     """For a computer that keeps its own configuration up to date. It adds its private key itself."""
     kept, active = stored(ip, key)[1], gateways(data)
-    kept, peers, missing = parts(data, kept, members(ip, key, active), active)
+    kept, peers, missing = parts(data, kept, members(ip, key, active), active, requester=ip if discover else None)
     label = next((r['label'] for r in listed() if r['public_key'] == key), '')
     failover = bool(kept.get('vps_failover')) and any(p.get('internet') for p in peers)  # Only when a gateway carries the Internet.
     backups = [p['wg_ip'] for p in peers if p['wg_ip'] in kept.get('backup_exits', []) and not p.get('internet') and p['wg_ip'] != data['address']] if failover else []
