@@ -496,6 +496,7 @@ def buttons(folder, windows):
         a.refused('/settings/machine/tune', {'listen_port': 'x', 'keepalive': '5'}, port=look()['port'], X_CSRF_Token=token)
         udp = free_port()
         assert inside('tune', {'listen_port': str(udp), 'keepalive': '5', 'vps': found['tunnel']['vps'], 'interface': 'other'})['ok'] and inside('settings')['tunnel']['listen_port'] == udp
+        wait(lambda: v('/api/gateway-ports')['settings'][g.key]['keepalive'] == 5, 30)
         try:
             inside('tune', {'listen_port': str(udp), 'keepalive': '7', 'vps': ''})
         except (OSError, http.client.HTTPException):
