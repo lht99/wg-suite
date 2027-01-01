@@ -238,7 +238,7 @@ def take(archive, state, password='', udp_port=0):
     folder.mkdir(mode=0o700, exist_ok=True)
     for item in folder.iterdir():
         if item.is_file():
-            item.unlink()
+            remove_file(item)
     (folder / MARK).write_text('{}', encoding='utf-8')  # First: whatever follows was written here.
     count = database(files, base, folder / 'gateway.db')
     private(folder / 'registration.key', str(old.get('key', '')) + '\n')
@@ -263,6 +263,17 @@ def private(path, text):
         file.write(text)
 
 
+def remove_file(path):
+    """Windows can release an archive file a moment after its reader closed it."""
+    for _ in range(100 if os.name == 'nt' else 1):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(0.01)
+    path.unlink(missing_ok=True)
+
+
 def finish(state):
     """After the installation: settings that the form does not show, then remove the copies of the keys."""
     folder = state / 'import'
@@ -273,7 +284,7 @@ def finish(state):
     except ValueError:
         kept = {}
     for name in ('gateway.db', 'registration.key', 'gateway_cli_keys.json', MARK):
-        (folder / name).unlink(missing_ok=True)
+        remove_file(folder / name)
     try:
         folder.rmdir()
     except OSError:
