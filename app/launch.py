@@ -139,7 +139,7 @@ def plan(environ):
             if not bind:
                 raise SystemExit('Không tìm được IP LAN. Hãy đặt WEB_BIND trong stack.')
         if not values.get('port'):
-            values['port'] = str(free_port(bind, 44350))
+            values['port'] = str(free_port(bind, 44344))
         running = dict(values, bind=bind)
     else:
         running = values

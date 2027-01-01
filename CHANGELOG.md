@@ -1,6 +1,11 @@
 # Thay đổi
 
-## Chưa phát hành
+## beta145.1
+
+- Agent dùng một cổng web tại /agent/, /agent/i/<interface>/ và /guide. API, SSE và tải file đi qua cùng cổng.
+- Cloudflare Tunnel dùng một hostname và một upstream. Cookie dùng chung trong /agent, kiểm tra Host và Origin.
+- Cổng cũ mặc định đóng. Quản trị viên có thể bật WEB_LEGACY_PORTS=1 để chuyển tiếp relay tạm thời trong bản 145.
+- Quay về image hoặc bộ cài 144 sau khi sao lưu trạng thái.
 
 - Agent dùng một cổng web cho quản lý, interface và Hướng dẫn. Cloudflare Tunnel dùng một hostname và một upstream.
 - Cổng interface cũ mặc định đóng. Đặt WEB_LEGACY_PORTS=1 để bật chuyển tiếp tạm thời trong bản 145.

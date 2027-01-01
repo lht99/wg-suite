@@ -144,7 +144,7 @@ class Machine:
         self.web = Browser(self.port)
 
     def start(self):
-        self.web.front = self.now and self.name != 'vps'
+        self.web.front = self.now and (self.windows or self.environment.get('WG_MODE') == 'agent')
         if self.web.front:
             Browser.front_ports.add(self.port)
         temporary = self.folder / (self.name + '-tmp')
