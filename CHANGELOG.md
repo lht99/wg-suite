@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta147.2
+
+- Sửa harness tương thích để agent/controller bản 146 dùng đúng tiền tố `/agent` và `/controller` trong kịch bản one-port; bản cũ hơn vẫn giữ đường dẫn cũ.
+- Beta thay thế `beta147.1`, quay lui về bản chính thức 146.
+
 ## beta147.1
 
 - Sửa Safari qua Cloudflare: lỗi Origin/API và phản hồi HTML bất ngờ trả JSON tiếng Việt; guide, giao diện cài đặt và API interface con xử lý lỗi an toàn. Tải backup và gói Windows vẫn đọc file nhị phân đúng cách.
