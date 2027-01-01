@@ -625,7 +625,8 @@ def approve(form):
                              peer_issue.for_agent(data, waiting['public_key'], str(form.get('wg_ip') or '').strip()))
             agent_enroll.assign(identifier, given, tunnel)
             waiting = dict(waiting, wg_ip=given)
-        agent_enroll.decide(identifier, accept, str(DB), form.get('grant_all') is not False)
+        agent_enroll.decide(identifier, accept, str(DB), form.get('grant_all') is not False,
+                            data['interface'] if data else '')
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
         if given:
             agent_enroll.unassign(identifier, asked)
