@@ -80,7 +80,15 @@ const server = http.createServer((req, res) => {
       const controller=sources.querySelector('[data-source-key="controller"]');
       const gateway=sources.querySelector('[data-source-key="g"]');
       const fast=controller.querySelector(".presenceTraffic"), slow=gateway.querySelector(".presenceTraffic");
-      const ms=gateway.querySelector("[data-ping-gateway]"); ms.textContent="18 ms";
+      const ms=gateway.querySelector("[data-ping-gateway]");
+      row.style.display="block";document.body.append(row);
+      const widths=["1 ms","12 ms","123 ms","-"].map(text=>{
+        ms.textContent=text;
+        const box=ms.getBoundingClientRect();
+        return [box.width,box.left,box.top,row.getBoundingClientRect().height].join(",");
+      });
+      const fixed=ms.getBoundingClientRect().width>0 && new Set(widths).size===1;
+      row.remove();ms.textContent="18 ms";
       const speedOK=fast.classList.contains("active") && slow.classList.contains("active") &&
         parseFloat(fast.style.getPropertyValue("--traffic-period"))<parseFloat(slow.style.getPropertyValue("--traffic-period")) &&
         +fast.style.getPropertyValue("--traffic-light")>+slow.style.getPropertyValue("--traffic-light");
@@ -91,9 +99,13 @@ const server = http.createServer((req, res) => {
         gateway===sources.querySelector('[data-source-key="g"]') && ms.textContent==="18 ms" &&
         held && fast.classList.contains("lit") && slow.classList.contains("lit") &&
         !fast.classList.contains("active") && !slow.classList.contains("active");
-      presence.p.state="offline"; applyPeerFilters();
+      const dark=sources.querySelector('[data-source-key="dark"]');
+      const offlineInitial=dark.querySelector("[data-ping-gateway]").textContent==="-" &&
+        !dark.querySelector(".presenceDot").classList.contains("online");
+      presence.p.gateway_states.g="offline"; presence.p.state="offline"; applyPeerFilters();
+      const cleared=ms.textContent==="-" && !gateway.querySelector(".presenceDot").classList.contains("online");
       return endpoint==="203.0.113.1" && ping.includes("g") && ping.includes("controller") &&
-        !ping.includes("dark") && speedOK && stable && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
+        ping.includes("dark") && fixed && offlineInitial && cleared && speedOK && stable && row.querySelector(".peerEndpoint").textContent==="Chưa có IP public";
     };
     </script></body></html>`);
 });

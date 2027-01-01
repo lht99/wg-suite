@@ -3,28 +3,24 @@
   const get = id => document.getElementById(id);
   const open = () => !document.hidden && location.hash === "#peers";
   let epoch = 0, timer, recent = {};
-  const lastLabels = new Map();
-  function label(agent, result) {
-    if (agent === "offline" || result?.status === "offline") return "Mất kết nối";
-    if (agent !== "ready") return "Chưa hỗ trợ";
-    if (result?.status === "missing") return "Thiếu lệnh Ping";
-    if (result?.status === "error") return "Lỗi Ping";
-    if (!result?.times) return null;
-    const times = result.times;
-    if (!times.length) return "100%";
-    const avg = Math.round(10 * times.reduce((a,b)=>a+b,0)/times.length)/10;
-    return times.length<2 ? "Mất gói 50%" : avg+" ms";
-  }
+  const seenBeforeDisconnect = new WeakMap();
   function paint() {
     if (!open()) return;
     for (const n of document.querySelectorAll("[data-ping-gateway]")) {
       const gw=n.dataset.pingGateway, peer=n.closest("[data-peer]").dataset.peer;
-      const key=JSON.stringify([peer,gw]);
       const agent=recent.agents?.[gw==="controller"?peer:gw];
       const result=gw==="controller"?recent.controller?.[peer]:recent.checks?.[gw]?.[peer];
-      const value=agent ? label(agent,result) : null;
-      if(value!=null) lastLabels.set(key,value);
-      const text=lastLabels.get(key) || "";
+      let text=n.textContent || "-";
+      if (n.dataset.pingOnline === "false" || agent === "offline" || result?.status === "offline") {
+        seenBeforeDisconnect.set(n,result);
+        text="-";
+      } else if (agent && agent !== "ready") {
+        text="-";
+      } else if (result && result !== seenBeforeDisconnect.get(n)) {
+        const times=result.times;
+        if (times?.length) text=Math.min(999,Math.round(times.reduce((a,b)=>a+b,0)/times.length))+" ms";
+        else if (!["sent","new"].includes(result.status)) text="-";
+      }
       if (n.textContent !== text) n.textContent=text;
     }
   }

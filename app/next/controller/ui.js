@@ -102,13 +102,15 @@ function renderSources(node, p) {
     const text = label + (state === "unknown" || !state ? " ?" : "");
     if (caption.textContent !== text) caption.textContent = text;
     let ms = item.querySelector("[data-ping-gateway]");
-    if (gateway && state === "online") {
+    if (gateway) {
       if (!ms) {
         ms = document.createElement("small");
         ms.dataset.pingGateway = gateway;
         item.append(ms);
       }
-    } else if (ms) ms.remove();
+      ms.dataset.pingOnline = String(state === "online");
+      if (state !== "online" || !ms.textContent) ms.textContent = "-";
+    }
     if (node.children[index] !== item) node.insertBefore(item, node.children[index] || null);
     index++;
   }
