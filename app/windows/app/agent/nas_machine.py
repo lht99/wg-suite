@@ -18,7 +18,7 @@ def panel():
     return ('<section class="panel"><div class="head"><h2>Cài đặt chung</h2></div><div id="machine"></div>'
             '<small>Remote Desktop, đăng nhập hai lớp và mật khẩu dùng chung cho mọi interface trên máy này.</small></section><script src="__WEB_BASE__/settings.js"></script><script>'
             '(()=>{const call=async(path,body)=>{const r=await fetch("__WEB_BASE__/settings/machine/"+path,body?{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":"' + nas_console.CSRF + '"},body:JSON.stringify(body)}:{cache:"no-store"});'
-            'const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||"Lỗi "+r.status),{away:r.status===502});return d};machineSettings(document.getElementById("machine"),call)().catch(e=>{document.getElementById("machine").textContent=e.message})})()</script>')
+            'let d;try{d=await r.json()}catch{throw Object.assign(new Error(`Phản hồi không hợp lệ (${r.status})`),{away:r.status===502})};if(!d||typeof d!=="object"||Array.isArray(d))throw new Error(`Phản hồi không hợp lệ (${r.status})`);if(!r.ok)throw Object.assign(new Error(d.error||"Lỗi "+r.status),{away:r.status===502});return d};machineSettings(document.getElementById("machine"),call)().catch(e=>{document.getElementById("machine").textContent=e.message})})()</script>')
 
 
 def answer(handler, status, body, cookies=()):

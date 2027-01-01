@@ -216,11 +216,11 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
           if(!confirm('Cập nhật agent trên máy này? Đồng bộ dừng khoảng một phút, tunnel vẫn chạy.'))return;
           b.disabled=true;b.textContent='Đang tải…';
           const r=await fetch('__WEB_BASE__/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:'update'})});
-          if(!r.ok){b.disabled=false;b.textContent='Thử lại';alert((await r.json()).error)}
+          if(!r.ok){b.disabled=false;b.textContent='Thử lại';let e;try{e=await r.json()}catch{e={error:`Phản hồi không hợp lệ (${r.status})`}}alert(e.error||`Lỗi ${r.status}`)}
         });
         document.querySelectorAll('[data-auto]').forEach(box=>box.addEventListener('change',async()=>{
           const r=await fetch('__WEB_BASE__/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:box.checked?'auto-update-on':'auto-update-off'})});
-          if(!r.ok){box.checked=!box.checked;alert((await r.json()).error)}
+          if(!r.ok){box.checked=!box.checked;let e;try{e=await r.json()}catch{e={error:`Phản hồi không hợp lệ (${r.status})`}}alert(e.error||`Lỗi ${r.status}`)}
         }));
         document.querySelectorAll('[data-agent]').forEach(button=>button.addEventListener('click',async()=>{
           const action=button.dataset.agent, out=document.getElementById('agent-result');
@@ -231,7 +231,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
             const options=control?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
               body:JSON.stringify({action})}:{cache:'no-store'};
             const r=await fetch('__WEB_BASE__/api/v1/agent/'+(control?'control':action),options);
-            const data=await r.json();
+            let data;try{data=await r.json()}catch{throw Error(`Phản hồi không hợp lệ (${r.status})`)};if(!data||typeof data!=='object'||Array.isArray(data))throw Error(`Phản hồi không hợp lệ (${r.status})`);
             if(!r.ok)throw Error(data.error||r.status);
             out.replaceChildren();
             const table=(headers,rows)=>{
@@ -261,7 +261,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
           async function discover(){
             try{
               const r=await fetch('__WEB_BASE__/api/v1/interfaces',{cache:'no-store'});if(!r.ok)throw Error();
-              const {interfaces}=await r.json(), previous=select.value||current;
+              let data;try{data=await r.json()}catch{throw Error(`Phản hồi không hợp lệ (${r.status})`)};if(!data||typeof data!=='object'||Array.isArray(data))throw Error(`Phản hồi không hợp lệ (${r.status})`);const {interfaces}=data, previous=select.value||current;
               select.replaceChildren(...interfaces.map(n=>new Option(n,n)));
               if(interfaces.includes(previous))select.value=previous;
               else if(interfaces.includes(current))select.value=current;

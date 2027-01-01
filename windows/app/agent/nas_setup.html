@@ -82,7 +82,8 @@ async function call(path, body) {
     response = await fetch("__WEB_BASE__/install/" + path, body === undefined ? {} :
       {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: typeof body === "string" ? body : JSON.stringify(body)});
   } catch { throw new Error("Mất liên lạc với máy Windows. Kiểm tra tác vụ WG-Agent trong Task Scheduler."); }
-  const data = await response.json();
+  let data; try { data = await response.json(); } catch { throw new Error(`Phản hồi không hợp lệ (${response.status})`); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error(`Phản hồi không hợp lệ (${response.status})`);
   if (!response.ok) throw new Error(data.error || "Lỗi " + response.status);
   return data;
 }
