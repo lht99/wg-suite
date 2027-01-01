@@ -19,7 +19,7 @@
     on.append(tick, el("span", "Tự sao lưu mỗi ngày trên VPS này")); const save = async () => { await call("daily-backup", {on: tick.checked, keep: Number(keep.input.value)}); await draw(true); done("Đã lưu cài đặt tự sao lưu."); };
     const rows = d.files.map(f => { const row = el("div", undefined, "request nasRow"), info = el("div"), box = el("div"), get = act("Tải về", "", "Đang tải…", async () => {
       const password = prompt("Đặt mật khẩu cho file tải về (ít nhất 10 ký tự). Quên mật khẩu này thì không mở được file."); if (password === null) return; if (password.length < 10) throw new Error("Mật khẩu của file phải có ít nhất 10 ký tự.");
-      const r = await fetch("/api/backup-file", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({name: f.name, password})}); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
+      const r = await fetch("/controller/api/backup-file", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify({name: f.name, password})}); if (!r.ok) throw new Error((await r.json()).error || "Lỗi " + r.status);
       const a = el("a"); a.href = URL.createObjectURL(await r.blob()); a.download = f.name.replace(".tgz", ".wgbackup"); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); done("Đã tải " + a.download); });
       info.append(el("b", when(f.time)), el("small", `${f.name} · ${size(f.size)}`)); box.append(get); row.append(info, box); return row; });
     $("dailyBox").replaceChildren(on, keep, line(act("Sao lưu ngay", "", "Đang sao lưu…", async () => { await call("backup-now", {}); await draw(true); done("Đã sao lưu."); }), act("Lưu", "main", "Đang lưu…", save)),

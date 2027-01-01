@@ -130,7 +130,7 @@ confirm:v=>`Controller mới chưa cấp quyền cho ${v.losing.length} thiết 
 function show(v){state=v.state;$('moveText').textContent=(text[state]||(()=>'Đang gửi…'))(v);$('moveCode').hidden=state!=='pending';$('moveCode').textContent=v.code||'';
 $('commit').hidden=state!=='confirm';$('stop').hidden=!['pending','confirm'].includes(state);$('revert').hidden=!v.previous||!['idle','failed'].includes(state);
 $('revert').textContent='Quay lại '+v.previous;$('ask').disabled=['approved','checking','switching'].includes(state)}
-async function call(body){const r=await fetch('/settings/controller',body?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify(body)}:{cache:'no-store'});
+async function call(body){const r=await fetch('__WEB_BASE__/settings/controller',body?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify(body)}:{cache:'no-store'});
 const d=await r.json();if(!r.ok)throw new Error(d.error);show(d)}
 const act=body=>{$('ask').disabled=true;call(body).catch(e=>{$('ask').disabled=false;$('moveText').textContent=e.message})};
 $('move').onsubmit=e=>{e.preventDefault();$('moveText').textContent='Đang gửi…';act({action:'request',controller:$('newHost').value,port:$('newPort').value})};

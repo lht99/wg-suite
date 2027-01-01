@@ -221,7 +221,7 @@ def bring_back(form):
 def delete_interface(form):"""),
     ("'/api/relay': relay}", "'/api/relay': relay, '/api/retire': retire, '/api/bring-back': bring_back}"),
     ("{'step': 'interfaces', 'two_factor'", "{'step': 'interfaces', 'retired': [r['interface'] for r in store.manager().get('retired', [])], 'two_factor'"))
-sub(AGENT / 'nas_manager.html', ('      use.append(label, pick);\n', """      use.append(label, pick);
+sub(AGENT / 'nas_manager.html', ('      use.append(pick);\n', """      use.append(pick);
       if (data.interfaces.some(x => x.own && x.port && x.state === "ok")) {
         const off = el("button", "Tắt tunnel cũ", "quiet");
         off.onclick = () => confirm(`Tắt ${i.interface} và agent cũ của nó?\\n\\nThiết bị đang kết nối qua ${i.interface} sẽ mất kết nối. Cấu hình được giữ, bật lại được ở trang này.`) && busy(off, "Đang tắt…", async () => { await call("retire", {interface: i.interface}); await load(); });
@@ -235,7 +235,6 @@ sub(AGENT / 'nas_manager.html', ('      use.append(label, pick);\n', """      us
   for (const name of data.retired) { const row = el("div", "", "row"), info = el("div"), on = el("button", "Bật lại"); info.append(el("b", name), el("small", "Tunnel cũ, đang tắt")); on.onclick = () => confirm(`Bật lại ${name} và agent cũ của nó?`) && busy(on, "Đang bật…", async () => { await call("bring-back", {interface: name}); await load(); }); const use = el("div", "", "use"); use.append(on); row.append(info, use); rows.push([row, 0]); }
   $("managed").replaceChildren("""),
     ('  if (rows.length && rows.every(r => r[1]))', '  if (rows.length && rows.every(r => r[1]))'))
-sub(AGENT / 'nas_manager.py', ('    for _ in range(40):  # Answer once', '    for _ in range(100):  # Looking for the earlier agent takes some seconds. Answer once'))
 for path in list(AGENT.glob('nas_*.py')) + list(AGENT.glob('*.html')) + list(AGENT.glob('*.js')) + [runner]:
     rename(path)
 for path in OUT.rglob('*.py'):

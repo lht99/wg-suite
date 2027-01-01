@@ -1,11 +1,36 @@
 # Thay đổi
 
-## 144
+## 146
 
-- Controller phân phối endpoint theo bắt tay VPS mới nhất, rồi P2P qua agent có quyền. LAN chỉ dùng khi cùng mạng, DDNS là dự phòng và relay là đường cuối.
-- Tab Thiết bị không hiện nguồn endpoint. Xem nguồn và tuổi trong Chẩn đoán route.
-- Đèn lưu lượng nháy khi RX và TX đều tăng trong cửa sổ trượt 15 giây, không đòi tốc độ bằng nhau. Khi còn lưu lượng hai chiều, đèn tiếp tục nháy. Tốc độ cao nháy nhanh và sáng hơn.
-- Quay về image `lht99/wg-suite:143` hoặc bộ cài Windows 143; sao lưu trạng thái trước khi nâng cấp.
+- Gom web agent qua một cổng với `/agent/`, `/agent/i/<interface>/` và `/guide`.
+- Controller dùng `/controller/`, còn Cloudflare Tunnel dùng một hostname và một upstream.
+- Cổng cũ mặc định đóng. Có thể quay về bản 144 sau khi sao lưu trạng thái.
+
+## beta146.2
+
+- Sửa kiểm thử chuyển tiếp cổng trong bản 145 và chọn đúng bản ổn định 144 khi kiểm thử nâng cấp.
+
+## beta146.1
+
+- Controller dùng một cổng web với tiền tố /controller/, Hướng dẫn tại /guide. Cloudflare Tunnel dùng một hostname và một upstream.
+- Cookie quản trị giới hạn tại /controller. Đường dẫn cũ chuyển tiếp trong một bản, gồm link chia sẻ đã gửi.
+- Healthcheck dùng /controller/ready. Đồng bộ và WireGuard giữ cổng riêng.
+- Sao lưu trạng thái trước khi quay về bản 144.
+
+
+## beta145.2
+
+- Sửa chờ đồng bộ và tăng thời gian lấy mẫu trong kiểm thử hệ thống.
+
+## beta145.1
+
+- Agent dùng một cổng web tại /agent/, /agent/i/<interface>/ và /guide. API, SSE và tải file đi qua cùng cổng.
+- Cloudflare Tunnel dùng một hostname và một upstream. Cookie dùng chung trong /agent, kiểm tra Host và Origin.
+- Cổng cũ mặc định đóng. Quản trị viên có thể bật WEB_LEGACY_PORTS=1 để chuyển tiếp relay tạm thời trong bản 145.
+- Quay về image hoặc bộ cài 144 sau khi sao lưu trạng thái.
+
+- Agent dùng một cổng web cho quản lý, interface và Hướng dẫn. Cloudflare Tunnel dùng một hostname và một upstream.
+- Cổng interface cũ mặc định đóng. Đặt WEB_LEGACY_PORTS=1 để bật chuyển tiếp tạm thời trong bản 145.
 
 ## beta144.3
 

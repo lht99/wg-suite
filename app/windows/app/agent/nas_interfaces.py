@@ -89,6 +89,9 @@ READER = InterfaceReader()
 
 
 def respond(handler, code, body, content_type):
+    if content_type.startswith('text/html'):
+        import nas_web
+        body = nas_web.expand(body)
     handler.send_response(code)
     handler.send_header('Content-Type', content_type)
     handler.send_header('Cache-Control', 'no-store')
@@ -139,7 +142,7 @@ def render(names, selected, data):
         except (ValueError, OverflowError, OSError, TypeError):
             return 'Không rõ'
 
-    links = ''.join('<a class="%s" href="/interfaces?%s">%s</a> ' % (
+    links = ''.join('<a class="%s" href="__WEB_BASE__/interfaces?%s">%s</a> ' % (
         'selected' if n == selected else '', escape(urlencode({'interface': n}), quote=True), escape(n)) for n in names)
     rows = []
     for p in data['peers']:

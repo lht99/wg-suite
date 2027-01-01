@@ -25,6 +25,8 @@ MODES = ('controller', 'agent')
 NAMES = {'controller': {'port': ('WEB_PORT', 'VPS_WEB_PORT'), 'bind': ('WEB_BIND', 'VPS_WEB_BIND'),
                         'hosts': ('WEB_HOSTS', 'VPS_WEB_HOSTS'), 'host_only': ('HOST_ONLY_GATEWAYS', 'ADMIN_HOST_ONLY_GATEWAYS')},
          'agent': {'port': ('WEB_PORT', 'NAS_WEB_PORT'), 'bind': ('WEB_BIND', 'NAS_WEB_BIND'),
+                   'hosts': ('WEB_HOSTS', 'NAS_WEB_HOSTS'),
+                   'trusted_proxies': ('WEB_TRUSTED_PROXIES', 'NAS_WEB_TRUSTED_PROXIES'),
                    'mode': ('AGENT_MODE', 'NAS_AGENT_MODE'), 'firewall': ('GATEWAY_MANAGEMENT', 'NAS_GATEWAY_MANAGEMENT')}}
 
 
@@ -137,7 +139,7 @@ def plan(environ):
             if not bind:
                 raise SystemExit('Không tìm được IP LAN. Hãy đặt WEB_BIND trong stack.')
         if not values.get('port'):
-            values['port'] = str(free_port(bind, 44350))
+            values['port'] = str(free_port(bind, 44344))
         running = dict(values, bind=bind)
     else:
         running = values

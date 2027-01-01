@@ -17,7 +17,8 @@ class ManagerTests(unittest.TestCase):
         self.started = []
         root = Path(self.tmp.name)
         for item in (patch.object(store, 'ROOT', root), patch.object(store, 'STATE', root), patch('builtins.print'),
-                     patch.object(manager, 'start', lambda n, p: self.started.append((n, p))),
+                     patch.object(manager, 'CHILDREN', {}), patch.object(manager, 'opened', return_value=True),
+                     patch.object(manager, 'start', self.start_child),
                      patch.object(manager, 'port_free', lambda p: p != manager.PORT + 1),
                      patch.object(manager.READER, 'interfaces', return_value=['wg5', 'wg9']),
                      patch.object(nas_install, 'inspect_interface', return_value=('K', ['100.100.100.100'])),
@@ -26,6 +27,10 @@ class ManagerTests(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
         manager.new_code()
+
+    def start_child(self, name, port):
+        self.started.append((name, port))
+        manager.CHILDREN[name] = type('Child', (), {'port': port, 'stop': lambda self: None})()
 
     def account(self, **change):
         manager.create_account(dict({'code': manager.CODE, 'username': 'admin', 'password': 'matkhau-123'}, **change))
@@ -217,16 +222,16 @@ class ManagerTests(unittest.TestCase):
                 return answer
         good = {'code': manager.CODE, 'username': 'admin', 'password': 'matkhau-123'}
         for change in ({'username': None}, {'username': True}, {'password': None}, {'password': ['matkhau-123']}, {'code': 5}, {'other': {}}):
-            status, answer = ask('/api/account', json.dumps(dict(good, **change)))
+            status, answer = ask('/agent/api/account', json.dumps(dict(good, **change)))
             self.assertEqual((status, bool(answer['error'])), (400, True), change)
         self.assertIsNone(store.manager())
         for body in ('{', '[]', 'null', '"x"'):
-            self.assertEqual(ask('/api/account', body)[0], 400)
-        self.assertEqual(ask('/api/account', json.dumps(good))[0], 200)
-        self.assertEqual(ask('/api/relay', '{}')[0], 401)
+            self.assertEqual(ask('/agent/api/account', body)[0], 400)
+        self.assertEqual(ask('/agent/api/account', json.dumps(good))[0], 200)
+        self.assertEqual(ask('/agent/api/relay', '{}')[0], 401)
         with patch.object(manager.Handler, 'signed_in', lambda s: True):
             for on in (None, 'x', 1):
-                self.assertEqual(ask('/api/relay', json.dumps({'interface': 'wg5', 'on': on}))[0], 400)
+                self.assertEqual(ask('/agent/api/relay', json.dumps({'interface': 'wg5', 'on': on}))[0], 400)
 
     def test_code_changes_after_ten_failures(self):
         first = manager.CODE
@@ -235,7 +240,7 @@ class ManagerTests(unittest.TestCase):
                 self.account(code='x')
         self.assertNotEqual(manager.CODE, first)
 
-    def test_each_interface_gets_its_own_port(self):
+    def test_each_interface_gets_a_private_listener(self):
         self.account()
         self.assertEqual(manager.add({'interface': 'wg5'}), {'port': manager.PORT + 2})  # +1 is busy.
         for form in ({'interface': 'wg5', 'port': '50000'}, {'interface': 'eth0'}, {'interface': 'wg9', 'port': '80'},
@@ -246,6 +251,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(manager.add({'interface': 'wg9', 'port': '50001'}), {'port': 50001})
         self.assertEqual(self.started, [('wg5', manager.PORT + 2), ('wg9', 50001)])
         a, b = (manager.child_environment(n, p) for n, p in self.started)
+        self.assertEqual(a['NAS_WEB_BIND'], '127.0.0.1')
+        self.assertEqual(b['NAS_WEB_BIND'], '127.0.0.1')
         for name in ('NAS_STATE_DIR', 'NAS_WEB_PORT', 'NAS_INTERFACE'):
             self.assertNotEqual(a[name], b[name])
 

@@ -14,7 +14,7 @@ from suite import put_in_place, read_text
 import totp
 from wgenv import STATE
 
-COOKIE = 'vps_admin_session'
+COOKIE = 'wg_controller_session'
 SESSION_SECONDS = 12 * 3600
 _SESSIONS, _FAILED, _LOCK = {}, {}, threading.Lock()
 

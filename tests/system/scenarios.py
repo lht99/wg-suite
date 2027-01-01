@@ -296,7 +296,7 @@ def daily(folder, windows):
         assert v('/api/peer-config', phone)['config'] and wait(lambda: not gone(phone))
         short = v('/api/peer-config', {**phone, 'only': []})  # The gateway for the Internet stays in the code.
         assert short['qr']['path'] and [(c['wg_ip'], c['needed'], c['taken']) for c in short['choices']] == [(g.ip, True, True)] and not gone(phone)
-        live = v.listen('/api/flow', 6)
+        live = v.listen('/api/flow', 15)
         for _, now in live[1:]:
             exact(now['vps'])
         assert phone['wg_ip'] in live[-1][1]['gateways'][g.ip]
@@ -496,6 +496,7 @@ def buttons(folder, windows):
         a.refused('/settings/machine/tune', {'listen_port': 'x', 'keepalive': '5'}, port=look()['port'], X_CSRF_Token=token)
         udp = free_port()
         assert inside('tune', {'listen_port': str(udp), 'keepalive': '5', 'vps': found['tunnel']['vps'], 'interface': 'other'})['ok'] and inside('settings')['tunnel']['listen_port'] == udp
+        wait(lambda: v('/api/gateway-ports')['settings'][g.key]['keepalive'] == 5, 30)
         try:
             inside('tune', {'listen_port': str(udp), 'keepalive': '7', 'vps': ''})
         except (OSError, http.client.HTTPException):

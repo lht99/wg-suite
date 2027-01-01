@@ -106,7 +106,7 @@ def handle(handler, cfg, state):
         escape(str(c['detail']))) for c in result['checks'])
     body = ('''<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Kiểm tra gateway</title><style>body{font:16px system-ui;background:#0b1220;color:#e4eaf4;max-width:900px;margin:24px auto;padding:16px}a{color:#91c5ff}td,th{padding:10px;text-align:left;border-bottom:1px solid #304057;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse}</style>
-    <a href="/console">← Trang chính</a><h1>Kiểm tra gateway</h1><p>Chỉ đọc. Không thay đổi route hoặc firewall.</p>
+    <a href="__WEB_BASE__/console">← Trang chính</a><h1>Kiểm tra gateway</h1><p>Chỉ đọc. Không thay đổi route hoặc firewall.</p>
     <table><tr><th>Hạng mục</th><th>Kết quả</th><th>Chi tiết</th></tr>''' + rows +
     '</table><p>Kiểm tra backend firewall DSM và thử lưu lượng thực tế trước khi thay đổi.</p></html>').encode()
     return respond(handler, 200, body, 'text/html; charset=utf-8')

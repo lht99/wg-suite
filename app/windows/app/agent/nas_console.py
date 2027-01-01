@@ -76,7 +76,7 @@ function listen(){  // Only while someone looks. The agent sends new numbers eve
   const name=document.getElementById('wg-interface').value||document.getElementById('wg-interface').dataset.current;
   if(document.hidden||name!==flowOf){flowLine?.close();flowLine=null;flowing={}}
   if(document.hidden||flowLine&&flowLine.readyState!==2)return;
-  flowOf=name;flowLine=new EventSource('/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{const now=JSON.parse(e.data);flowing=now;showFlow()};
+  flowOf=name;flowLine=new EventSource('__WEB_BASE__/api/v1/flow?interface='+encodeURIComponent(name));flowLine.onmessage=e=>{const now=JSON.parse(e.data);flowing=now;showFlow()};
 }
 document.addEventListener('visibilitychange',listen);document.getElementById('wg-interface').addEventListener('change',listen);setInterval(listen,3000);listen();
 '''
@@ -199,8 +199,8 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
         + '<section class="panel"><div class="head"><h2>Sự kiện đáng chú ý</h2></div><div id="live-logs">'
         + ('<table><tbody>' + ''.join(news) + '</tbody></table>' if news else '<p class="empty">Không có gì cần chú ý.</p>')
         + '<details><summary>Nhật ký đầy đủ (' + str(len(recent)) + ')</summary>'
-        + table(['Thời gian', 'Sự kiện'], log_rows(recent[::-1]), 'logs') + '</details></div></section></main><script src="/suite.js"></script><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
-        'const r=await fetch("/console",{cache:"no-store"});if(r.status===401)return top.location.assign("/");if(!r.ok)return;'
+        + table(['Thời gian', 'Sự kiện'], log_rows(recent[::-1]), 'logs') + '</details></div></section></main><script src="__WEB_BASE__/suite.js"></script><script>' + FILTER + 'setInterval(async()=>{if(document.hidden)return;try{'
+        'const r=await fetch("__WEB_BASE__/console",{cache:"no-store"});if(r.status===401)return top.location.assign("__WEB_BASE__/");if(!r.ok)return;'
         'const doc=new DOMParser().parseFromString(await r.text(),"text/html");'
         'for(const id of ["live-update","live-sync","live-link","live-chain","live-stats","live-wake","live-peers","live-logs"]){const a=document.getElementById(id),b=doc.getElementById(id);'
         'if(!a||!b||a.innerHTML===b.innerHTML||(id==="live-peers"&&selecting(a)))continue;const held=a.contains(document.activeElement)&&document.activeElement.closest("tr[data-key]")?.dataset.key;'
@@ -215,11 +215,11 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
           const b=e.target.closest('[data-update]');if(!b)return;
           if(!confirm('Cập nhật agent trên máy này? Đồng bộ dừng khoảng một phút, tunnel vẫn chạy.'))return;
           b.disabled=true;b.textContent='Đang tải…';
-          const r=await fetch('/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:'update'})});
+          const r=await fetch('__WEB_BASE__/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:'update'})});
           if(!r.ok){b.disabled=false;b.textContent='Thử lại';alert((await r.json()).error)}
         });
         document.querySelectorAll('[data-auto]').forEach(box=>box.addEventListener('change',async()=>{
-          const r=await fetch('/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:box.checked?'auto-update-on':'auto-update-off'})});
+          const r=await fetch('__WEB_BASE__/api/v1/agent/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:box.checked?'auto-update-on':'auto-update-off'})});
           if(!r.ok){box.checked=!box.checked;alert((await r.json()).error)}
         }));
         document.querySelectorAll('[data-agent]').forEach(button=>button.addEventListener('click',async()=>{
@@ -230,7 +230,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
           try{
             const options=control?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
               body:JSON.stringify({action})}:{cache:'no-store'};
-            const r=await fetch('/api/v1/agent/'+(control?'control':action),options);
+            const r=await fetch('__WEB_BASE__/api/v1/agent/'+(control?'control':action),options);
             const data=await r.json();
             if(!r.ok)throw Error(data.error||r.status);
             out.replaceChildren();
@@ -260,7 +260,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
           let busy=false;
           async function discover(){
             try{
-              const r=await fetch('/api/v1/interfaces',{cache:'no-store'});if(!r.ok)throw Error();
+              const r=await fetch('__WEB_BASE__/api/v1/interfaces',{cache:'no-store'});if(!r.ok)throw Error();
               const {interfaces}=await r.json(), previous=select.value||current;
               select.replaceChildren(...interfaces.map(n=>new Option(n,n)));
               if(interfaces.includes(previous))select.value=previous;
@@ -273,7 +273,7 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
             primary.hidden=name!==current;other.hidden=name===current;filterPeers();
             if(name===current||!name)return;
             try{
-              const r=await fetch('/console/peers?interface='+encodeURIComponent(name),{cache:'no-store'});
+              const r=await fetch('__WEB_BASE__/console/peers?interface='+encodeURIComponent(name),{cache:'no-store'});
               if(!r.ok)throw Error('Không đọc được interface');
               const text=await r.text();if(select.value!==name||selecting(other))return;
               other.innerHTML=text;filterPeers();showFlow();
@@ -289,13 +289,15 @@ def page(state, peers, events, paused, mode, install_enabled=True, cli_result=''
 
 
 def send(handler, code, body=b'', location=None):
+    import nas_web
+    body = nas_web.expand(body)
     handler.send_response(code)
     handler.send_header('Cache-Control', 'no-store')
     handler.send_header('X-Content-Type-Options', 'nosniff')
     handler.send_header('X-Frame-Options', 'SAMEORIGIN')
     handler.send_header('Content-Type', 'text/html; charset=utf-8')
     if location:
-        handler.send_header('Location', location)
+        handler.send_header('Location', nas_web.url(location))
     handler.send_header('Content-Length', str(len(body)))
     handler.end_headers()
     if body:

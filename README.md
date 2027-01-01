@@ -68,6 +68,18 @@ Log hiện địa chỉ trang web và mã cài đặt. Trang web chỉ mở tron
 
 Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng bộ) và port UDP của WireGuard mà trang hiện ra.
 
+### Một cổng web cho Controller
+
+Trang quản trị mở tại `/controller/`, cài đặt tại `/controller/install` và `/controller/settings`. Hướng dẫn tại `/guide`, link chia sẻ tại `/controller/share`. Các đường dẫn cũ chuyển sang đường mới trong một bản. Healthcheck dùng `/controller/ready`.
+
+Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_PORT`. Khai hostname trong `VPS_WEB_HOSTS`. Khi cloudflared chạy cùng máy, giữ bind loopback và trỏ upstream tới cổng đang nghe. Controller tin `X-Forwarded-Proto` từ kết nối loopback. Cổng đồng bộ TCP và WireGuard UDP giữ riêng.
+
+### Một cổng web cho agent
+
+Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` nếu proxy truy cập được listener qua loopback. Khai hostname trong `WEB_HOSTS`. Nếu proxy chạy ở địa chỉ khác, khai địa chỉ proxy trong `WEB_TRUSTED_PROXIES` và trỏ upstream đến listener mà proxy truy cập được.
+
+Cổng interface cũ mặc định đóng. Khi cần chuyển tiếp relay cũ, đặt `WEB_LEGACY_PORTS=1` rồi khởi động lại agent. Bản chuyển tiếp 145 chỉ mở lại các cổng đã lưu trước nâng cấp.
+
 ### Bảo vệ web quản trị khi mở ra ngoài (Cloudflare Access)
 
 Trang quản trị mặc định chỉ nghe trong VPS. Có hai cách mở từ xa mà **không** phơi nó ra Internet:
@@ -223,7 +235,7 @@ Bản chính thức 144 dùng image `144` hoặc `latest`. Quy trình `v144` ch�
 
 ### Bản thử chẩn đoán route
 
-Bản thử `beta144.3` dùng image `beta144.3` và `beta`. Quy trình gắn tag `vbeta144.3` chạy kiểm thử, tạo bản phát hành thử và đẩy hai image này. Quy trình không đổi `latest`.
+Bản chính 146 dùng image `146` và `latest`. Bản quay về an toàn là 144.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 

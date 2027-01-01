@@ -2,6 +2,7 @@
 // Instructions, quick check and description. One page for the VPS, the NAS and Windows; after signing in it shows
 // the real addresses and ports of this installation.
 (() => {
+  const guideApi = document.currentScript?.dataset.api || "/api/guide";
   const $ = id => document.getElementById(id);
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
   // Text with **bold** and `code`; never read as HTML.
@@ -39,7 +40,7 @@
       name: i?.interface || "wgs0", web: 18080, known: !!i, lan: data.web?.host, mine: i?.addresses?.[0], listen: i?.listen_port, own: !!i?.own};
     return v;
   }
-  const FIND_CODE = port => `for c in $(sudo docker ps -q); do sudo docker logs $c 2>&1; done | grep -o "http://.*:${port}/#ma=[0-9]*" | tail -1`;
+  const FIND_CODE = port => `for c in $(sudo docker ps -q); do sudo docker logs $c 2>&1; done | grep -Eo "http://.*:${port ?? "[0-9]+"}(/agent)?/#ma=[0-9]*" | tail -1`;
 
   function pathSection(v) {
     const box = (title, ...lines) => { const li = el("li"); li.append(el("b", title), ...lines.filter(Boolean).map(x => el("small", x))); return li; };
@@ -169,7 +170,7 @@
     nas: v => [featurePart("agent"),
       ["1. Lấy mã cài đặt", "code", [
         p("Lần đầu mở web, trang hỏi mã 8 số nằm trong log của container."),
-        h("Cách 1: dòng lệnh"), p("Bật SSH trong DSM (Bảng điều khiển → Thiết bị đầu cuối & SNMP), đăng nhập rồi dán lệnh này. 8 số cuối là mã."), cmd(FIND_CODE(data.role === "nas" ? data.web.port : 44350)),
+        h("Cách 1: dòng lệnh"), p("Bật SSH trong DSM (Bảng điều khiển → Thiết bị đầu cuối & SNMP), đăng nhập rồi dán lệnh này. 8 số cuối là mã."), cmd(FIND_CODE(data.role === "nas" ? data.web.port : null)),
         h("Cách 2: Portainer"), p("**Containers** → tên container → **Logs** → dòng `MÃ CÀI ĐẶT` cuối cùng."),
         h("Cách 3: Container Manager"), p("**Container** → chọn container → **Chi tiết** → **Nhật ký**. Nếu trống, xóa phần `logging:` trong compose rồi cập nhật lại, hoặc dùng cách 1.")]],
       ["2. Kết nối với VPS", "join", [
@@ -323,8 +324,19 @@
     shown = key;
   }
   async function load() {
-    const r = await fetch("/api/guide", {cache: "no-store"}); if (!r.ok) throw new Error("Lỗi " + r.status);
+    const r = await fetch(guideApi, {cache: "no-store"}); if (!r.ok) throw new Error("Lỗi " + r.status);
     data = await r.json(); role = role || data.role; $("title").textContent = `Hướng dẫn · ${NAMES[data.role]}` + (data.version ? ` · bản ${data.version}` : "");
+    if (guideApi === "/controller/api/guide") $("home").href = "/controller/";
+    if (guideApi === "/agent/api/guide") {
+      $("home").href = "/agent/";
+      const nav = $("interfaces");
+      for (const item of data.web.interfaces || []) {
+        const a = el("a", item.name);
+        a.href = item.path;
+        nav.append(a);
+      }
+      nav.hidden = !nav.children.length;
+    }
     if (!data.signed) $("home").textContent = "← Về trang đăng nhập";
   }
   addEventListener("hashchange", () => draw());

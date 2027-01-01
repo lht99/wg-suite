@@ -503,6 +503,8 @@ class WebTests(Case):
                else http.client.HTTPConnection('127.0.0.1', self.port, timeout=5))
         try:
             base = {'X-Setup': '1', 'X-Admin-Request': '1', 'Content-Type': 'application/json'}
+            if path not in ('/ready', '/guide', '/guide.js') and not path.startswith('/controller/'):
+                path = '/controller' + path
             con.request(method, path, None if body is None else json.dumps(body), dict(base, **(headers or {})))
             response = con.getresponse()
             data = response.read()
@@ -519,6 +521,8 @@ class WebTests(Case):
         con = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         self.addCleanup(con.close)
         def ask(method, path, body=None, **headers):
+            if not path.startswith('/controller/'):
+                path = '/controller' + path
             con.request(method, path, body, dict({'X-Setup': '1'}, **headers))
             r = con.getresponse()
             return r, r.read()
@@ -526,7 +530,7 @@ class WebTests(Case):
         first = con.sock
         page = gzip.decompress(page).decode()
         self.assertEqual((r.getheader('Cache-Control'), r.getheader('Content-Encoding')), ('no-store', 'gzip'))
-        address = re.search(r'src="(/peerconfig\.js\?v=[0-9a-f]{16})"', page)[1]
+        address = re.search(r'src="(/controller/peerconfig\.js\?v=[0-9a-f]{16})"', page)[1]
         r, plain = ask('GET', address)
         self.assertIn('immutable', r.getheader('Cache-Control'))
         self.assertEqual(plain, (Path(main.HERE) / 'peerconfig.js').read_bytes())

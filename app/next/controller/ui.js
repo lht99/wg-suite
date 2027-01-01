@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const base = "/admin/v1";
+const base = "/controller/admin/v1";
 const formatTime = value => value ? new Date(value * 1000).toLocaleString("vi-VN", {timeZone: "Asia/Ho_Chi_Minh"}) + " GMT+7" : "—";
 let peers = [];
 let presence = {};
@@ -132,7 +132,7 @@ function showView() {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const section of document.querySelectorAll("[data-view]")) section.hidden = section.dataset.view !== view;
   for (const link of document.querySelectorAll("nav a")) {
-    if (link.pathname === "/" && link.hash === "#" + view) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+    if (link.pathname === "/controller/" && link.hash === "#" + view) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
 }
 window.addEventListener("hashchange", () => { showView(); scrollTo(0, 0); });
@@ -686,7 +686,7 @@ function flowed(now, before) {  // A new line has no speed for a moment. The las
 function listen() {  // Only while someone looks. The Controller sends new numbers every second.
   if (document.hidden) { flowLine?.close(); flowLine = null; return; }
   if (flowLine && flowLine.readyState !== 2) return;
-  flowLine = new EventSource("/api/flow"); flowLine.onmessage = e => { const now = JSON.parse(e.data); flowing = flowed(now.vps, flowing); reached = Object.fromEntries(Object.entries(now.gateways).map(([g, d]) => [g, flowed(d, reached[g] || {})])); drawTraffic(); };
+  flowLine = new EventSource("/controller/api/flow"); flowLine.onmessage = e => { const now = JSON.parse(e.data); flowing = flowed(now.vps, flowing); reached = Object.fromEntries(Object.entries(now.gateways).map(([g, d]) => [g, flowed(d, reached[g] || {})])); drawTraffic(); };
 }
 document.addEventListener("visibilitychange", listen);
 setInterval(() => { if (!document.hidden) refreshTraffic(); }, 3000);
@@ -717,7 +717,7 @@ let remotes = {};  // Public key -> port of Remote Desktop, where the user of th
 let twins = [];  // Addresses whose configuration seems to be used by two computers.
 let opened = new Set(), managed = new Set(), gone = [], versions = new Map();  // Managed: a computer that keeps its own configuration. Versions: client-only machines' reported agent version.
 async function vps(path, body) {
-  const r = await fetch("/api/" + path, body ? {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  const r = await fetch("/controller/api/" + path, body ? {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
   const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
 }
 async function changeAddress(p) {
@@ -785,7 +785,7 @@ async function refresh() {
       const show = make("button", "", "QR / config"); show.onclick = () => run(() => showConfig(p)); actions.appendChild(show);
     }
     if (opened.has(p.public_key)) {
-      const edit = make("button", "", "Sửa"); edit.title = "Tên, IP, DNS, NAS và dải mạng"; edit.onclick = () => location.assign(`/settings?edit=${encodeURIComponent(p.wg_ip)}#add`); actions.appendChild(edit);
+      const edit = make("button", "", "Sửa"); edit.title = "Tên, IP, DNS, NAS và dải mạng"; edit.onclick = () => location.assign(`/controller/settings?edit=${encodeURIComponent(p.wg_ip)}#add`); actions.appendChild(edit);
     }
     if (p.role !== "pending") {
       const move = make("button", "", "Đổi IP"); move.onclick = () => run(() => changeAddress(p)); (opened.has(p.public_key) ? more : actions).appendChild(move);
@@ -895,7 +895,7 @@ $("add").onsubmit = event => { event.preventDefault(); run(async () => {
   await api("/peers", "POST", {wg_ip: $("ip").value.trim(), public_key: $("key").value.trim(), label: $("label").value.trim()});
   $("add").reset(); await refresh(); notice("Đã lưu bản ghi chờ.");
 }); };
-$("logout").onclick = () => run(async () => { await fetch("/api/logout", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: "{}"}); location.assign("/"); });
+$("logout").onclick = () => run(async () => { await fetch("/controller/api/logout", {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: "{}"}); location.assign("/controller/"); });
 showView();
 run(refresh);
 

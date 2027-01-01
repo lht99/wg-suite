@@ -1,5 +1,12 @@
 # Kiểm thử
 
+## Web Controller một cổng
+
+- Kiểm tra /controller/ready, /guide, API, SSE, tải gói Windows và bản sao lưu qua một upstream. Mở link chia sẻ cũ và mới bằng trình duyệt chưa đăng nhập.
+- Kiểm tra cookie, Host và Origin, proxy HTTPS tin cậy và proxy ngoài. Kiểm tra tách /agent/ và /controller/.
+- Thử Edge 375px và desktop ở chế độ sáng/tối. Giữ cổng và bind đã lưu khi nâng cấp.
+
+
 ## Endpoint beta144.1
 
 - Kiểm tra ưu tiên bắt tay VPS, bằng chứng P2P còn mới và đúng quyền, từ chối endpoint LAN cho peer ngoài mạng và báo cáo cũ.
@@ -44,6 +51,7 @@ Nằm trong `tests/system/scenarios.py`, mỗi hàm một phần, chạy với g
 |---|---|
 | `routes` | Route thủ công: thêm, xóa, nhập sai, Controller giao cùng dải, giao cho máy khác, lấy lại, khởi động lại agent, mất VPS, thời gian đồng bộ hai chiều |
 | `route_diagnostics` | Giao việc và nhận kết quả hai chiều qua đồng bộ có chữ ký, từ chối người chưa đăng nhập, thiết bị thuần chỉ là đích |
+| Web agent một cổng | Đăng nhập một lần, mở Hướng dẫn và hai interface cùng origin, thử 375px và desktop ở chế độ sáng/tối, kiểm tra Hướng dẫn Controller |
 | `sign_in` | OTP của agent: bật, bắt buộc, đặt lại, tắt cho mọi máy; yêu cầu hỗ trợ bị từ chối và được duyệt; mật khẩu mới; không lộ mật khẩu trong log |
 | `copies` | Sao lưu agent: đã mã hóa, khôi phục cho agent đang chạy, máy mới thay máy cũ, chọn sai bản, máy cũ còn chạy |
 | `client` | Laptop Windows chỉ làm client: vào VPN, đổi dải, tạm khóa, tắt bật, tường lửa, OTP, đặt lại mật khẩu, mất VPS, khởi động lại, đổi IP, bị xóa |

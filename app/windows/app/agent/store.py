@@ -24,7 +24,7 @@ import suite
 SECRET = ('config', 'previous', 'key_change')  # They hold the registration key.
 STATE = Path(os.environ.get('NAS_STATE_DIR', '/state'))  # One interface.
 ROOT = Path(os.environ.get('NAS_ROOT', STATE))  # The whole container.
-COOKIE = 'nas_agent_session'  # Browsers send it to every port of this host.
+COOKIE = 'wg_agent_session'  # Scoped to /agent; the old name may still exist at /.
 SESSION_SECONDS = 12 * 3600
 LOG_ROWS = 500
 CANDIDATE = None  # Set only by the installer, before the agent is configured.

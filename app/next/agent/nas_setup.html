@@ -79,7 +79,7 @@ function fail(message) { $("error").textContent = message; $("error").hidden = !
 async function call(path, body) {
   let response;
   try {
-    response = await fetch("/install/" + path, body === undefined ? {} :
+    response = await fetch("__WEB_BASE__/install/" + path, body === undefined ? {} :
       {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: typeof body === "string" ? body : JSON.stringify(body)});
   } catch { throw new Error("Mất liên lạc với NAS. Kiểm tra container còn chạy."); }
   const data = await response.json();
@@ -121,7 +121,7 @@ async function look() {
 }
 async function load() {
   info = await call("state");
-  $("subtitle").textContent = `Trang cài cho ${info.interface || "NAS"} · port ${info.port} · bản ${info.version}`;
+  $("subtitle").textContent = `Trang cài cho ${info.interface || "NAS"} · bản ${info.version}`;
   $("useMounted").hidden = !info.mounted || info.editing;
   for (const i of info.interfaces) $("selection").add(new Option(`${i.interface} · ${i.wg_ip}`, `${i.interface}|${i.wg_ip}`));
   $("selectionBox").hidden = info.interfaces.length < 2;
@@ -211,12 +211,12 @@ async function finish(message) {
   show("done"); $("doneText").textContent = message;
   for (let i = 0; i < 45; i++) {
     await new Promise(r => setTimeout(r, 1000));
-    try { if ((await (await fetch("/ready", {cache: "no-store"})).json()).phase === "agent") {
-      $("doneTitle").textContent = "Agent đã chạy"; $("doneText").textContent = "Đang mở trang quản lý…"; $("open").hidden = false; setTimeout(() => location.href = "/", 1200); return; } } catch { /* restarting */ }
+    try { if ((await (await fetch("__WEB_BASE__/ready", {cache: "no-store"})).json()).phase === "agent") {
+      $("doneTitle").textContent = "Agent đã chạy"; $("doneText").textContent = "Đang mở trang quản lý…"; $("open").hidden = false; setTimeout(() => location.href = "__WEB_BASE__/", 1200); return; } } catch { /* restarting */ }
   }
   $("doneTitle").textContent = "Agent chưa khởi động xong"; $("doneText").textContent = "Xem log của container để biết lý do.";
 }
-$("manager").onclick = () => { const u = new URL(location.origin); u.port = info.manager; location.href = u.href; };
-$("open").onclick = () => { location.href = "/"; };
+$("manager").onclick = () => { location.href = "/agent/"; };
+$("open").onclick = () => { location.href = "__WEB_BASE__/"; };
 load().catch(e => fail(e.message));
 </script></body></html>
