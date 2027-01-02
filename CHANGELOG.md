@@ -873,3 +873,10 @@ Test: `python tests/run.py` (cần `cryptography`).
 - Sửa lỗi duyệt gateway dùng nhầm dải IP mặc định; kiểm tra theo network thật của interface Controller.
 - Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
 
+## 148
+
+- Relay/session identity được kiểm tra lại khi long-poll, export và ack; gateway đổi key hoặc bị xóa bị từ chối.
+- Enrollment kiểm tra IP theo network thật của interface, conflict registry/issued peers và rollback peer nếu ghi DB lỗi.
+- API agent prefixed trả JSON lỗi, trusted proxy Cloudflare hợp nhất, endpoint history và log Windows có retry giới hạn.
+- Rollback về image `lht99/wg-suite:147`.
+

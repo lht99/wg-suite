@@ -270,3 +270,8 @@ kiểm identity ở long-poll, trusted proxy hợp nhất và retry endpoint his
 
 Beta dùng image `lht99/wg-suite:beta148.5`; sửa duyệt gateway theo đúng dải mạng của interface Controller. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
 
+### Bản 148
+
+Bản chính thức dùng image `lht99/wg-suite:148`; gồm các sửa lỗi relay/session, enrollment theo network thật, JSON API prefixed,
+trusted proxy và retry file Windows. Có thể quay về image `lht99/wg-suite:147`.
+
