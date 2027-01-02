@@ -764,9 +764,11 @@ def two_factor(form, source, named):
             settings.confirm(PENDING['secret'], form.get('code'))
             settings.write('settings.json', dict(data, auth=dict(auth, totp=PENDING['secret'])))
             PENDING.clear()
+            settings.revoke_sessions()
         elif action == 'off':
             settings.sign_in(auth, auth['username'], str(form.get('password') or ''), source, named, form.get('code'))
             settings.write('settings.json', dict(data, auth={k: v for k, v in auth.items() if k != 'totp'}))
+            settings.revoke_sessions()
         else:
             raise Invalid('Yêu cầu không hợp lệ.')
     web_action('Đã %s đăng nhập hai lớp' % ('bật' if action == 'on' else 'tắt'))
@@ -1357,7 +1359,7 @@ def create_account(form, domain=''):
             raise Invalid('Mã không đúng. Lấy mã mới nhất trong log của container.')
         auth = settings.new_login(str(form.get('username', '')).strip(), str(form.get('password') or ''))
         # Whoever knows the code from the log opened this domain on purpose, so it stays allowed.
-        settings.write('settings.json', {'version': 1, 'auth': auth, 'trusted': [domain] if domain else []})
+        settings.write('settings.json', {'version': 1, 'auth': auth, 'trusted': [domain] if domain else [], 'session_epoch': 0})
         if domain:
             TRUSTED.add(domain)
 
@@ -1705,6 +1707,16 @@ class Handler(admin_api.Handler):
     def web_request(self):
         raw = self.path
         path, sep, query = raw.partition('?')
+        if self.command == 'POST' and path.startswith('/api/'):
+            key = (self.client_address[0], path)
+            now = time.monotonic()
+            bucket = getattr(self.server, '_web_rate', {})
+            hits = [stamp for stamp in bucket.get(key, ()) if stamp > now - 60]
+            if len(hits) >= 30:
+                retry = max(1, int(hits[0] + 60 - now))
+                return self.send(429, {'error': 'Quá nhiều yêu cầu. Hãy thử lại sau.'}, headers=[('Retry-After', str(retry))])
+            bucket[key] = hits + [now]
+            self.server._web_rate = bucket
         if path.startswith('/agent') or path.startswith('/controller/') and path[12:].startswith('/'):
             return self.send(404, {'error': 'Không tìm thấy'})
         if path == '/controller' or path == '/':

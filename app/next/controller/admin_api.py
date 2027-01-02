@@ -1,9 +1,11 @@
 """Private, token-authenticated HTTP API for Controller peer permissions."""
 import base64
+import csv
 import binascii
 from contextlib import contextmanager
 import hashlib
 import hmac
+import io
 from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
@@ -884,6 +886,30 @@ class Store:
                       "text": in_words(r[2], r[3], json.loads(r[4]), json.loads(r[5]))} for r in rows[:limit]]
             return {"audit": items, "next_before": items[-1]["id"] if len(rows) > limit else None}
 
+    @staticmethod
+    def _audit_safe(value):
+        if isinstance(value, dict):
+            return {str(k): Store._audit_safe(v) for k, v in value.items()
+                    if not any(word in str(k).lower() for word in ('key', 'secret', 'token', 'password', 'code'))}
+        if isinstance(value, list):
+            return [Store._audit_safe(v) for v in value]
+        return value
+
+    def audit_export(self, fmt='json'):
+        rows = self.audit_rows()
+        safe = [{**row, 'before': self._audit_safe(row['before']), 'after': self._audit_safe(row['after'])} for row in rows]
+        if fmt == 'json':
+            return json.dumps({'audit': safe}, ensure_ascii=False).encode()
+        if fmt != 'csv':
+            raise Problem(400, 'Định dạng audit không hợp lệ')
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(('id', 'time', 'operation', 'target', 'before', 'after'))
+        for row in safe:
+            writer.writerow((row['id'], row['time'], row['operation'], row['target'],
+                             json.dumps(row['before'], ensure_ascii=False), json.dumps(row['after'], ensure_ascii=False)))
+        return output.getvalue().encode()
+
     def audit_restore_preview(self, audit_id):
         with self.reading() as con:
             if not self.has_table(con, "admin_api_audit"):
@@ -1180,6 +1206,17 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     raise Problem(400, "Invalid audit query") from None
                 return self.reply(200, data)
+            if path.path == "/admin/v1/audit-export" and self.command == "GET":
+                fmt = parse_qs(path.query, keep_blank_values=True).get('format', ['json'])[0]
+                content = self.server.store.audit_export(fmt)
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/csv; charset=utf-8' if fmt == 'csv' else 'application/json; charset=utf-8')
+                self.send_header('Content-Disposition', 'attachment; filename="wg-audit.%s"' % ('csv' if fmt == 'csv' else 'json'))
+                self.send_header('Content-Length', str(len(content)))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if path.query:
                 raise Problem(400, "Query parameters are unsupported")
             if self.command == "GET" and path.path in STATIC_FILES:

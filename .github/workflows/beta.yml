@@ -4,6 +4,7 @@ on:
     tags: ["vbeta*"]
 permissions:
   contents: write
+  id-token: write
 jobs:
   test:
     uses: ./.github/workflows/test.yml
@@ -27,7 +28,8 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -35,13 +37,21 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:${{ env.N }}
             ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite:beta
+      - name: Sign image digest
+        uses: sigstore/cosign-installer@v3.8.1
+      - name: Cosign image
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/wg-suite
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
       - run: git archive --format=zip --prefix=wg-suite-$N/ -o wg-suite-$N.zip HEAD
+      - run: sha256sum wg-suite-$N.zip > wg-suite-$N.zip.sha256
       - run: |
           awk -v heading="## $N" '$0 == heading { found=1; next } found && /^## / { exit } found { print }' CHANGELOG.md > "$RUNNER_TEMP/beta-notes.md"
           if grep -q '[^[:space:]]' "$RUNNER_TEMP/beta-notes.md"; then
-            gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" --prerelease --notes-file "$RUNNER_TEMP/beta-notes.md"
+            gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" wg-suite-$N.zip.sha256 --prerelease --notes-file "$RUNNER_TEMP/beta-notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" --prerelease --generate-notes
+            gh release create "$GITHUB_REF_NAME" "wg-suite-$N.zip" wg-suite-$N.zip.sha256 --prerelease --generate-notes
           fi
         env:
           GH_TOKEN: ${{ github.token }}

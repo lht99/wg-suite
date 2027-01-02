@@ -245,6 +245,12 @@ Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compo
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 
+### Beta149.1
+
+Beta bổ sung thu hồi session bằng epoch, rate-limit web theo visitor/endpoint,
+audit export JSON/CSV đã lọc dữ liệu nhạy cảm và ký digest image trong workflow.
+Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:148`.
+
 ## Giấy phép
 
 [MIT](LICENSE). WireGuard là nhãn hiệu đã đăng ký của Jason A. Donenfeld; dự án này không liên kết với dự án WireGuard.

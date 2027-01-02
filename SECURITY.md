@@ -29,3 +29,9 @@ trong cùng một đợt (máy còn bản cũ mất đồng bộ tới khi nâng
 - **Container chạy quyền root**: cần để tạo và quản lý interface WireGuard trên VPS (wg-quick, ip, nftables,
   cần NET_ADMIN). Chỉ mở cổng đồng bộ và (tùy chọn) cổng web quản trị.
 - **Khóa riêng không bao giờ được ghi** vào log, thông báo lỗi hay câu trả lời API.
+
+## Beta149.1
+
+Image beta được ký theo digest trong workflow và gói nguồn có checksum SHA-256.
+Khi triển khai, nên pin digest image thay vì chỉ dùng tag. Không gửi khóa, token,
+mật khẩu hoặc mã cài đặt vào log.

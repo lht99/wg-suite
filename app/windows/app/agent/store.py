@@ -62,8 +62,18 @@ def manager():
 
 
 def _session_mark(session, end):
-    """Tied to the present password: a new one ends every session."""
-    return hmac.new(session.encode(), ('%s:%s' % (end, manager()['auth']['hash'])).encode(), hashlib.sha256).hexdigest()
+    """Tied to the password and server epoch: logout/reset ends copied cookies."""
+    data = manager()
+    return hmac.new(session.encode(), ('%s:%s:%s' % (end, data['auth']['hash'], data.get('session_epoch', 0))).encode(), hashlib.sha256).hexdigest()
+
+
+def revoke_sessions():
+    data = manager()
+    if isinstance(data, dict):
+        target = manager_path()
+        temporary = target.with_name(target.name + '.tmp')
+        temporary.write_text(json.dumps(dict(data, session_epoch=int(data.get('session_epoch', 0)) + 1), ensure_ascii=False), encoding='utf-8')
+        suite.put_in_place(temporary, target)
 
 
 def new_session(session):
