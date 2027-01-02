@@ -266,3 +266,7 @@ kiểm tra conflict enrollment, trusted proxy Cloudflare và xoay log Windows an
 Beta dùng image `lht99/wg-suite:beta148.4`; bổ sung kiểm tra lại IP enrollment trước `wg set`, rollback peer khi ghi DB lỗi,
 kiểm identity ở long-poll, trusted proxy hợp nhất và retry endpoint history. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
 
+### Beta148.5
+
+Beta dùng image `lht99/wg-suite:beta148.5`; sửa duyệt gateway theo đúng dải mạng của interface Controller. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
+

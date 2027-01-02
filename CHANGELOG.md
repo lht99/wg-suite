@@ -861,3 +861,8 @@ Test: `python tests/run.py` (cần `cryptography`).
 - API sai method trả JSON, endpoint history Windows có retry giới hạn; logout Controller hết hạn cookie.
 - Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
 
+## beta148.5
+
+- Sửa lỗi duyệt gateway dùng nhầm dải IP mặc định; kiểm tra theo network thật của interface Controller.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
+
