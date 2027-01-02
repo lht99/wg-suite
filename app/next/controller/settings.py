@@ -124,12 +124,18 @@ def account():
     return '%s:%s' % (((data.get('auth') or {}).get('hash', '')), data.get('session_epoch', 0))
 
 
-def revoke_sessions():
-    """Invalidate copied cookies even when the browser itself is not present."""
+def revoke_sessions(cookie=''):
+    """Invalidate copied cookies while preserving the request being completed."""
     data = read('settings.json')
     if not isinstance(data, dict):
         return
     write('settings.json', dict(data, session_epoch=int(data.get('session_epoch', 0)) + 1))
+    token = _token(cookie)
+    if token:
+        with _LOCK:
+            if token in _SESSIONS:
+                end, _ = _SESSIONS[token]
+                _SESSIONS[token] = (end, account())
 
 
 def open_session():

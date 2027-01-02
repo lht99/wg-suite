@@ -745,7 +745,7 @@ def backup_now(form):
 PENDING = {}  # The secret that is shown now, until a code proves that the phone has it.
 
 
-def two_factor(form, source, named):
+def two_factor(form, source, named, cookie=''):
     """start: show a new secret; on: use it; off: password and code."""
     action = form.get('action')
     with LOCK:
@@ -764,11 +764,11 @@ def two_factor(form, source, named):
             settings.confirm(PENDING['secret'], form.get('code'))
             settings.write('settings.json', dict(data, auth=dict(auth, totp=PENDING['secret'])))
             PENDING.clear()
-            settings.revoke_sessions()
+            settings.revoke_sessions(cookie)
         elif action == 'off':
             settings.sign_in(auth, auth['username'], str(form.get('password') or ''), source, named, form.get('code'))
             settings.write('settings.json', dict(data, auth={k: v for k, v in auth.items() if k != 'totp'}))
-            settings.revoke_sessions()
+            settings.revoke_sessions(cookie)
         else:
             raise Invalid('Yêu cầu không hợp lệ.')
     web_action('Đã %s đăng nhập hai lớp' % ('bật' if action == 'on' else 'tắt'))
@@ -1812,7 +1812,7 @@ class Handler(admin_api.Handler):
             web_action('Đã đổi mật khẩu trang quản trị')
             return self.send(200, {'ok': True}, headers=[self.new_cookie()])
         if path == '/api/two-factor' and step == 'done':
-            return self.send(200, two_factor(form, self.visitor(), self.visitor() != self.client_address[0]))
+            return self.send(200, two_factor(form, self.visitor(), self.visitor() != self.client_address[0], self.cookies()))
         if path == '/api/backup-file' and step == 'done':
             content = daily_backup.sealed(form.get('name'), str(form.get('password') or ''))
             audit('backup_made', config()['address'], {'source': self.visitor()})
