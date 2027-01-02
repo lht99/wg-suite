@@ -516,9 +516,11 @@ def buttons(folder, windows):
         assert inside('settings') and a('/api/interfaces')['step'] == 'interfaces'  # This browser stays signed in.
         type(a)(a.port).login('another good 2')
         wait(lambda: told()['password_at'] and not told()['otp'], 30)
-        journal = json.dumps(v('/admin/v1/audit'), ensure_ascii=False)
         for words in ('keepalive tới thiết bị đổi từ 5 sang 7 giây', 'mật khẩu trang agent đã được đổi', *(['đã cho phép Remote Desktop', 'đã tắt Remote Desktop'] if windows else [])):
-            assert words in journal, words
+            # Audit is written by the web worker after the successful response.
+            # Poll the production endpoint instead of racing the transaction commit.
+            assert wait(lambda: words in json.dumps(v('/admin/v1/audit'), ensure_ascii=False), 10), words
+        journal = json.dumps(v('/admin/v1/audit'), ensure_ascii=False)
         assert 'another good 2' not in journal + s.controller.log()
         s.said('agent: RDP, đăng nhập hai lớp, đổi mật khẩu ngay trong tab Cài đặt')
         control('stop')
