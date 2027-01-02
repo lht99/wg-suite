@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta149.2
+
+- Bản vá duy trì phiên hiện tại khi xoay epoch 2FA; các phiên sao chép vẫn bị thu hồi.
+- Rollback về 148: dùng image `lht99/wg-suite:148`.
+
 ## beta149.1
 
 - Thu hồi session agent/Controller bằng `session_epoch` khi logout, đổi mật khẩu hoặc đổi 2FA.
