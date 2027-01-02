@@ -749,7 +749,10 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         raw = self.path
         clean = raw.partition('?')[0]
-        api = clean.startswith('/agent/api/') or (clean.startswith('/agent/i/') and '/api/' in clean)
+        api = (clean.startswith('/agent/api/') or
+               (clean.startswith('/agent/i/') and '/api/' in clean) or
+               clean in ('/settings/controller', '/settings/routes') or
+               clean.startswith('/settings/machine/'))
         if not nas_web.host_allowed(self):
             if api:
                 self.reply(403, {'error': 'Tên miền không được phép. Kiểm tra WEB_HOSTS.'})
