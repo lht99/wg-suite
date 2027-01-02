@@ -835,3 +835,10 @@ Nâng VPS trước, NAS sau. NAS 76 chạy được với VPS 73/74, trừ việ
 với dải IP khác; không chọn interface mà Controller đang dùng quản lý. Cần mở TCP 9555 và port UDP của interface mới.
 
 Test: `python tests/run.py` (cần `cryptography`).
+## beta148.1
+
+- Vá route prefix agent/controller, lỗi JSON settings và kiểm tra blob backup/gói Windows.
+- Enrollment kiểm tra interface thật, `AllowedIPs /32`, conflict registry và session theo identity hiện tại.
+- Controller hỗ trợ `VPS_WEB_TRUSTED_PROXIES`; Windows retry file state có giới hạn.
+- Beta chưa kiểm chứng mạng WireGuard thật; rollback về bản chính thức 147.
+

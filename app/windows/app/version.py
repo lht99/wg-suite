@@ -2,8 +2,8 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-VERSION = 'beta147.3-win'
-BETA_BASE = '146'
+VERSION = 'beta148.1-win'
+BETA_BASE = '147'
 
 
 def clean(value):

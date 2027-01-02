@@ -246,3 +246,7 @@ Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). 
 ## Giấy phép
 
 [MIT](LICENSE). WireGuard là nhãn hiệu đã đăng ký của Jason A. Donenfeld; dự án này không liên kết với dự án WireGuard.
+### Beta148.1
+
+Beta dùng image `lht99/wg-suite:beta148.1`; rollback về bản chính thức 147. Beta cần kiểm tra thực tế Cloudflare, enrollment và tải file trước khi phát hành chính thức.
+
