@@ -79,8 +79,15 @@ def checked(config):
     if address not in network or not isinstance(config['peers'], list) or not 1 <= len(config['peers']) <= 64:
         raise ValueError('IP %s hoặc danh sách peer không đúng' % address)
     dns, peers, seen = str(config.get('dns') or ''), [], set()
-    if dns:
-        dns = str(ipaddress.ip_address(dns))
+    fallback = str(config.get('dns_fallback') or '')
+    for value in (dns, fallback):
+        if value:
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                raise ValueError('DNS không phải địa chỉ IP') from None
+    if fallback == dns:
+        fallback = ''  # Legacy configs may have copied the primary into the new optional field.
     for peer in config['peers']:
         nets = [str(ipaddress.ip_network(n)) for n in peer['allowed_ips']]
         host, _, port = str(peer['endpoint']).rpartition(':')
@@ -97,7 +104,7 @@ def checked(config):
                       'endpoint_source': peer.get('endpoint_source') if peer.get('endpoint_source') in ('handshake_vps', 'p2p_agent', 'lan', 'ddns', 'relay') else None,
                       'live': peer.get('live') is not False, 'internet': peer.get('internet') is True, 'wg_ip': str(ipaddress.IPv4Address(peer['wg_ip'])), 'label': str(peer.get('label') or '')[:80],
                       'lan': [str(a) for a in inside(peer)], 'lan_port': peer['lan_port'] if inside(peer) else 0})
-    return {'address': str(address), 'network': str(network), 'label': str(config.get('label') or '')[:80], 'dns': dns, 'peers': peers,
+    return {'address': str(address), 'network': str(network), 'label': str(config.get('label') or '')[:80], 'dns': dns, 'dns_fallback': fallback, 'peers': peers,
             'failover': config.get('failover') is True, 'backup_exits': [p['wg_ip'] for p in peers if not p['internet'] and p['wg_ip'] in (config.get('backup_exits') or [])][:8],
             'missing': [str(m)[:15] for m in config.get('missing', [])][:64]}
 
@@ -112,7 +119,8 @@ def inside(peer):
 
 
 def text(private, config):
-    lines = ['[Interface]', 'PrivateKey = ' + private, 'Address = %s/32' % config['address'], *(['ListenPort = %d' % config['listen']] if config.get('listen') else []), *(['DNS = ' + config['dns']] if config['dns'] else []), 'MTU = 1420']
+    dns = ', '.join(x for x in (config.get('dns'), config.get('dns_fallback')) if x)
+    lines = ['[Interface]', 'PrivateKey = ' + private, 'Address = %s/32' % config['address'], *(['ListenPort = %d' % config['listen']] if config.get('listen') else []), *(['DNS = ' + dns] if dns else []), 'MTU = 1420']
     for p in config['peers']:
         lines += ['', '[Peer]', 'PublicKey = ' + p['public_key'], *(['Endpoint = ' + p['endpoint']] if p['endpoint'] else []), 'AllowedIPs = ' + ', '.join(p['allowed_ips']), 'PersistentKeepalive = %d' % p['keepalive']]
     return '\n'.join(lines) + '\n'
@@ -184,9 +192,10 @@ def internet(config, live, now, connects=connects, resolves=resolves):
         return ''
     name = '%s (%s)' % (peer['label'], peer['wg_ip']) if peer['label'] else peer['wg_ip']
     if connects('1.1.1.1') or connects('8.8.8.8'):
-        if not config['dns'] or resolves(config['dns']):
+        servers = [x for x in (config.get('dns'), config.get('dns_fallback')) if x]
+        if not servers or any(resolves(server) for server in servers):
             return ''
-        return 'Đi được ra Internet qua %s nhưng DNS %s không trả lời. Trên Controller, sửa DNS của máy này, ví dụ 1.1.1.1.' % (name, config['dns'])
+        return 'Đi được ra Internet qua %s nhưng DNS chính và dự phòng không trả lời.' % name
     if not 0 <= now - live.get(peer['public_key'], {}).get('latest_handshake', 0) <= 180:
         return 'Chưa bắt tay được với %s, là máy mang Internet của máy này.' % name
     return 'Đã bắt tay với %s nhưng máy đó không chuyển ra Internet. Mở trang agent ở đó, xem Tổng quan, mục Chia sẻ Internet hoặc rule forward và NAT.' % name

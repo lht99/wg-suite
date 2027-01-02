@@ -34,7 +34,7 @@ def tell(public, answer, req):
         return
     from modules.applied import note
     config, before = answer['config'], _KNOWN.get(public, (None, ''))
-    shape = [config['address'], config['dns'], [[p['wg_ip'], p['allowed_ips']] for p in config['peers']]]
+    shape = [config['address'], config['dns'], config.get('dns_fallback', ''), [[p['wg_ip'], p['allowed_ips']] for p in config['peers']]]
     problem = req['problem'][:200] if isinstance(req.get('problem'), str) and req['problem'].isprintable() else ''
     using = req.get('using') == answer['shape']
     if problem and problem != before[1]:

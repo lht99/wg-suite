@@ -427,6 +427,18 @@ def wanted_settings(data, form, active, before=None):
             through.append(dns + '/32')
     elif '0.0.0.0/0' in allowed + through:
         dns = '1.1.1.1'  # The DNS of the place where the phone is cannot be reached through the tunnel.
+    fallback = str(form.get('dns_fallback') or (before or {}).get('dns_fallback') or '').strip()
+    if not fallback:
+        fallback = '8.8.8.8' if dns == '1.1.1.1' else ('1.1.1.1' if dns == '8.8.8.8' else '')
+    if fallback:
+        try:
+            fallback = str(ipaddress.ip_address(fallback))
+        except ValueError:
+            raise Invalid('DNS dự phòng phải là một địa chỉ IP.') from None
+        if fallback == dns:
+            raise Invalid('DNS chính và DNS dự phòng không được trùng nhau.')
+        if ipaddress.ip_address(fallback).is_private and gateway:
+            through.append(fallback + '/32')
     listen = settings.port(form['listen'], 'Port UDP của thiết bị') if str(form.get('listen') or '').strip() else 0
     known = dict((before or {}).get('endpoints') or {}, **{g['wg_ip']: g['endpoint'] for g in active if g['endpoint']})
     follow = bool(chosen) and chosen == default_gateway(data, active)  # Such a device moves along when the default is changed.
@@ -437,7 +449,7 @@ def wanted_settings(data, form, active, before=None):
     if len(set(requested)) > 8:
         raise Invalid('Chỉ chọn tối đa 8 gateway dự phòng.')
     backups = list(dict.fromkeys(requested)) if chosen and form.get('failover') is True else []
-    return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'endpoint': endpoint if chosen else '', 'endpoints': known,
+    return label, {'follow': follow, 'listen': listen, 'relay': bool(chosen) and form.get('relay') is True, 'allowed': allowed, 'gateway': chosen, 'through': through, 'dns': dns, 'dns_fallback': fallback, 'endpoint': endpoint if chosen else '', 'endpoints': known,
                    'backup_exits': backups,
                    'vps_failover': bool(chosen) and form.get('failover') is True,  # May move the Internet to the VPS when the direct punch to this gateway dies.
                    'internet_via_vps': bool(chosen) and form.get('via_vps') is True}  # Carry all Internet over the VPS instead of the gateway, by hand.
@@ -466,16 +478,26 @@ def dns_route(data, kept):
     return '' if kept['dns'] in PUBLIC_DNS and any(n.version == 4 and dns in n for n in through + routes) else kept['dns'] + '/32'
 
 
+def dns_routes(data, kept):
+    """Private DNS servers each need a host route through the active gateway."""
+    result = []
+    for field in ('dns', 'dns_fallback'):
+        item = dict(kept, dns=kept.get(field, ''))
+        route = dns_route(data, item)
+        if route and route not in result:
+            result.append(route)
+    return result
+
+
 def follow_default(data, kept, own, active):
     """The settings with the present default gateway, for a device that follows it. A DNS server in the
     network behind the earlier gateway is still reached through that one."""
     now, before = default_gateway(data, active), kept['gateway']
     if not before or now == before or not kept.get('follow', True) or now not in [g['wg_ip'] for g in own]:
         return kept, {}
-    local = kept['dns'] + '/32'
-    stays = kept['dns'] not in PUBLIC_DNS and dns_route(data, kept) == local
-    routes = [n for n in kept['through'] if n not in (before + '/32', local)]
-    return dict(kept, gateway=now, through=[now + '/32'] + routes, endpoint=''), {before: [local]} if stays and before in [g['wg_ip'] for g in own] else {}
+    local = dns_routes(data, kept)
+    routes = [n for n in kept['through'] if n not in ([before + '/32'] + local)]
+    return dict(kept, gateway=now, through=[now + '/32'] + routes), {before: local} if local and before in [g['wg_ip'] for g in own] else {}
 
 
 def parts(data, kept, own, active, requester=None):
@@ -484,8 +506,8 @@ def parts(data, kept, own, active, requester=None):
     old = kept
     kept, extra = follow_default(data, kept, own, active)
     main = next((g for g in own if g['wg_ip'] == kept['gateway']), None)
-    if main and not extra and dns_route(data, kept):
-        kept = dict(kept, through=kept['through'] + [dns_route(data, kept)])
+    if main and not extra:
+        kept = dict(kept, through=kept['through'] + dns_routes(data, kept))
     known = dict(kept.get('endpoints') or {}, **({old['gateway']: old['endpoint']} if old.get('endpoint') else {}))
     relay = bool(kept.get('relay') and main and main.get('relay') and (main['endpoint'] or known.get(main['wg_ip'])))
     if relay:  # Every other device is reached through the main gateway; only the VPS itself stays direct.
@@ -540,7 +562,7 @@ def for_machine(data, ip, key, discover=False):
     label = next((r['label'] for r in listed() if r['public_key'] == key), '')
     failover = bool(kept.get('vps_failover')) and any(p.get('internet') for p in peers)  # Only when a gateway carries the Internet.
     backups = [p['wg_ip'] for p in peers if p['wg_ip'] in kept.get('backup_exits', []) and not p.get('internet') and p['wg_ip'] != data['address']] if failover else []
-    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'peers': peers, 'missing': missing, 'failover': failover, 'backup_exits': backups}
+    return {'address': ip, 'network': data['network'], 'label': label, 'dns': kept['dns'], 'dns_fallback': kept.get('dns_fallback', ''), 'peers': peers, 'missing': missing, 'failover': failover, 'backup_exits': backups}
 
 
 def render(data, ip, label, private, kept, own, active, only=None, home=''):
@@ -558,7 +580,8 @@ def render(data, ip, label, private, kept, own, active, only=None, home=''):
         placed.append(dict(g, endpoint='%s:%d' % (g['lan'][0].partition('/')[0], g['lan_port']) if g['wg_ip'] == home and g.get('lan') else at))
     kept, peers, missing = parts(data, kept, placed, active)
     shown = [{k: p[k] for k in ('wg_ip', 'label', 'internet')} for p in peers[1:]]
-    text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s%s' % (private, ip, 'ListenPort = %d\n' % kept['listen'] if kept.get('listen') else '', 'DNS = %s\n' % kept['dns'] if kept['dns'] else '')
+    dns_text = ', '.join(x for x in (kept.get('dns'), kept.get('dns_fallback')) if x)
+    text = '[Interface]\nPrivateKey = %s\nAddress = %s/32\n%s%s' % (private, ip, 'ListenPort = %d\n' % kept['listen'] if kept.get('listen') else '', 'DNS = %s\n' % dns_text if dns_text else '')
     text += ''.join(section(p['public_key'], p['endpoint'], p['allowed_ips'], p['keepalive']) for p in peers)
     if not private:
         text = ''  # The key never left that computer.
@@ -566,13 +589,14 @@ def render(data, ip, label, private, kept, own, active, only=None, home=''):
         side, drawn = qr.path(text) if text else (0, '')
     except ValueError:
         side, drawn = 0, ''
+    settings_view = {'gateways': [g['wg_ip'] for g in own], 'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'failover': bool(given.get('vps_failover')), 'backup_exits': given.get('backup_exits', []), 'via_vps': bool(given.get('internet_via_vps')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
+                     'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}
+    if given.get('dns_fallback'):
+        settings_view['dns_fallback'] = given['dns_fallback']
     return {'wg_ip': ip, 'label': label, 'managed': not private, 'config': text, 'file': 'wg-%s%s.conf' % (ip.rpartition('.')[2], '-nha' if home else ''), 'names': names, 'home': home,
             'homes': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'lan': g['lan'][0].partition('/')[0]} for g in taken if g.get('lan')],
             'gateway': next((g['wg_ip'] for g in shown if g['internet']), ''), 'gateways': shown, 'missing': missing, **({'public_key': public_key(private)} if private else {}),
-            'choices': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'needed': g['wg_ip'] in needed, 'taken': g in taken} for g in own], 'settings': {
-                'gateways': [g['wg_ip'] for g in own],
-                'gateway': given['gateway'], 'dns': given['dns'], 'relay': bool(given.get('relay')), 'failover': bool(given.get('vps_failover')), 'backup_exits': given.get('backup_exits', []), 'via_vps': bool(given.get('internet_via_vps')), 'listen': given.get('listen', 0), 'allowed': ', '.join(given['allowed']),
-                'through': ', '.join(n for n in given['through'] if n not in (given['gateway'] + '/32', given['dns'] + '/32'))}, 'qr': {'side': side, 'path': drawn, 'longest': qr.LONGEST}}
+            'choices': [{'wg_ip': g['wg_ip'], 'label': g['label'] or g.get('machine', ''), 'needed': g['wg_ip'] in needed, 'taken': g in taken} for g in own], 'settings': settings_view, 'qr': {'side': side, 'path': drawn, 'longest': qr.LONGEST}}
 
 
 def stored(ip, key):

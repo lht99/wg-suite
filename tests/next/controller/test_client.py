@@ -192,7 +192,7 @@ class ClientTests(unittest.TestCase):
         shaken = {NAS: {'latest_handshake': 990}}
         say = lambda ip, dns, live=shaken, config=config: nas_client.internet(config, live, 1000, lambda address: ip, lambda server: dns)
         self.assertEqual(say(True, True), '')
-        self.assertIn('DNS 198.51.100.53 không trả lời', say(True, False))
+        self.assertIn('DNS chính và dự phòng không trả lời', say(True, False))
         self.assertIn('Đã bắt tay với PC (10.8.0.2)', say(False, False))
         self.assertIn('Chưa bắt tay', say(False, False, {}))
         self.assertEqual(say(False, False, config=dict(config, peers=config['peers'][:1])), '')  # The Internet does not go there.
