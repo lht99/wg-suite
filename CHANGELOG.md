@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 150
+
+- Controller có công tắc kênh beta riêng cho từng agent Windows; agent cũ/NAS không hiện công tắc.
+- Agent hiển thị DNS chính, DNS dự phòng, DNS đang dùng và lý do; Controller nhận trạng thái DNS đã xác thực.
+- Rollback về 149 dùng image `lht99/wg-suite:149`.
+
 ## beta150.1
 
 - Controller có công tắc kênh beta riêng cho từng agent Windows; agent cũ/NAS không hiện công tắc.

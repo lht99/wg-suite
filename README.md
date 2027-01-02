@@ -6,6 +6,8 @@ Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **age
 
 Beta150.1 bổ sung công tắc kênh beta theo từng agent Windows và hiển thị trạng thái DNS dự phòng; rollback về bản ổn định 149 bằng image `lht99/wg-suite:149`.
 
+Bản ổn định 150 giữ các tính năng này; rollback về 149 dùng image `lht99/wg-suite:149`.
+
 *Self-hosted WireGuard management: a controller on your VPS, agents on NAS and Windows. The interface is in Vietnamese.*
 
 > **Lưu ý:** toàn hệ thống dùng **IPv4**; chưa hỗ trợ IPv6. Vấn đề bảo mật xin xem [SECURITY.md](SECURITY.md).
