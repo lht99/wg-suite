@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta149.4
+
+- DNS dự phòng có đo thật, chuyển/hồi phục có hysteresis và trạng thái hiển thị.
+- Agent Windows được chọn kênh beta riêng; mặc định vẫn chỉ nhận stable.
+- Rollback về 148 dùng image `lht99/wg-suite:148`.
+
 ## beta149.3
 
 - DNS chính và dự phòng theo gateway đang dùng; QR/config ghi cả hai, client tự thử DNS dự phòng khi DNS chính không trả lời.
