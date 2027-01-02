@@ -1,5 +1,11 @@
 # Thay đổi
 
+## beta149.5
+
+- Bản vá ổn định hóa kiểm tra audit hệ thống sau thao tác đổi mật khẩu; chờ dữ liệu audit ghi xong thay vì đọc đua.
+- Giữ nguyên DNS dự phòng có trạng thái và kênh beta riêng theo beta149.4.
+- Rollback về 148 dùng image `lht99/wg-suite:148`.
+
 ## beta149.4
 
 - DNS dự phòng có đo thật, chuyển/hồi phục có hysteresis và trạng thái hiển thị.
