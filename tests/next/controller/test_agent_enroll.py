@@ -110,6 +110,16 @@ class EnrollTests(unittest.TestCase):
             enroll.decide(enroll.pending()[0]['id'], True, self.gateways)
         self.assertEqual(self.rows(), [('100.100.100.100', 'gateway', KEY)])
 
+    def test_pending_gateway_ip_is_revalidated_before_approval(self):
+        self.ask()
+        waiting, = enroll.pending()
+        con = sqlite3.connect(os.environ['WG_ENROLL_DB'])
+        con.execute("UPDATE enroll SET wg_ip=? WHERE id=?", ('100.100.100.0', waiting['id']))
+        con.commit(); con.close()
+        with self.assertRaisesRegex(ValueError, 'không thuộc dải VPN hợp lệ'):
+            enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
+        self.assertEqual(enroll.pending()[0]['id'], waiting['id'])
+
     def registry_schema(self):
         con = sqlite3.connect(self.gateways)
         con.executescript('''

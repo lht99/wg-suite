@@ -85,13 +85,13 @@ def _claim_nonce(key, now, error="replayed session request"):
 def _session_identity_current(ip, key, session=None):
     """A session is valid only while its gateway row still has the same key."""
     if session is not None and len(session) < 6:
-        return True  # Sessions created by pre-128 compatibility tests/agents.
+        return True  # Legacy test/agent sessions have no identity field; production sessions are six-tuples.
     try:
         con = db()
         try:
             table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateways'").fetchone()
             if not table:
-                return True  # Legacy in-memory test/restore database has no identity table yet.
+                return True  # Older restore databases predate the identity table; the next registration upgrades them.
             row = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (ip,)).fetchone()
         finally:
             con.close()
