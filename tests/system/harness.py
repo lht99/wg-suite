@@ -147,7 +147,7 @@ class Machine:
         self.now = True  # False for the version before this one.
         self.web = Browser(self.port)
 
-    def start(self):
+    def start(self, _retried=False):
         self.web.front = self.now and (self.windows or self.environment.get('WG_MODE') == 'agent')
         self.web.controller = self.now and self.environment.get('WG_MODE') == 'controller'
         if self.web.controller:
@@ -169,10 +169,10 @@ class Machine:
         # retry once with a newly reserved port instead of reporting a false
         # product failure.
         time.sleep(0.15)
-        if self.process.poll() is not None:
+        if self.process.poll() is not None and not _retried:
             self.port = free_port()
             self.web.port = self.port
-            return self.start()
+            return self.start(True)
         return self
 
     def stop(self):
