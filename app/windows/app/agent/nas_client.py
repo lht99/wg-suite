@@ -224,6 +224,7 @@ class Client(threading.Thread):
         self.using = ''  # The configuration that runs now, as the Controller calls it.
         self.version = ''  # Of the last answer.
         self.controller_version = ''  # The Controller's own software version, for the update check.
+        self.update_channel = 'stable'
         self.link_activity = Bidirectional()
         self.endpoint_rx, self.pending_endpoints = RxActivity(), False
         self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
@@ -405,6 +406,7 @@ class Client(threading.Thread):
                 if line:
                     self.log(line)
             self.controller_version = str(answer.get('controller_version') or '')[:16] if tunnel else ''
+            self.update_channel = answer.get('update_channel') if answer.get('update_channel') in ('beta', 'stable') else 'stable'
             self.take(answer)
             self.version = str(answer.get('version') or '')[:64] if tunnel else ''
 
@@ -782,7 +784,7 @@ class Client(threading.Thread):
         exit_label = (exit_peer['label'] or exit_peer['wg_ip']) if exit_peer else 'VPS' if exit_name else ''
         return {'sync': sync_state.snapshot(wg_tunnel.public_key(data['private'])), 'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'exit_name': exit_label, 'exit_ms': getattr(self, 'exit_ms', None), 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
                 'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'dns_fallback': data['config'].get('dns_fallback', ''), 'dns_active': self.dns_active, 'dns_status': self.dns_status, 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
-                'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'controller_version': self.controller_version,
+                'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'update_channel': self.update_channel, 'controller_version': self.controller_version,
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
                            'link': peer_state(p), 'connected': peer_state(p)['connected'],
                            'rx': live.get(p['public_key'], {}).get('transfer_rx', 0), 'tx': live.get(p['public_key'], {}).get('transfer_tx', 0)}

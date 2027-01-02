@@ -240,8 +240,10 @@ def agent_register(req):
                 session_secret_value = pairing_crypto.session_dh(
                     eph_private, agent_eph, agent_eph, controller_eph, token, own_key)
             _SESSIONS[token] = (own_ip, own_key, expires, session_secret_value, secret, True)  # [4]: long-term key; [5] binds identity checks.
+            import settings
+            beta = own_ip in (settings.read('settings.json') or {}).get('beta_agents', [])
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
-                      "session_id": token, "session_expires": expires, "controller_version": sync_version(req.get('agent_version')), "enc": True,
+                      "session_id": token, "session_expires": expires, "controller_version": sync_version(req.get('agent_version'), beta=beta), "update_channel": 'beta' if beta else 'stable', "enc": True,
                       "frame": True,  # 128: this Controller understands the binary length-framed envelope; a 127 reply omits it.
                       "controller_wg_ip": _controller_wg_ip()}
             if controller_eph is not None:

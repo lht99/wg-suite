@@ -40,6 +40,7 @@ class VersionTests(unittest.TestCase):
             self.assertEqual(version.sync_version('beta138.2-win'), 'beta138.3')
             for installed in ('137-win', 'beta138.2', None, {'invalid': True}):
                 self.assertEqual(version.sync_version(installed), version.BETA_BASE)
+            self.assertEqual(version.sync_version('147-win', beta=True), 'beta138.3')
         with patch.object(version, 'VERSION', '138'):
             self.assertEqual(version.sync_version('137-win'), '138')
             self.assertEqual(version.sync_version('beta138.3-win'), '138')

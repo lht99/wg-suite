@@ -783,6 +783,22 @@ def set_agent_otp(form):
     return agent_password.pages(config())
 
 
+def set_update_channel(form):
+    """Opt a Windows agent into prerelease updates without changing stable agents."""
+    ip = str(form.get('wg_ip') or '').strip()
+    if ip not in [g['wg_ip'] for g in peer_issue.gateways(config())]:
+        raise Invalid('Không tìm thấy agent này.')
+    channel = str(form.get('channel') or 'stable')
+    if channel not in ('stable', 'beta'):
+        raise Invalid('Kênh cập nhật không hợp lệ.')
+    data = settings.read('settings.json') or {}
+    agents = set(data.get('beta_agents', []))
+    (agents.add(ip) if channel == 'beta' else agents.discard(ip))
+    settings.write('settings.json', dict(data, beta_agents=sorted(agents)))
+    web_action('Đã đặt kênh cập nhật %s cho agent %s' % (channel, ip))
+    return {'wg_ip': ip, 'update_channel': channel}
+
+
 def restore_agent(form):
     gateway = agent_backup.send_back(config(), form.get('id'))
     audit('web_action', gateway['wg_ip'], {'text': 'Đã gửi bản sao lưu cài đặt về agent %s' % (gateway['label'] or gateway['wg_ip'])})
@@ -1465,7 +1481,7 @@ INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
-                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
+                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/update-channel': set_update_channel, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
 
 
 @functools.lru_cache(None)  # The files of an image do not change while it runs.

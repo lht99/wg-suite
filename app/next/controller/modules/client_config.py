@@ -85,7 +85,12 @@ def described(public, agent_version=None, discover=False):
         c = answer['config']
         answer['shape'] = hashlib.sha256(json.dumps([c['address'], c['dns'], [[p['wg_ip'], p['allowed_ips']] for p in c['peers']]], sort_keys=True).encode()).hexdigest()[:32]
     answer['version'] = hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:32]
-    answer['controller_version'] = sync_version(agent_version)
+    settings_data = settings.read('settings.json') or {}
+    with closing(db_readonly()) as con:
+        row = next((r for r in peer_issue.rows(con) if r['public_key'] == public), None)
+    beta = bool(row and row['wg_ip'] in settings_data.get('beta_agents', []))
+    answer['controller_version'] = sync_version(agent_version, beta=beta)
+    answer['update_channel'] = 'beta' if beta else 'stable'
     return answer
 
 
