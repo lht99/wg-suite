@@ -34,6 +34,7 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
         '<a class="%s" href="%s">%s</a>' % ('active' if current else '', escape(port, quote=True), escape(name))
         for name, port, current in siblings) + '</nav>')
     paths = json.dumps({key: nas_web.url(path) for key, (_, path) in tabs.items()})
+    browser_root = json.dumps(nas_web.url('/?tab='))
     return ('''<!doctype html><html lang="vi"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>NAS Agent</title>
     <style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1220;color:#e4eaf4;font:15px system-ui}
@@ -53,13 +54,13 @@ def render(query, install_enabled=False, interface='wg5', database=False, siblin
     function mark(key){links.forEach(a=>{a.classList.toggle('active',a.dataset.tab===key);
       if(a.dataset.tab===key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')})}
     function go(key,push){if(!paths[key])key='dashboard';mark(key);frame.src=paths[key];
-      if(push)history.pushState({tab:key},'', ''' + nas_web.url('/') + '''?tab='+key)}
+      if(push)history.pushState({tab:key},'', ''' + browser_root + '''+key)}
     links.forEach(a=>a.addEventListener('click',e=>{if(e.ctrlKey||e.metaKey||e.shiftKey)return;
       e.preventDefault();go(a.dataset.tab,true)}));
     addEventListener('popstate',()=>go(new URLSearchParams(location.search).get('tab')||'dashboard',false));
     frame.addEventListener('load',()=>{try{const u=new URL(frame.contentWindow.location.href);
       if(u.origin!==location.origin)return;
       const key=Object.keys(paths).find(k=>new URL(paths[k],location.origin).pathname===u.pathname);
-      if(key){mark(key);history.replaceState({tab:key},'', ''' + nas_web.url('/') + '''?tab='+key)}
+      if(key){mark(key);history.replaceState({tab:key},'', ''' + browser_root + '''+key)}
     }catch(e){}});
     </script></body></html>''').encode()

@@ -620,7 +620,7 @@ async function joined() {
     if (own) info.append(...(own.keepalive == null ? [] : [el("small", `Keepalive ${own.keepalive} giây${own.vps ? " · gọi VPS tại " + own.vps : ""}`)]), el("small", [`OTP ${own.otp ? "đang bật" : "đang tắt"}`, own.rdp && "cho phép RDP", own.password_at && `đổi mật khẩu ${new Date(own.password_at * 1000).toLocaleDateString("vi")}`].filter(Boolean).join(" · ")));
     const ddns = hosts[g.wg_ip], place = el("button", ddns ? "Sửa DDNS" : "Đặt DDNS");
     if (ddns) info.append(el("small", `DDNS ${ddns.host}${ddns.port ? ":" + ddns.port : ""}`));
-    if (own?.lan?.length) info.append(el("small", `Trong mạng nhà: ${own.lan.map(a => a.split("/controller/")[0]).join(", ")}`));
+    if (own?.lan?.length) info.append(el("small", `Trong mạng nhà: ${own.lan.join(", ")}`));
     place.onclick = () => { const next = prompt(`Tên DDNS cho ${label || g.wg_ip}, ví dụ nha.duckdns.org hoặc nha.duckdns.org:51820\n\nQR và file config sẽ ghi tên này, nên nhà đổi IP không phải quét lại. Không cần chuyển tiếp port.\n\nĐể trống để bỏ. Thiết bị đang dùng QR cũ phải quét lại một lần.`, ddns ? ddns.host + (ddns.port ? ":" + ddns.port : "") : ""); if (next !== null) busy(place, "Đang tra…", async () => { const h = (await call("gateway-host", {wg_ip: g.wg_ip, host: next.trim()})).host; await joined(); done(h ? "Đã lưu DDNS. QR và file config cho điện thoại từ giờ ghi tên này; thiết bị đang dùng QR cũ phải quét lại một lần." : "Đã bỏ DDNS."); }); };
     const moving = addresses[g.wg_ip], ip = el("button", "Đổi IP"); ip.hidden = !moving;
     if (moving) {
