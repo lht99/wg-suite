@@ -27,7 +27,9 @@ globalThis.WGTraffic = (() => {
   const when = t => new Date(t * 1000).toLocaleString("vi-VN");
   async function call(path, body) {
     const r = await fetch("/api/suite" + path, body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
+    let data; try { data = await r.json(); } catch { throw new Error(`Phản hồi không hợp lệ (${r.status})`); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error(`Phản hồi không hợp lệ (${r.status})`);
+    if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
   }
   function button(text, busy, cls, action) {
     const b = el("button", text, cls);

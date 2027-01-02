@@ -718,7 +718,9 @@ let twins = [];  // Addresses whose configuration seems to be used by two comput
 let opened = new Set(), managed = new Set(), gone = [], versions = new Map();  // Managed: a computer that keeps its own configuration. Versions: client-only machines' reported agent version.
 async function vps(path, body) {
   const r = await fetch("/controller/api/" + path, body ? {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
-  const data = await r.json(); if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
+  let data; try { data = await r.json(); } catch { throw new Error(`Phản hồi không hợp lệ (${r.status})`); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error(`Phản hồi không hợp lệ (${r.status})`);
+  if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
 }
 async function changeAddress(p) {
   const gateway = ["gateway", "dual"].includes(p.role), name = p.label || p.wg_ip;

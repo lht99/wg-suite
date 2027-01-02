@@ -199,15 +199,19 @@ def watch_disconnect(downstream, upstream, done):
 
 def forward(handler, port, path, body=None):
     """Stream a response, including SSE and binary files, without buffering it."""
+    def fail(status, message):
+        if path.partition('?')[0].startswith('/api/') and hasattr(handler, 'reply'):
+            return handler.reply(status, {'error': message})
+        return handler.send_error(status, message)
     if handler.headers.get('Transfer-Encoding'):
-        return handler.send_error(400)
+        return fail(400, 'Yêu cầu truyền dữ liệu không hợp lệ.')
     length = handler.headers.get('Content-Length', '0')
     if not length.isdigit() or int(length) > 2 * 1024 * 1024:
-        return handler.send_error(413)
+        return fail(413, 'Dữ liệu gửi lên quá lớn.')
     if body is None and int(length):
         body = handler.rfile.read(int(length))
         if len(body) != int(length):
-            return handler.send_error(400)
+            return fail(400, 'Dữ liệu gửi lên không đầy đủ.')
     blocked = HOP | {'host', 'content-length', 'authorization', 'forwarded', 'x-forwarded-for',
                      'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-user', 'x-remote-user'} | {
         x.strip().lower() for x in handler.headers.get('Connection', '').split(',')}
@@ -240,7 +244,7 @@ def forward(handler, port, path, body=None):
                 handler.wfile.flush()
     except (OSError, http.client.HTTPException):
         if not sent:
-            handler.send_error(502, 'Interface unavailable')
+            fail(502, 'Interface chưa sẵn sàng hoặc không phản hồi.')
     finally:
         done.set()
         if reply is not None:

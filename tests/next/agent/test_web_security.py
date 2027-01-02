@@ -130,6 +130,30 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(web.scheme(handler), 'http')
         self.assertFalse(web.origin_allowed(handler))
 
+    def test_untrusted_origin_api_is_json_with_proxy_guidance(self):
+        body = json.dumps({'username': 'admin', 'password': 'test-password-123'})
+        status, headers, raw = self.request(
+            'POST', '/agent/api/login',
+            {'Host': 'admin.example.test', 'Origin': 'https://admin.example.test',
+             'X-Forwarded-Proto': 'https', 'X-Setup': '1'}, body,
+            port=self.front)
+        self.assertEqual(status, 200)  # loopback is trusted in this harness
+        self.assertIn('; Secure', headers.get('Set-Cookie'))
+        with patch.dict(os.environ, {'NAS_WEB_TRUSTED_PROXIES': '192.0.2.2/32'}):
+            status, headers, raw = self.request(
+                'POST', '/agent/api/login',
+                {'Host': 'admin.example.test', 'Origin': 'https://admin.example.test',
+                 'X-Forwarded-Proto': 'https', 'X-Setup': '1'}, body,
+                port=self.front)
+        self.assertEqual(status, 403)
+        self.assertIn('WEB_TRUSTED_PROXIES', json.loads(raw)['error'])
+
+    def test_missing_interface_api_is_json(self):
+        status, headers, raw = self.request('GET', '/agent/i/missing/api/v1/flow')
+        self.assertEqual(status, 404)
+        self.assertEqual(headers.get_content_type(), 'application/json')
+        self.assertIn('interface', json.loads(raw)['error'].lower())
+
     def test_legacy_opt_in_and_opaque_relay(self):
         manager.legacy_start('wg0', 12345)
         self.assertFalse(manager.LEGACY)

@@ -1,5 +1,22 @@
 # Thay đổi
 
+## beta147.3
+
+- Tăng thời gian chờ thay file trạng thái trên Windows để tránh lỗi `PermissionError` ngẫu nhiên khi chuyển Controller/VPS.
+- Beta thay thế `beta147.2`, quay lui về bản chính thức 146.
+
+## beta147.2
+
+- Sửa harness tương thích để agent/controller bản 146 dùng đúng tiền tố `/agent` và `/controller` trong kịch bản one-port; bản cũ hơn vẫn giữ đường dẫn cũ.
+- Beta thay thế `beta147.1`, quay lui về bản chính thức 146.
+
+## beta147.1
+
+- Sửa Safari qua Cloudflare: lỗi Origin/API và phản hồi HTML bất ngờ trả JSON tiếng Việt; guide, giao diện cài đặt và API interface con xử lý lỗi an toàn. Tải backup và gói Windows vẫn đọc file nhị phân đúng cách.
+- Duyệt lại gateway có interface sẵn: Controller tự bảo đảm peer và `issued_peers`, dùng đúng interface, không ghi đè peer xung đột; `grant_all` tôn trọng denial và assignment disabled.
+- Beta cần Tuấn kiểm tra máy thật: Safari qua Cloudflare Tunnel, tải backup/gói Windows, duyệt agent có interface sẵn và khởi động lại interface/container.
+- Quay lui về bản chính thức 146 bằng image `lht99/wg-suite:146` và bộ cài Windows 146.
+
 ## 146
 
 - Gom web agent qua một cổng với `/agent/`, `/agent/i/<interface>/` và `/guide`.

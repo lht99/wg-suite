@@ -226,16 +226,28 @@ class Phone:
 
 
 class System:
+    @staticmethod
+    def _one_port_source(source, windows):
+        """Versions 146+ route agent/controller pages through their shared prefix."""
+        path = Path(source) / ('windows/app/version.py' if windows else 'app/common/version.py')
+        try:
+            version = re.search(r"^VERSION = '([^']+)'", path.read_text(encoding='utf-8'), re.M)[1]
+            return int(re.match(r'(?:beta)?(\d+)', version)[1]) >= 146
+        except (OSError, AttributeError, IndexError, TypeError, ValueError):
+            return source == REPO
+
     def __init__(self, folder, windows=False, controller=REPO, agent=REPO):
         self.folder, self.windows, self.agent_source, self.machines = Path(folder), windows, Path(agent), []
         self.controller_source = Path(controller)
+        self.agent_one_port = self._one_port_source(self.agent_source, windows)
+        self.controller_one_port = self._one_port_source(self.controller_source, False)
         self.started = time.time()
         self.controller = self.add('vps', Path(controller) / 'app/launch.py', WG_SUITE_STATE=str(self.folder / 'vps'), WG_MODE='controller', WEB_PORT='PORT_OF_PAGE', WEB_BIND='127.0.0.1')
         self.vps, self.sync = self.controller.web, free_port()
 
     def add(self, name, program, windows=False, **environment):
         machine = Machine(self.folder, name, program, windows, **environment)
-        machine.now = self.agent_source == REPO if name != 'vps' else self.controller_source == REPO
+        machine.now = self.agent_one_port if name != 'vps' else self.controller_one_port
         self.machines.append(machine)
         return machine
 

@@ -534,6 +534,15 @@ def wizard_login():
 
 def serve():
     accept = wizard_login() if INSTALLED_BY_WIZARD else legacy_login()
+    def api_error(handler, status, message):
+        if handler.path.partition('?')[0].startswith('/api/'):
+            body = json.dumps({'error': message}, ensure_ascii=False).encode()
+            handler.send_response(status)
+            handler.send_header('Content-Type', 'application/json; charset=utf-8')
+            handler.send_header('Content-Length', str(len(body)))
+            handler.end_headers()
+            return handler.wfile.write(body)
+        return handler.send_error(status, message)
     class Handler(BaseHTTPRequestHandler):
         timeout = 20
         def do_POST(self):
@@ -582,7 +591,7 @@ def serve():
                     INSTALLED_BY_WIZARD, siblings()))
             if path == "/api/v1/flow":
                 name = parse_qs(self.path.partition("?")[2]).get("interface", [agent.cfg["interface"]])[0]
-                return flow.stream(self, lambda: flow.transfer(name)) if name in nas_interfaces.READER.interfaces() else self.send_error(404)
+                return flow.stream(self, lambda: flow.transfer(name)) if name in nas_interfaces.READER.interfaces() else api_error(self, 404, 'Không tìm thấy interface.')
             if path == "/api/v1/gateway/check":
                 return nas_gateway_check.handle(self, agent.cfg, STATE)
             if path in ("/interfaces", "/api/v1/interfaces", "/api/v1/peers", "/console/peers"):
@@ -617,7 +626,7 @@ def serve():
                 return nas_agent_api.get(self, expected, console_snapshot, PAUSE_FILE.exists, MODE)
             if path == "/dashboard":  # Merged into the overview; keep old bookmarks working.
                 return console_send(self, 303, location="/")
-            self.send_error(404)
+            api_error(self, 404, 'Không tìm thấy đường dẫn.')
     server = suite.WebServer((os.environ.get("NAS_WEB_BIND", "127.0.0.1"),
                                   int(os.environ.get("NAS_WEB_PORT", "44344"))), Handler)
     import nas_web

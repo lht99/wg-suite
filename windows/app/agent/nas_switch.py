@@ -131,7 +131,7 @@ function show(v){state=v.state;$('moveText').textContent=(text[state]||(()=>'Đa
 $('commit').hidden=state!=='confirm';$('stop').hidden=!['pending','confirm'].includes(state);$('revert').hidden=!v.previous||!['idle','failed'].includes(state);
 $('revert').textContent='Quay lại '+v.previous;$('ask').disabled=['approved','checking','switching'].includes(state)}
 async function call(body){const r=await fetch('__WEB_BASE__/settings/controller',body?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify(body)}:{cache:'no-store'});
-const d=await r.json();if(!r.ok)throw new Error(d.error);show(d)}
+let d;try{d=await r.json()}catch{throw new Error(`Phản hồi không hợp lệ (${r.status})`)};if(!d||typeof d!=="object"||Array.isArray(d))throw new Error(`Phản hồi không hợp lệ (${r.status})`);if(!r.ok)throw new Error(d.error||"Lỗi "+r.status);show(d)}
 const act=body=>{$('ask').disabled=true;call(body).catch(e=>{$('ask').disabled=false;$('moveText').textContent=e.message})};
 $('move').onsubmit=e=>{e.preventDefault();$('moveText').textContent='Đang gửi…';act({action:'request',controller:$('newHost').value,port:$('newPort').value})};
 $('commit').onclick=()=>confirm('Chuyển Controller và gỡ các thiết bị đã nêu?')&&act({action:'commit'});
