@@ -206,19 +206,18 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wg_peer_registry'"
                 ).fetchone()
                 if has_registry:
-                    interface = interface or INTERFACE
+                    if not interface:
+                        raise ValueError('Thiếu interface Controller; không thể duyệt gateway an toàn.')
                     current = peer_issue.live(interface)
+                    desired = ipaddress.ip_network(row['wg_ip'] + '/32')
                     owner = next((key for key, nets in current.items()
                                   if any(ipaddress.ip_address(row['wg_ip']) in net for net in nets)), None)
                     if owner and owner != row['public_key']:
                         raise ValueError('IP này đã thuộc về máy khác trên interface Controller.')
-                    other_ip = next((ip for key, nets in current.items() if key == row['public_key']
-                                     for ip in [str(net.network_address) for net in nets if net.prefixlen == 32]
-                                     if ip != row['wg_ip']), None)
-                    if other_ip:
-                        raise ValueError('Public key này đã thuộc về IP khác trên interface Controller.')
-                    exact = row['public_key'] in current and any(
-                        ipaddress.ip_address(row['wg_ip']) in net for net in current[row['public_key']])
+                    own_nets = current.get(row['public_key'], [])
+                    if any(net != desired for net in own_nets):
+                        raise ValueError('Peer hiện có AllowedIPs không đúng /32; không tự thay đổi peer này.')
+                    exact = desired in own_nets
                     # Keep the adopted peer durable even when WireGuard already has it.
                     peer_issue.adopt(target, row['wg_ip'], row['public_key'], 'agent')
                     if not exact:
