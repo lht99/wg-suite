@@ -12,6 +12,16 @@ HERE = Path(__file__).resolve().parent
 LIMIT, KEPT = 5 * 1024 * 1024, 3
 
 
+def replace_log(source, target):
+    for attempt in range(500):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            if attempt == 499:
+                raise OSError('Không thể xoay nhật ký vì tiến trình khác vẫn khóa file sau 5 giây.')
+            time.sleep(0.01)
+
+
 class Log:
     """Text output into a file that never grows without end."""
     encoding = 'utf-8'
@@ -28,8 +38,8 @@ class Log:
                 for number in range(KEPT - 1, 0, -1):
                     old = self.path.with_suffix('.%d.log' % number)
                     if old.exists():
-                        os.replace(old, self.path.with_suffix('.%d.log' % (number + 1)))
-                os.replace(self.path, self.path.with_suffix('.1.log'))
+                        replace_log(old, self.path.with_suffix('.%d.log' % (number + 1)))
+                replace_log(self.path, self.path.with_suffix('.1.log'))
                 self.file = self.path.open('a', encoding='utf-8', buffering=1)
             self.file.write(text)
         return len(text)

@@ -21,6 +21,16 @@ MARK, HIDDEN = 'dpapi:', 1  # CRYPTPROTECT_UI_FORBIDDEN
 FOREIGN = 'Khóa này được mã hóa trên máy khác hoặc bằng tài khoản khác nên không dùng được ở đây. Hãy kết nối lại với Controller.'
 
 
+def replace_retry(source, target):
+    for attempt in range(500):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            if attempt == 499:
+                raise OSError('Không thể thay file vì tiến trình khác vẫn đang khóa file sau 5 giây.')
+            time.sleep(0.01)
+
+
 class Foreign(ValueError):
     pass
 
@@ -135,7 +145,7 @@ def write_file(path, content):
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(name, path)
+        replace_retry(name, path)
     except BaseException:
         os.unlink(name)
         raise

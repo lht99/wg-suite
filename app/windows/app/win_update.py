@@ -51,7 +51,7 @@ def stage(state, version, content):
 def note(state, name, data):
     temporary = folder(state) / '.note'
     temporary.write_text(json.dumps(data), encoding='utf-8')
-    os.replace(temporary, folder(state) / name)
+    suite.put_in_place(temporary, folder(state) / name)
 
 
 def failure(state, version):
