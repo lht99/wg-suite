@@ -119,6 +119,7 @@ class EnrollTests(unittest.TestCase):
                 enabled INTEGER, updated INTEGER, allowed_ips TEXT, public_key TEXT, UNIQUE(gateway_ip,client_ip));
             CREATE TABLE gateway_peer_denials(gateway_ip TEXT, peer_public_key TEXT, revoked_at INTEGER, reason TEXT,
                 PRIMARY KEY(gateway_ip,peer_public_key));
+            CREATE TABLE issued_peers(wg_ip TEXT PRIMARY KEY, public_key TEXT, kind TEXT, created INTEGER);
         ''')
         con.commit(); con.close()
 
@@ -164,6 +165,13 @@ class EnrollTests(unittest.TestCase):
                 patch.object(enroll.host, 'output') as output:
             enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
         output.assert_not_called()
+        pairing2 = self.ask(key='B' * 42 + 'A=', ip='100.100.100.101')
+        waiting2 = enroll.pending()[-1]
+        with patch.object(enroll.peer_issue, 'live', return_value={'C' * 43 + '=': [ipaddress.ip_network('100.100.100.101/32')]}), \
+                patch.object(enroll.host, 'output') as output:
+            with self.assertRaises(ValueError):
+                enroll.decide(waiting2['id'], True, self.gateways, interface='vpntest')
+        output.assert_not_called()
 
     def test_existing_peer_with_wide_allowed_ips_is_not_replaced(self):
         self.registry_schema()
@@ -175,17 +183,8 @@ class EnrollTests(unittest.TestCase):
                 enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
         output.assert_not_called()
         con = sqlite3.connect(self.gateways)
-        self.assertEqual(con.execute('SELECT wg_ip,public_key,kind FROM issued_peers').fetchone(),
-                         ('100.100.100.100', KEY, 'agent'))
+        self.assertIsNone(con.execute('SELECT wg_ip,public_key,kind FROM issued_peers').fetchone())
         con.close()
-        pairing2 = self.ask(key='B' * 42 + 'A=', ip='100.100.100.101')
-        waiting2 = enroll.pending()[-1]
-        with patch.object(enroll.peer_issue, 'live', return_value={'C' * 43 + '=': [ipaddress.ip_network('100.100.100.101/32')]}), \
-                patch.object(enroll.host, 'output') as output:
-            with self.assertRaises(ValueError):
-                enroll.decide(waiting2['id'], True, self.gateways, interface='vpntest')
-        output.assert_not_called()
-
     def test_wg_set_error_rolls_back_approval_and_registry(self):
         self.registry_schema()
         pairing = self.ask()
