@@ -77,7 +77,11 @@ def view(data):
         known = dict(con.execute('SELECT public_key,own FROM gateway_keys')) if 'gateway_keys' in tables(con) else {}
     machines = [{'wg_ip': g['wg_ip'], 'label': g['label'] or g['machine'] or 'Gateway', 'own': bool(known.get(g['public_key'])),
                  'old': 0 < version.number(g['version']) < SINCE} for g in peer_issue.gateways(data)]
-    return {'state': data.get('own_keys', ''), 'machines': machines, 'ready': all(m['own'] for m in machines)}
+    ready = all(m['own'] for m in machines)
+    state = data.get('own_keys', '')
+    return {'state': state, 'machines': machines, 'ready': ready,
+            'suggested': 'only' if ready and state == 'moving' else None,
+            'warning': 'Còn máy dùng khóa chung; chưa được chuyển sang only.' if not ready and state != 'only' else ''}
 
 
 def choose(data, wanted):

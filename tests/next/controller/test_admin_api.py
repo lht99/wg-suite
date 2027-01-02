@@ -18,6 +18,18 @@ spec.loader.exec_module(api)
 
 
 class StoreTests(unittest.TestCase):
+    def test_audit_export_redacts_secret_fields(self):
+        con = sqlite3.connect(self.db)
+        api.Store.audit(con, "test", self.gw, {"token": "hidden", "label": "before"},
+                        {"password": "hidden", "label": "after"})
+        con.commit()
+        con.close()
+        exported = json.loads(self.store.audit_export())
+        row = exported["audit"][0]
+        self.assertNotIn("token", row["before"])
+        self.assertNotIn("password", row["after"])
+        self.assertEqual(row["after"]["label"], "after")
+
     def test_agent_connections_report_observations(self):
         now = int(time.time())
         (self.db.parent / "controller-sync-status.json").write_text(json.dumps({

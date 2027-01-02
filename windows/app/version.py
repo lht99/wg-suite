@@ -2,8 +2,8 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-VERSION = '148-win'
-BETA_BASE = '147'
+VERSION = 'beta149.5-win'
+BETA_BASE = '148'
 
 
 def clean(value):
@@ -21,10 +21,10 @@ def prerelease(value):
     return bool(re.fullmatch(r'beta[0-9]+\.[0-9]+(?:-win)?', value or ''))
 
 
-def sync_version(agent_version=None):
+def sync_version(agent_version=None, beta=False):
     """Expose beta updates to Windows beta agents, which can install them."""
     agent = clean(agent_version)
-    if prerelease(VERSION) and not (prerelease(agent) and agent.endswith('-win')):
+    if prerelease(VERSION) and not beta and not (prerelease(agent) and agent.endswith('-win')):
         return BETA_BASE
     return VERSION
 

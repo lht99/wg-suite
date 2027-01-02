@@ -48,6 +48,8 @@ SESSION = secrets.token_urlsafe(32)  # Signs the cookies. New on every container
 LOCK = threading.RLock()
 REQUESTS = threading.Condition()
 POSTS_IN_FLIGHT = {}
+RATE_LOCK = threading.Lock()
+RATE = {}
 STOPPING = threading.Event()
 CHILDREN = {}
 LEGACY = {}
@@ -809,6 +811,17 @@ class Handler(BaseHTTPRequestHandler):
                 prefixed_tail.startswith('api/') or prefixed_tail.startswith('settings/')) or
                clean in ('/settings/controller', '/settings/routes') or
                clean.startswith('/settings/machine/'))
+        if self.command == 'POST' and api:
+            now = time.monotonic()
+            key = (nas_web.visitor(self), clean)
+            with RATE_LOCK:
+                hits = [stamp for stamp in RATE.get(key, ()) if stamp > now - 60]
+                if len(hits) >= 30:
+                    retry = max(1, int(hits[0] + 60 - now))
+                    self.reply(429, {'error': 'Quá nhiều yêu cầu. Hãy thử lại sau.'}, headers=[('Retry-After', str(retry))])
+                    return False
+                hits.append(now)
+                RATE[key] = hits
         if self.command not in ('GET', 'POST'):
             if api:
                 self.reply(405, {'error': 'Phương thức HTTP không được hỗ trợ.'}, headers=[('Allow', 'GET, POST')])
@@ -973,6 +986,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/two-factor':
                 return self.reply(200, two_factor(form, self.client_address[0]))
             if self.path == '/api/logout':
+                store.revoke_sessions()
                 return self.reply(200, {'ok': True}, headers=nas_web.session_headers(self, store.COOKIE))
             if self.path in suite.ACTIONS:
                 result = suite.ACTIONS[self.path](form)

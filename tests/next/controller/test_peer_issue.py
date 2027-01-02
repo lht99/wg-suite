@@ -59,7 +59,7 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(answer['wg_ip'], '10.8.0.3')  # .1 is the VPS, .2 belongs to WGDashboard.
         private = answer['config'].split('PrivateKey = ')[1].split('\n')[0]
         self.assertEqual(self.wg[public_key(private)], '10.8.0.3/32')
-        for line in ('Address = 10.8.0.3/32', 'DNS = 1.1.1.1', 'PublicKey = VPS', 'Endpoint = vpn.example:51820', 'AllowedIPs = 10.8.0.0/29'):
+        for line in ('Address = 10.8.0.3/32', 'DNS = 1.1.1.1, 8.8.8.8', 'PublicKey = VPS', 'Endpoint = vpn.example:51820', 'AllowedIPs = 10.8.0.0/29'):
             self.assertIn(line + '\n', answer['config'])
         self.assertGreater(answer['qr']['side'], 40)
         self.assertEqual(issue.listed()[0]['label'], 'Điện thoại')
@@ -80,7 +80,7 @@ class IssueTests(unittest.TestCase):
         self.assertIn('AllowedIPs = 10.8.0.0/29\n', vps)
         self.assertEqual(nas, 'PublicKey = NASKEY\nEndpoint = 203.0.113.9:40001\nAllowedIPs = 10.8.0.3/32, 0.0.0.0/0\nPersistentKeepalive = 2\n')
         self.assertIn('PersistentKeepalive = 25\n', vps)
-        self.assertIn('DNS = 1.1.1.1\n', answer['config'])
+        self.assertIn('DNS = 1.1.1.1, 8.8.8.8\n', answer['config'])
         self.assertGreater(answer['qr']['side'], 40)
         from modules import gateway_manager
         with patch.object(gateway_manager, 'db_readonly', lambda: sqlite3.connect(self.path)):
@@ -410,7 +410,7 @@ class IssueTests(unittest.TestCase):
             def one(dns, through, **more):
                 return allowed(issue.create(DATA, {'label': 'a', 'gateway': '10.8.0.3', 'gateways': ['10.8.0.3'], 'dns': dns, 'gateway_allowed': through, 'wg_ip': '10.8.0.5', **more}))[1]
             for dns, through, expected in (('198.51.100.12', '0.0.0.0/0', '0.0.0.0/0, 198.51.100.12/32'), ('198.51.100.12', '192.168.5.0/24', '192.168.5.0/24, 198.51.100.12/32'),
-                                           ('1.1.1.1', '0.0.0.0/0', '0.0.0.0/0'), ('1.1.1.1', '192.168.5.0/24', '192.168.5.0/24, 1.1.1.1/32'), ('10.8.0.1', '0.0.0.0/0', '0.0.0.0/0')):
+                                           ('1.1.1.1', '0.0.0.0/0', '0.0.0.0/0'), ('1.1.1.1', '192.168.5.0/24', '192.168.5.0/24, 1.1.1.1/32, 8.8.8.8/32'), ('10.8.0.1', '0.0.0.0/0', '0.0.0.0/0')):
                 self.assertEqual(one(dns, through), '10.8.0.3/32, ' + expected)
                 peer = issue.listed()[0]
                 peer_removal.delete('wg0', peer['wg_ip'], peer['public_key'])

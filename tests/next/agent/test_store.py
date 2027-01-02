@@ -114,6 +114,14 @@ class StoreTests(unittest.TestCase):
             save('another-456')
             self.assertFalse(store.session_ok(cookie, 'secret'))
 
+    def test_logout_epoch_revokes_a_copied_cookie(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(store, 'ROOT', Path(tmp)):
+            store.manager_path().write_text(json.dumps({'version': 1, 'auth': store.hash_login('admin', 'matkhau-123'), 'instances': [], 'session_epoch': 0}))
+            cookie = store.COOKIE + '=' + store.new_session('secret')
+            self.assertTrue(store.session_ok(cookie, 'secret'))
+            store.revoke_sessions()
+            self.assertFalse(store.session_ok(cookie, 'secret'))
+
 
 class StartTests(unittest.TestCase):
     def test_target(self):

@@ -119,8 +119,23 @@ def sign_in(auth, username, password, source, named=False, given=None, ask_code=
 
 
 def account():
-    """Differs after every change of the password, also when reset_password.py made it from outside."""
-    return ((read('settings.json') or {}).get('auth') or {}).get('hash', '')
+    """The password hash and server epoch bind every browser session."""
+    data = read('settings.json') or {}
+    return '%s:%s' % (((data.get('auth') or {}).get('hash', '')), data.get('session_epoch', 0))
+
+
+def revoke_sessions(cookie=''):
+    """Invalidate copied cookies while preserving the request being completed."""
+    data = read('settings.json')
+    if not isinstance(data, dict):
+        return
+    write('settings.json', dict(data, session_epoch=int(data.get('session_epoch', 0)) + 1))
+    token = _token(cookie)
+    if token:
+        with _LOCK:
+            if token in _SESSIONS:
+                end, _ = _SESSIONS[token]
+                _SESSIONS[token] = (end, account())
 
 
 def open_session():

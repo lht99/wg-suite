@@ -57,6 +57,17 @@ def trusted_proxy(address):
     return False
 
 
+def visitor(handler):
+    """Use a proxy-provided client address only from the configured proxy."""
+    source = handler.client_address[0]
+    if trusted_proxy(source):
+        try:
+            return str(ipaddress.ip_address(handler.headers.get('Cf-Connecting-Ip', '')))
+        except ValueError:
+            pass
+    return source
+
+
 def scheme(handler):
     if isinstance(handler.connection, ssl.SSLSocket):
         return 'https'

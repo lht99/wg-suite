@@ -245,6 +245,24 @@ Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compo
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 
+### Beta149.4
+
+Hiển thị DNS đang dùng và cho phép chọn kênh beta riêng cho từng agent Windows; mặc định không tự nhận beta. Rollback về 148 bằng image `lht99/wg-suite:148`.
+
+### Beta149.3
+
+Client có DNS chính và DNS dự phòng theo gateway; cấu hình cũ chỉ có một DNS vẫn tương thích. Rollback về 148 bằng image `lht99/wg-suite:148`.
+
+### Beta149.2
+
+Bản beta này sửa việc xoay phiên 2FA không làm gián đoạn thao tác đang thực hiện. Rollback về 148 bằng image `lht99/wg-suite:148`.
+
+### Beta149.1
+
+Beta bổ sung thu hồi session bằng epoch, rate-limit web theo visitor/endpoint,
+audit export JSON/CSV đã lọc dữ liệu nhạy cảm và ký digest image trong workflow.
+Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:148`.
+
 ## Giấy phép
 
 [MIT](LICENSE). WireGuard là nhãn hiệu đã đăng ký của Jason A. Donenfeld; dự án này không liên kết với dự án WireGuard.

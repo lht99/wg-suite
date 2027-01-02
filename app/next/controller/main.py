@@ -745,7 +745,7 @@ def backup_now(form):
 PENDING = {}  # The secret that is shown now, until a code proves that the phone has it.
 
 
-def two_factor(form, source, named):
+def two_factor(form, source, named, cookie=''):
     """start: show a new secret; on: use it; off: password and code."""
     action = form.get('action')
     with LOCK:
@@ -764,9 +764,11 @@ def two_factor(form, source, named):
             settings.confirm(PENDING['secret'], form.get('code'))
             settings.write('settings.json', dict(data, auth=dict(auth, totp=PENDING['secret'])))
             PENDING.clear()
+            settings.revoke_sessions(cookie)
         elif action == 'off':
             settings.sign_in(auth, auth['username'], str(form.get('password') or ''), source, named, form.get('code'))
             settings.write('settings.json', dict(data, auth={k: v for k, v in auth.items() if k != 'totp'}))
+            settings.revoke_sessions(cookie)
         else:
             raise Invalid('Yêu cầu không hợp lệ.')
     web_action('Đã %s đăng nhập hai lớp' % ('bật' if action == 'on' else 'tắt'))
@@ -779,6 +781,22 @@ def set_agent_otp(form):
         settings.write('settings.json', changed)
     web_action(line)
     return agent_password.pages(config())
+
+
+def set_update_channel(form):
+    """Opt a Windows agent into prerelease updates without changing stable agents."""
+    ip = str(form.get('wg_ip') or '').strip()
+    if ip not in [g['wg_ip'] for g in peer_issue.gateways(config())]:
+        raise Invalid('Không tìm thấy agent này.')
+    channel = str(form.get('channel') or 'stable')
+    if channel not in ('stable', 'beta'):
+        raise Invalid('Kênh cập nhật không hợp lệ.')
+    data = settings.read('settings.json') or {}
+    agents = set(data.get('beta_agents', []))
+    (agents.add(ip) if channel == 'beta' else agents.discard(ip))
+    settings.write('settings.json', dict(data, beta_agents=sorted(agents)))
+    web_action('Đã đặt kênh cập nhật %s cho agent %s' % (channel, ip))
+    return {'wg_ip': ip, 'update_channel': channel}
 
 
 def restore_agent(form):
@@ -1357,7 +1375,7 @@ def create_account(form, domain=''):
             raise Invalid('Mã không đúng. Lấy mã mới nhất trong log của container.')
         auth = settings.new_login(str(form.get('username', '')).strip(), str(form.get('password') or ''))
         # Whoever knows the code from the log opened this domain on purpose, so it stays allowed.
-        settings.write('settings.json', {'version': 1, 'auth': auth, 'trusted': [domain] if domain else []})
+        settings.write('settings.json', {'version': 1, 'auth': auth, 'trusted': [domain] if domain else [], 'session_epoch': 0})
         if domain:
             TRUSTED.add(domain)
 
@@ -1463,7 +1481,7 @@ INSTALLED_POSTS = {'/api/stop-managing': stop_managing, '/api/move-leave': move_
                    '/api/create-peer': create_peer, '/api/delete-peer': delete_peer,
                    '/api/peer-config': open_config, '/api/change-peer': change_peer, '/api/pause-peer': pause_peer, '/api/default-gateway': set_default_gateway, '/api/name-machine': name_machine, '/api/gateway-port': set_gateway_port, '/api/gateway-address': set_gateway_address, '/api/gateway-host': set_gateway_host, '/api/change-address': change_address,
                    '/api/interface-port': interface_port, '/api/interface-restart': interface_restart, '/api/interface-relay': interface_relay, '/api/clean-peers': clean_peers,
-                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
+                   '/api/log-days': set_log_days, '/api/daily-backup': set_daily_backup, '/api/backup-now': backup_now, '/api/wake': wake_machine, '/api/agent-password': reset_agent, '/api/agent-otp': set_agent_otp, '/api/update-channel': set_update_channel, '/api/agent-restore': restore_agent, '/api/device-limit': limit_device, '/api/diagnose': look_closer}
 
 
 @functools.lru_cache(None)  # The files of an image do not change while it runs.
@@ -1705,6 +1723,16 @@ class Handler(admin_api.Handler):
     def web_request(self):
         raw = self.path
         path, sep, query = raw.partition('?')
+        if self.command == 'POST' and path.startswith('/api/'):
+            key = (self.client_address[0], path)
+            now = time.monotonic()
+            bucket = getattr(self.server, '_web_rate', {})
+            hits = [stamp for stamp in bucket.get(key, ()) if stamp > now - 60]
+            if len(hits) >= 30:
+                retry = max(1, int(hits[0] + 60 - now))
+                return self.send(429, {'error': 'Quá nhiều yêu cầu. Hãy thử lại sau.'}, headers=[('Retry-After', str(retry))])
+            bucket[key] = hits + [now]
+            self.server._web_rate = bucket
         if path.startswith('/agent') or path.startswith('/controller/') and path[12:].startswith('/'):
             return self.send(404, {'error': 'Không tìm thấy'})
         if path == '/controller' or path == '/':
@@ -1800,7 +1828,7 @@ class Handler(admin_api.Handler):
             web_action('Đã đổi mật khẩu trang quản trị')
             return self.send(200, {'ok': True}, headers=[self.new_cookie()])
         if path == '/api/two-factor' and step == 'done':
-            return self.send(200, two_factor(form, self.visitor(), self.visitor() != self.client_address[0]))
+            return self.send(200, two_factor(form, self.visitor(), self.visitor() != self.client_address[0], self.cookies()))
         if path == '/api/backup-file' and step == 'done':
             content = daily_backup.sealed(form.get('name'), str(form.get('password') or ''))
             audit('backup_made', config()['address'], {'source': self.visitor()})

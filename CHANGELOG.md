@@ -1,5 +1,36 @@
 # Thay đổi
 
+## beta149.5
+
+- Bản vá ổn định hóa kiểm tra audit hệ thống sau thao tác đổi mật khẩu; chờ dữ liệu audit ghi xong thay vì đọc đua.
+- Giữ nguyên DNS dự phòng có trạng thái và kênh beta riêng theo beta149.4.
+- Rollback về 148 dùng image `lht99/wg-suite:148`.
+
+## beta149.4
+
+- DNS dự phòng có đo thật, chuyển/hồi phục có hysteresis và trạng thái hiển thị.
+- Agent Windows được chọn kênh beta riêng; mặc định vẫn chỉ nhận stable.
+- Rollback về 148 dùng image `lht99/wg-suite:148`.
+
+## beta149.3
+
+- DNS chính và dự phòng theo gateway đang dùng; QR/config ghi cả hai, client tự thử DNS dự phòng khi DNS chính không trả lời.
+- Dữ liệu DNS cũ một địa chỉ vẫn đọc được; rollback về 148 dùng image `lht99/wg-suite:148`.
+
+## beta149.2
+
+- Bản vá duy trì phiên hiện tại khi xoay epoch 2FA; các phiên sao chép vẫn bị thu hồi.
+- Rollback về 148: dùng image `lht99/wg-suite:148`.
+
+## beta149.1
+
+- Thu hồi session agent/Controller bằng `session_epoch` khi logout, đổi mật khẩu hoặc đổi 2FA.
+- Rate-limit web theo visitor và endpoint, trả JSON `429` kèm `Retry-After`.
+- Audit export JSON/CSV lọc khóa, token, mật khẩu và mã nhạy cảm.
+- Workflow ký digest image bằng cosign và phát hành checksum gói nguồn.
+- `own_keys` cảnh báo khi còn máy dùng khóa chung và gợi ý chuyển `only` khi fleet sẵn sàng.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về bản chính thức 148.
+
 ## 147
 
 - Sửa Safari qua Cloudflare: API trả JSON tiếng Việt khi bị chặn hoặc lỗi, guide và giao diện cài đặt xử lý phản hồi bất ngờ; tải backup/gói Windows nhị phân đúng cách.
