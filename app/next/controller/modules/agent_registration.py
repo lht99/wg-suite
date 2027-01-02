@@ -82,12 +82,29 @@ def _claim_nonce(key, now, error="replayed session request"):
         _SEEN[key] = now + 120
 
 
+def _session_identity_current(ip, key):
+    """A session is valid only while its gateway row still has the same key."""
+    try:
+        con = db()
+        try:
+            row = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (ip,)).fetchone()
+        finally:
+            con.close()
+        # Some legacy test/restore paths create an in-memory session before the
+        # gateway row is materialized. Once a row exists, a changed key always
+        # invalidates the old session; absence alone is not treated as a key change.
+        return row is None or hmac.compare_digest(str(row[0]), str(key))
+    except sqlite3.Error:
+        return False
+
+
 def session_of(req, purpose):
     """The session key of a correctly signed, fresh request, or None."""
     token, gateway = req.get('session_id'), req.get('gateway_ip')
     session, now = _SESSIONS.get(token) if isinstance(token, str) else None, int(time.time())
     secret = session_secret(token) if session else ''
-    if len(secret) < 32 or not session or session[0] != gateway or session[2] <= now:
+    if (len(secret) < 32 or not session or session[0] != gateway or session[2] <= now or
+            not _session_identity_current(gateway, session[1])):
         return None
     signature, stamp, nonce = req.get('signature'), req.get('timestamp'), req.get('nonce')
     key = session_key(secret, token)
@@ -315,7 +332,8 @@ def _agent_export(req, command, version):
     if not isinstance(token, str) or not isinstance(ip, str):
         return {"status": "error", "message": "missing session"}
     session = _SESSIONS.get(token)
-    if session is None or session[0] != ip or session[2] <= int(time.time()):
+    if (session is None or session[0] != ip or session[2] <= int(time.time()) or
+            not _session_identity_current(ip, session[1])):
         _SESSIONS.pop(token, None)
         return {"status": "error", "message": "session expired or invalid"}
     try:
