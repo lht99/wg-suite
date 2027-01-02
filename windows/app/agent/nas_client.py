@@ -333,7 +333,7 @@ class Client(threading.Thread):
     # --- The Controller
     def ask(self, host, port, outside=False):
         """A verified answer, or None. `outside`: at the public address, also when a dead tunnel carries the Internet."""
-        body = {'cmd': 'client_config_v1', 'endpoint_v': 1, 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': self.exit_name(), 'exit_ms': getattr(self, 'exit_ms', None), 'exit_why': self.failover_why, 'agent_version': VERSION, 'page': {**nas_password.report(), **RDP()}}
+        body = {'cmd': 'client_config_v1', 'endpoint_v': 1, 'public_key': wg_tunnel.public_key(self.data['private']), 'timestamp': int(time.time()), 'nonce': secrets.token_hex(16), 'using': self.using, 'problem': self.message[:200] if self.state == 'error' else '', 'internet': self.internet, 'exit': self.exit_name(), 'exit_ms': getattr(self, 'exit_ms', None), 'exit_why': self.failover_why, 'dns_active': self.dns_active, 'dns_status': self.dns_status, 'agent_version': VERSION, 'page': {**nas_password.report(), **RDP()}}
         reply = self.request(dict(body, signature=signed(body, self.data['key'])), host, port, secret=self.data['key'], label=body['public_key'], **(BESIDE(self.label) if outside else {'timeout': 4}))
         answer = reply.get('answer') if isinstance(reply, dict) else None
         good = signed({'protocol': 'client-config-v1', 'nonce': body['nonce'], 'answer': answer}, self.data['key'])

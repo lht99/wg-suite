@@ -26,6 +26,11 @@ from version import VERSION, sync_version
 _INTERNET = {}  # public key -> what that computer said about its way to the Internet
 _EXIT = {}  # public key -> 'vps' while that computer carries its Internet over the VPS instead of the direct gateway, else ''
 _KNOWN = {}  # public key -> (configuration that was told, problem that was told)
+_DNS = {}  # public key -> last authenticated DNS state
+
+def dns_reports():
+    """Authenticated DNS state for the Controller UI; no query contents are stored."""
+    return {item['wg_ip']: dict(item) for item in _DNS.values() if item.get('wg_ip')}
 
 
 def tell(public, answer, req):
@@ -59,6 +64,9 @@ def tell(public, answer, req):
         else:
             note(config['address'], config['address'], 'THÀNH CÔNG: máy {peer} đã đưa Internet trở lại gateway trực tiếp')
     _EXIT[public] = exit_via
+    active, status = req.get('dns_active'), req.get('dns_status')
+    if isinstance(active, str) and len(active) <= 64 and isinstance(status, str) and len(status) <= 240 and status.isprintable():
+        _DNS[public] = {'wg_ip': config['address'], 'dns_active': active, 'dns_status': status, 'reported_at': int(time.time())}
     _KNOWN[public] = shape if using or before[0] is None else before[0], problem
 
 

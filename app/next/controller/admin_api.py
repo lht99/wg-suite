@@ -605,6 +605,8 @@ class Store:
     def health(self):
         """Return independent observation ages; missing data stays unknown."""
         from modules.agent_registration import _controller_wg_ip
+        from modules.client_config import dns_reports
+        from settings import read as read_settings
         from modules.peer_checks_api import link_proofs
         now = int(time.time())
         runtime, sync = self.runtime_status(), self.sync_status()
@@ -634,6 +636,8 @@ class Store:
                 if peer in memberships:
                     memberships[peer].append(gateway)
                     configured.append((gateway, peer, allowed_ips, updated))
+        beta_agents = set((read_settings('settings.json') or {}).get('beta_agents', []))
+        dns = dns_reports()
         gateways = []
         for ip in gateway_ips:
             report = peer_reports.get(ip, {})
@@ -645,6 +649,10 @@ class Store:
                               and age(peers.get(ip, {}).get("handshake")) is not None
                               and age(peers[ip]["handshake"]) <= 180 else None),
                 "agent_version": exports.get(ip, {}).get("agent_version"),
+                "update_channel": "beta" if ip in beta_agents else "stable",
+                "dns_active": dns.get(ip, {}).get("dns_active"),
+                "dns_status": dns.get(ip, {}).get("dns_status"),
+                "dns_reported_at": dns.get(ip, {}).get("reported_at"),
                 "export_age_seconds": age(exports.get(ip, {}).get("last_export_ok")),
                 "ack_age_seconds": age(runtime["reports"].get(ip)),
                 "peer_report_age_seconds": age(report.get("reported_at")),
