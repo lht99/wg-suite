@@ -1375,8 +1375,22 @@ def change_password(form, source, named):
 # --- Web ------------------------------------------------------------------
 
 def host_name(header):
-    name = header.strip().lower()
+    name = header.strip().lower().rstrip('.')
     return name[1:name.index(']')] if name.startswith('[') and ']' in name else name.rpartition(':')[0] if ':' in name else name
+
+
+def trusted_proxy(address):
+    try:
+        peer = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    for item in re.split(r'[\s,;]+', os.environ.get('VPS_WEB_TRUSTED_PROXIES', '127.0.0.1/32,::1/128')):
+        try:
+            if item and peer in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def host_allowed(header):
@@ -1386,7 +1400,8 @@ def host_allowed(header):
         ipaddress.ip_address(name)
         return True
     except ValueError:
-        return name == 'localhost' or name in STACK_HOSTS or name in TRUSTED or name in WEB['hosts']
+        configured = {host_name(item) for item in (*STACK_HOSTS, *TRUSTED, *WEB.get('hosts', ())) if item}
+        return name == 'localhost' or name in configured
 
 
 FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
@@ -1628,8 +1643,8 @@ class Handler(admin_api.Handler):
     def secure_web(self):
         """Only a local reverse proxy may assert the external scheme."""
         return (isinstance(self.connection, ssl.SSLSocket) or
-                ipaddress.ip_address(self.client_address[0]).is_loopback and
-                self.headers.get('X-Forwarded-Proto') == 'https')
+                trusted_proxy(self.client_address[0]) and
+                self.headers.get_all('X-Forwarded-Proto', []) == ['https'])
 
     def new_cookie(self):
         cookie = '%s=%s; Path=/controller; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
