@@ -87,13 +87,15 @@ def _session_identity_current(ip, key):
     try:
         con = db()
         try:
+            table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateways'").fetchone()
+            if not table:
+                return True  # Legacy in-memory test/restore database has no identity table yet.
             row = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (ip,)).fetchone()
         finally:
             con.close()
-        # Some legacy test/restore paths create an in-memory session before the
-        # gateway row is materialized. Once a row exists, a changed key always
-        # invalidates the old session; absence alone is not treated as a key change.
-        return row is None or hmac.compare_digest(str(row[0]), str(key))
+        # Once the identity table exists, deletion or key replacement invalidates
+        # the old session. Legacy databases without that table remain compatible.
+        return bool(row and hmac.compare_digest(str(row[0]), str(key)))
     except sqlite3.Error:
         return False
 
