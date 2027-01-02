@@ -396,7 +396,7 @@ def in_network(ip, network):
 def copy_database():
     """A consistent copy of the old database; the original is opened read-only."""
     temporary = DATA / '.import.db'
-    temporary.unlink(missing_ok=True)
+    old_state.remove_file(temporary)
     try:
         with closing(sqlite3.connect(IMPORT.resolve().as_uri() + '?mode=ro', uri=True)) as old, closing(sqlite3.connect(str(temporary))) as new:
             old.backup(new)
@@ -406,7 +406,7 @@ def copy_database():
         os.chmod(temporary, 0o600)
         suite.put_in_place(temporary, DB)
     finally:
-        temporary.unlink(missing_ok=True)
+        old_state.remove_file(temporary)
     for name in ('gateway_cli_keys.json', 'controller-agent-acks.json'):
         if (IMPORT.parent / name).is_file():
             shutil.copyfile(IMPORT.parent / name, DATA / name)
