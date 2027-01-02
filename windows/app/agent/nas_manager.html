@@ -291,7 +291,10 @@ function clientRow(i) {
   const conn = block("Kết nối"), facts = el("dl", "", "facts");
   const fact = (k, v, vcls) => facts.append(el("dt", k), el("dd", v, vcls));
   fact("Interface", i.interface); fact("IP trong VPN", c.address); fact("Controller", `${c.host}:${c.port}`);
-  if (c.dns) fact("DNS", c.dns);
+  if (c.dns) fact("DNS chính", c.dns);
+  if (c.dns_fallback) fact("DNS dự phòng", c.dns_fallback);
+  if (c.dns_active) fact("DNS đang dùng", c.dns_active);
+  if (c.dns_status) facts.append(el("dt", "Trạng thái DNS"), el("dd", c.dns_status, c.dns_status.includes("dự phòng") ? "warn" : ""));
   conn.append(facts);
   const syncNames = {"vpn-controller": "Trực tiếp tới Controller", vps: "Qua địa chỉ VPS",
     "node-relay": "Qua node VPN", ok: "Thành công", connect: "Không kết nối được",
