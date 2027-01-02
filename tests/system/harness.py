@@ -164,6 +164,15 @@ class Machine:
             log.write(('Test web port: %d\n' % self.port).encode('ascii'))
             log.flush()
             self.process = subprocess.Popen([sys.executable, '-B', '-u', str(self.program)], env=environment, stdout=log, stderr=log)
+        # Parallel scenarios can lose the probe-to-bind race on Windows.  A
+        # process that exits immediately has not served any state yet, so
+        # retry once with a newly reserved port instead of reporting a false
+        # product failure.
+        time.sleep(0.15)
+        if self.process.poll() is not None:
+            self.port = free_port()
+            self.web.port = self.port
+            return self.start()
         return self
 
     def stop(self):
