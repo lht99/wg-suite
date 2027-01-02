@@ -237,13 +237,17 @@ Bản chính thức 147 dùng image `147` và `latest`. Bản quay về an toàn
 
 ### Beta147.3
 
-Beta dùng image `lht99/wg-suite:beta147.3`; bản quay về an toàn là 146.
+Beta dùng image theo mục beta tương ứng; bản quay về an toàn của stable 149 là 148.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 
 Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compose.beta.yml` trên máy thử. Sao lưu dữ liệu và giữ image 146 để quay lui. Agent ổn định không tự cập nhật lên beta. Xem checklist và cách quay lui trong [TESTING.md](TESTING.md).
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
+
+### Beta149.5
+
+Bản beta cuối trước stable 149: DNS dự phòng có trạng thái và kênh beta riêng cho agent Windows; rollback về 148 bằng image `lht99/wg-suite:148`.
 
 ### Beta149.4
 
@@ -287,6 +291,10 @@ kiểm identity ở long-poll, trusted proxy hợp nhất và retry endpoint his
 ### Beta148.5
 
 Beta dùng image `lht99/wg-suite:beta148.5`; sửa duyệt gateway theo đúng dải mạng của interface Controller. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
+
+### Bản 149
+
+Bản chính thức dùng image `lht99/wg-suite:149`; gồm DNS dự phòng có trạng thái, kênh beta theo từng agent và bản vá audit. Rollback về bản 148 dùng image `lht99/wg-suite:148`.
 
 ### Bản 148
 

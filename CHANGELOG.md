@@ -1,5 +1,11 @@
 # Thay đổi
 
+## 149
+
+- DNS dự phòng có đo thật, tự chuyển/hồi phục có hysteresis và hiển thị trạng thái; cấu hình cũ một DNS vẫn tương thích.
+- Agent Windows có thể nhận kênh beta theo từng máy khi quản trị viên bật; mặc định vẫn giữ kênh stable.
+- Bản vá ổn định hóa audit sau đổi mật khẩu; rollback về 148 dùng image `lht99/wg-suite:148`.
+
 ## beta149.5
 
 - Bản vá ổn định hóa kiểm tra audit hệ thống sau thao tác đổi mật khẩu; chờ dữ liệu audit ghi xong thay vì đọc đua.
