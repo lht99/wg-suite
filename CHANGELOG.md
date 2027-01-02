@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta147.3
+
+- Tăng thời gian chờ thay file trạng thái trên Windows để tránh lỗi `PermissionError` ngẫu nhiên khi chuyển Controller/VPS.
+- Beta thay thế `beta147.2`, quay lui về bản chính thức 146.
+
 ## beta147.2
 
 - Sửa harness tương thích để agent/controller bản 146 dùng đúng tiền tố `/agent` và `/controller` trong kịch bản one-port; bản cũ hơn vẫn giữ đường dẫn cũ.

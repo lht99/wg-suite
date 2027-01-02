@@ -233,9 +233,9 @@ Phát hành ổn định: sửa số trong `app/common/version.py`, chạy lại
 
 Bản chính thức 143 dùng image `143` hoặc `latest`. Quy trình `v143` chạy kiểm thử trước khi đẩy image cho amd64 và arm64.
 
-### Beta147.2
+### Beta147.3
 
-Beta dùng image `lht99/wg-suite:beta147.2`; bản quay về an toàn là 146.
+Beta dùng image `lht99/wg-suite:beta147.3`; bản quay về an toàn là 146.
 
 Máy Windows đang ở beta có thể tự cập nhật lên beta mới từ Controller khi bật tự cập nhật. Máy ở bản chính thức tự cập nhật lên bản chính thức mới và không tự lên beta.
 

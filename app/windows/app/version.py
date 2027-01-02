@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import re
 
-VERSION = 'beta147.2-win'
+VERSION = 'beta147.3-win'
 BETA_BASE = '146'
 
 
