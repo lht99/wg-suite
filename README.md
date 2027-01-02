@@ -261,3 +261,8 @@ Beta dùng image `lht99/wg-suite:beta148.2`; rollback về bản chính thức 1
 Beta dùng image `lht99/wg-suite:beta148.3`; bổ sung xác thực session relay/ack, JSON lỗi cho settings theo tiền tố interface,
 kiểm tra conflict enrollment, trusted proxy Cloudflare và xoay log Windows an toàn. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
 
+### Beta148.4
+
+Beta dùng image `lht99/wg-suite:beta148.4`; bổ sung kiểm tra lại IP enrollment trước `wg set`, rollback peer khi ghi DB lỗi,
+kiểm identity ở long-poll, trusted proxy hợp nhất và retry endpoint history. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
+

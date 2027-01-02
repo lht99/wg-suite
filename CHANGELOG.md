@@ -854,3 +854,10 @@ Test: `python tests/run.py` (cần `cryptography`).
 - Cloudflare `Cf-Connecting-Ip` chỉ được tin từ `VPS_WEB_TRUSTED_PROXIES`; log Windows tiếp tục ghi khi xoay log tạm thời bị khóa.
 - Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
 
+## beta148.4
+
+- Enrollment kiểm tra lại IP pending/restore, schema và rollback `wg set` nếu ghi registry/grant lỗi.
+- Long-poll kiểm tra identity lại trước khi trả export/job; trusted proxy Controller dùng chung hai biến cấu hình.
+- API sai method trả JSON, endpoint history Windows có retry giới hạn; logout Controller hết hạn cookie.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
+
