@@ -757,6 +757,12 @@ class Handler(BaseHTTPRequestHandler):
                 prefixed_tail.startswith('api/') or prefixed_tail.startswith('settings/')) or
                clean in ('/settings/controller', '/settings/routes') or
                clean.startswith('/settings/machine/'))
+        if self.command not in ('GET', 'POST'):
+            if api:
+                self.reply(405, {'error': 'Phương thức HTTP không được hỗ trợ.'}, headers=[('Allow', 'GET, POST')])
+            else:
+                self.send_error(405)
+            return False
         if not nas_web.host_allowed(self):
             if api:
                 self.reply(403, {'error': 'Tên miền không được phép. Kiểm tra WEB_HOSTS.'})

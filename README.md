@@ -72,13 +72,15 @@ Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng
 
 Trang quản trị mở tại `/controller/`, cài đặt tại `/controller/install` và `/controller/settings`. Hướng dẫn tại `/guide`, link chia sẻ tại `/controller/share`. Các đường dẫn cũ chuyển sang đường mới trong một bản. Healthcheck dùng `/controller/ready`.
 
-Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_PORT`. Khai hostname trong `VPS_WEB_HOSTS`. Khi cloudflared chạy cùng máy, giữ bind loopback và trỏ upstream tới cổng đang nghe. Controller tin `X-Forwarded-Proto` từ kết nối loopback. Cổng đồng bộ TCP và WireGuard UDP giữ riêng.
+Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_PORT`. Khai hostname trong `VPS_WEB_HOSTS`. Khi cloudflared chạy cùng máy, giữ bind loopback và trỏ upstream tới cổng đang nghe. Nếu bind IP LAN, khai proxy trong `VPS_WEB_TRUSTED_PROXIES` hoặc `WEB_TRUSTED_PROXIES`; Controller chỉ tin `X-Forwarded-Proto` và `Cf-Connecting-Ip` từ proxy trong danh sách. Cổng đồng bộ TCP và WireGuard UDP giữ riêng.
 
 ### Một cổng web cho agent
 
 Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, giữ `WEB_BIND=127.0.0.1`, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` và khai hostname trong `WEB_HOSTS`. Nếu bind IP LAN, khai đúng địa chỉ cloudflared trong `WEB_TRUSTED_PROXIES`; Origin sai sẽ bị chặn và không được nới lỏng kiểm tra.
 
 Cổng interface cũ mặc định đóng. Khi cần chuyển tiếp relay cũ, đặt `WEB_LEGACY_PORTS=1` rồi khởi động lại agent. Bản chuyển tiếp 145 chỉ mở lại các cổng đã lưu trước nâng cấp.
+
+Đăng xuất agent làm hết hạn cookie; phiên agent stateless sẽ tự mất hiệu lực khi đổi mật khẩu hoặc khởi động lại dịch vụ.
 
 ### Bảo vệ web quản trị khi mở ra ngoài (Cloudflare Access)
 

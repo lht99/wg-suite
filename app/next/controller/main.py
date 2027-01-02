@@ -1384,7 +1384,10 @@ def trusted_proxy(address):
         peer = ipaddress.ip_address(address)
     except ValueError:
         return False
-    for item in re.split(r'[\s,;]+', os.environ.get('VPS_WEB_TRUSTED_PROXIES', '127.0.0.1/32,::1/128')):
+    configured = ','.join((os.environ.get('VPS_WEB_TRUSTED_PROXIES', ''),
+                           os.environ.get('WEB_TRUSTED_PROXIES', ''),
+                           '127.0.0.1/32,::1/128'))
+    for item in re.split(r'[\s,;]+', configured):
         try:
             if item and peer in ipaddress.ip_network(item, strict=False):
                 return True
