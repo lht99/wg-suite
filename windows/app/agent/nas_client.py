@@ -228,6 +228,9 @@ class Client(threading.Thread):
         self.endpoint_rx, self.pending_endpoints = RxActivity(), False
         self.near = {}  # Public key -> how it goes with the way to that gateway inside the LAN.
         self.internet, self.looked = '', time.monotonic() - LOOK_EVERY + 10  # First after the first handshakes.
+        self.dns_active = self.data['config'].get('dns') or self.data['config'].get('dns_fallback') or ''
+        self.dns_failures, self.dns_recoveries = 0, 0
+        self.dns_status = ''
         self.base = self.data['config']  # The configuration as the Controller gave it, before any local failover.
         self.failover, self.failover_at, self.failover_why, self.failover_hs, self.direct_ok = False, 0, '', 0, 0
         self.exit_key, self.exit_ms = None, None
@@ -510,6 +513,28 @@ class Client(threading.Thread):
         def check():
             config = self.data['config']
             try:
+                primary, fallback = config.get('dns', ''), config.get('dns_fallback', '')
+                if primary:
+                    primary_ok = resolves(primary)
+                    fallback_ok = resolves(fallback) if fallback else False
+                    if not primary_ok:
+                        self.dns_failures += 1
+                        self.dns_recoveries = 0
+                        if self.dns_failures >= 3 and fallback_ok and self.dns_active != fallback:
+                            self.dns_active = fallback
+                            self.dns_status = 'Đang dùng DNS dự phòng %s vì DNS chính %s không phản hồi' % (fallback, primary)
+                            self.log(self.dns_status)
+                    else:
+                        self.dns_failures = 0
+                        self.dns_recoveries += 1
+                        if self.dns_active == fallback and self.dns_recoveries >= 3:
+                            self.dns_active = primary
+                            self.dns_status = 'Đã quay về DNS chính %s' % primary
+                            self.log(self.dns_status)
+                    if not primary_ok and not fallback_ok:
+                        self.dns_status = 'DNS chính và dự phòng không phản hồi; giữ nguyên đường hầm'
+                else:
+                    self.dns_active = fallback
                 def check_exit(address):
                     if not connects(address):
                         return False
@@ -756,7 +781,7 @@ class Client(threading.Thread):
             exit_peer = next((p for p in self.base['peers'] if '0.0.0.0/0' in p['allowed_ips']), None)
         exit_label = (exit_peer['label'] or exit_peer['wg_ip']) if exit_peer else 'VPS' if exit_name else ''
         return {'sync': sync_state.snapshot(wg_tunnel.public_key(data['private'])), 'state': self.state if data['on'] or self.state in ('paused', 'gone') else 'off', 'on': data['on'], 'message': self.message, 'internet': self.internet, 'failover': self.failover, 'failover_why': self.failover_why, 'exit_name': exit_label, 'exit_ms': getattr(self, 'exit_ms', None), 'open': bool(data.get('open')), 'host': data['host'], 'port': data['port'],
-                'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
+                'heard': int(now - self.heard) if self.heard else None, 'label': data['config']['label'], 'address': data['config']['address'], 'dns': data['config']['dns'], 'dns_fallback': data['config'].get('dns_fallback', ''), 'dns_active': self.dns_active, 'dns_status': self.dns_status, 'missing': data['config']['missing'], 'routes': self.routes_view(), 'listen_port': data.get('listen_port'),
                 'update': nas_update.view(self.controller_version), 'auto_update': nas_update.auto_enabled(), 'auto_update_supported': nas_update.supported(), 'controller_version': self.controller_version,
                 'peers': [{'name': p['label'] or p['wg_ip'], 'wg_ip': p['wg_ip'], 'internet': p['internet'] or '0.0.0.0/0' in p['allowed_ips'], 'allowed_ips': p['allowed_ips'], 'near': self.near.get(p['public_key'], {}).get('state') == 'lan',
                            'link': peer_state(p), 'connected': peer_state(p)['connected'],
