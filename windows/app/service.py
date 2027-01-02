@@ -35,12 +35,17 @@ class Log:
         with self.lock:
             if self.file.tell() > LIMIT:
                 self.file.close()
-                for number in range(KEPT - 1, 0, -1):
-                    old = self.path.with_suffix('.%d.log' % number)
-                    if old.exists():
-                        replace_log(old, self.path.with_suffix('.%d.log' % (number + 1)))
-                replace_log(self.path, self.path.with_suffix('.1.log'))
-                self.file = self.path.open('a', encoding='utf-8', buffering=1)
+                try:
+                    for number in range(KEPT - 1, 0, -1):
+                        old = self.path.with_suffix('.%d.log' % number)
+                        if old.exists():
+                            replace_log(old, self.path.with_suffix('.%d.log' % (number + 1)))
+                    replace_log(self.path, self.path.with_suffix('.1.log'))
+                except OSError:
+                    # A scanner may hold the file briefly; keep logging to the old path.
+                    self.file = self.path.open('a', encoding='utf-8', buffering=1)
+                else:
+                    self.file = self.path.open('a', encoding='utf-8', buffering=1)
             self.file.write(text)
         return len(text)
 

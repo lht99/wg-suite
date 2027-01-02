@@ -1568,10 +1568,10 @@ class Handler(admin_api.Handler):
         return settings.read('settings.json') is None
 
     def visitor(self):
-        """Address for the sign-in lock. Cloudflare Tunnel connects from this machine and names the visitor."""
+        """Address for the sign-in lock. Only a configured reverse proxy may name the visitor."""
         source = self.client_address[0]
         try:
-            if ipaddress.ip_address(source).is_loopback:
+            if trusted_proxy(source):
                 return str(ipaddress.ip_address(self.headers.get('Cf-Connecting-Ip', '')))
         except ValueError:
             pass

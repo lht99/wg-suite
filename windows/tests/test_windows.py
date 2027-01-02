@@ -363,6 +363,15 @@ class ThisComputerTests(unittest.TestCase):
             names = sorted(p.name for p in (Path(folder) / 'logs').iterdir())
             self.assertEqual(names, ['agent.1.log', 'agent.2.log', 'agent.3.log', 'agent.log'])
 
+    def test_log_keeps_writing_when_rotation_is_temporarily_locked(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(service, 'LIMIT', 10), \
+                patch.object(service, 'replace_log', side_effect=OSError('locked')):
+            log = service.Log(Path(folder) / 'logs' / 'agent.log')
+            log.write('12345678901')
+            log.write('tiếp tục\n')
+            self.assertIn('tiếp tục', log.path.read_text(encoding='utf-8'))
+            log.file.close()
+
 
 class SecretTests(unittest.TestCase):
     """DPAPI of the account that runs the tests."""

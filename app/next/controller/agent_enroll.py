@@ -25,6 +25,7 @@ import gateway_keys
 import host
 import peer_issue
 from modules.gateway_db import db_readonly
+from modules.agent_registration import _controller_wg_ip
 from pairing_crypto import code, commitment, new_key, seal, transcript
 from wgenv import DATA, NETWORK as WG_NETWORK
 
@@ -74,7 +75,8 @@ def _start(con, req, source):
     want = req.get('want_peer') is True and req.get('wg_ip') == ''
     client = want and req.get('want_client') is True
     address = '' if want else ipaddress.IPv4Address(req.get('wg_ip'))
-    if not want and address not in WG_NETWORK:
+    if not want and (address not in WG_NETWORK or address in (WG_NETWORK.network_address, WG_NETWORK.broadcast_address)
+                     or str(address) == _controller_wg_ip()):
         raise ValueError('node outside managed WireGuard subnet')
     key = req.get('public_key')
     if not isinstance(key, str) or len(base64.b64decode(key, validate=True)) != 32:
@@ -205,9 +207,20 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
                 has_registry = target.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wg_peer_registry'"
                 ).fetchone()
+                if interface and not has_registry:
+                    raise ValueError('Thiếu bảng đăng ký peer; không thể duyệt gateway an toàn.')
                 if has_registry:
                     if not interface:
                         raise ValueError('Thiếu interface Controller; không thể duyệt gateway an toàn.')
+                    tables = {r[0] for r in target.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gateways','wg_peer_registry','issued_peers')")}
+                    if tables != {'gateways', 'wg_peer_registry', 'issued_peers'}:
+                        raise ValueError('Thiếu bảng nhận diện peer; không thể duyệt gateway an toàn.')
+                    for table in ('gateways', 'wg_peer_registry', 'issued_peers'):
+                        rows = target.execute('SELECT wg_ip,public_key FROM %s WHERE wg_ip=? OR public_key=?' % table,
+                                              (row['wg_ip'], row['public_key'])).fetchall()
+                        if any(tuple(item) != (row['wg_ip'], row['public_key']) for item in rows):
+                            raise ValueError('IP hoặc public key lệch trong %s; không thể duyệt gateway.' % table)
                     current = peer_issue.live(interface)
                     desired = ipaddress.ip_network(row['wg_ip'] + '/32')
                     owner = next((key for key, nets in current.items()
