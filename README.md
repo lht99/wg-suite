@@ -250,3 +250,7 @@ Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). 
 
 Beta dùng image `lht99/wg-suite:beta148.1`; rollback về bản chính thức 147. Beta cần kiểm tra thực tế Cloudflare, enrollment và tải file trước khi phát hành chính thức.
 
+### Beta148.2
+
+Beta dùng image `lht99/wg-suite:beta148.2`; rollback về bản chính thức 147.
+

@@ -842,3 +842,8 @@ Test: `python tests/run.py` (cần `cryptography`).
 - Controller hỗ trợ `VPS_WEB_TRUSTED_PROXIES`; Windows retry file state có giới hạn.
 - Beta chưa kiểm chứng mạng WireGuard thật; rollback về bản chính thức 147.
 
+## beta148.2
+
+- Sửa lỗi CI beta148.1: bỏ import thừa và đồng bộ `compose.beta.yml`.
+- Giữ toàn bộ nội dung audit của beta148.1; rollback về bản chính thức 147.
+

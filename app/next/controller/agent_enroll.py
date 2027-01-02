@@ -26,7 +26,7 @@ import host
 import peer_issue
 from modules.gateway_db import db_readonly
 from pairing_crypto import code, commitment, new_key, seal, transcript
-from wgenv import DATA, INTERFACE, NETWORK as WG_NETWORK
+from wgenv import DATA, NETWORK as WG_NETWORK
 
 TTL = 3600
 MAX_PENDING, MAX_PER_SOURCE = 10, 3
