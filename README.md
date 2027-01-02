@@ -4,6 +4,8 @@
 
 Quản lý WireGuard bằng trang web: một **Controller** trên VPS, và **agent** trên NAS hoặc máy Windows. Một image Docker dùng cho cả VPS và NAS.
 
+Beta151.1 bổ sung kênh beta theo từng agent, trạng thái DNS đã xác thực và phục hồi cập nhật Windows; rollback về 150 bằng image `lht99/wg-suite:150`.
+
 Beta150.1 bổ sung công tắc kênh beta theo từng agent Windows và hiển thị trạng thái DNS dự phòng; rollback về bản ổn định 149 bằng image `lht99/wg-suite:149`.
 
 Bản ổn định 150 giữ các tính năng này; rollback về 149 dùng image `lht99/wg-suite:149`.

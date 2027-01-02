@@ -1,5 +1,12 @@
 # Thay đổi
 
+## beta151.1
+
+- Kênh beta theo từng agent Windows được truyền đầy đủ qua client/gateway update; bật/tắt có hiệu lực khi đăng ký lại.
+- Agent và Controller hiển thị DNS đang dùng, lý do và thời điểm từ report đã xác thực; agent cũ hiện chưa rõ.
+- Windows update xóa `ready.json` có retry và tự phục hồi `app.old` khi chương trình mới thiếu/hỏng.
+- Rollback về 150 dùng image `lht99/wg-suite:150`.
+
 ## 150
 
 - Controller có công tắc kênh beta riêng cho từng agent Windows; agent cũ/NAS không hiện công tắc.

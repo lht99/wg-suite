@@ -223,11 +223,16 @@ class Store:
 
     def peers(self):
         with self.reading() as con:
+            from settings import read as read_settings
+            beta_agents = set((read_settings('settings.json') or {}).get('beta_agents', []))
+            versions = {item['wg_ip']: item.get('agent_version') for item in self.sync_status().get('gateways', [])}
             labels = {(r[0], r[1]): r[2] for r in con.execute("SELECT wg_ip,public_key,label FROM admin_api_labels")} if self.has_table(con, "admin_api_labels") else {}
             rows = con.execute("""SELECT r.wg_ip,r.active,g.role,r.public_key FROM wg_peer_registry r
                 LEFT JOIN gateways g ON g.wg_ip=r.wg_ip AND g.public_key=r.public_key ORDER BY r.wg_ip""").fetchall()
             result = [{"wg_ip": r["wg_ip"], "active": bool(r["active"]), "role": r["role"] or "unknown",
-                       "public_key": r["public_key"], "label": labels.get((r["wg_ip"], r["public_key"]), "")} for r in rows]
+                       "public_key": r["public_key"], "label": labels.get((r["wg_ip"], r["public_key"]), ""),
+                       "agent_version": versions.get(r["wg_ip"]),
+                       "update_channel": "beta" if r["wg_ip"] in beta_agents else "stable"} for r in rows]
             if self.has_table(con, "admin_api_pending"):
                 by_ip = {}
                 for item in result:
