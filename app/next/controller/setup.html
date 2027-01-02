@@ -319,7 +319,7 @@ async function requests() {
     }
     const grant = el("label", undefined, "check"), tick = el("input"); tick.type = "checkbox"; tick.checked = true; grant.append(tick, el("span", "Cấp mọi thiết bị hiện có và thiết bị mới cho gateway này")); grant.style.marginTop = "12px";
     if (r.state === "same" && r.granted) box.append(el("p", `Giữ nguyên ${r.granted} quyền đang cấp cho gateway này.`)); else if (r.state !== "conflict") box.append(grant);
-    const answer = (button, approve) => busy(button, "Đang lưu…", async () => { await call("approve", {id: r.id, approve, grant_all: tick.checked}); done(approve ? `Đã duyệt ${r.wg_ip}. Agent sẽ tự kết nối sau vài giây.` : "Đã từ chối yêu cầu."); last = ""; await requests(); });
+    const answer = (button, approve) => busy(button, "Đang lưu…", async () => { const grantAll = !(r.state === "same" && r.granted) && tick.checked; await call("approve", {id: r.id, approve, grant_all: grantAll}); done(approve ? `Đã duyệt ${r.wg_ip}. Agent sẽ tự kết nối sau vài giây.` : "Đã từ chối yêu cầu."); last = ""; await requests(); });
     yes.onclick = () => answer(yes, true); no.onclick = () => answer(no, false); actions.append(no, yes); box.append(actions); return box;
   });
   for (const c of d.changed) {
@@ -368,7 +368,7 @@ function newMachine(r, backups) {
   const from = el("label", "Khôi phục từ bản sao lưu"), copy = el("select"), old = r.can_restore ? backups.filter(b => b.copies.length) : []; copy.append(new Option("Không, đây là máy mới", "")); copy.style.cssText = "display:block;width:100%;margin-top:4px;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a506c;background:#0e192a;color:#e4eaf4";
   for (const b of old) for (const c of b.copies) { const o = new Option(`${b.label ? b.label + " · " : ""}${b.wg_ip} · bản ${new Date(c.at * 1000).toLocaleString("vi-VN", {dateStyle: "short", timeStyle: "short"})}${b.connected ? " (máy cũ vẫn đang kết nối)" : ""}`, c.id); o.disabled = b.connected; copy.append(o); }
   from.append(copy, el("small", "Máy này thay cho máy cũ: giữ IP, khóa WireGuard, port và route thủ công, thiết bị khác không phải quét lại QR. Đừng bật lại máy cũ.")); copy.onchange = () => { named.hidden = label.hidden = grant.hidden = Boolean(copy.value); }; if (old.length) named.before(from);
-  const answer = (button, approve) => busy(button, "Đang lưu…", async () => { const a = await call("approve", {id: r.id, approve, grant_all: tick.checked, ...(copy.value ? {restore: copy.value} : {label: title.value, wg_ip: ip.value === r.free ? "" : ip.value})}); done(approve ? copy.value ? `Đã duyệt. Máy mới thay cho ${a.wg_ip}.` : `Đã cấp ${a.wg_ip}. Máy đó sẽ tự tạo interface sau vài giây.` : "Đã từ chối yêu cầu."); last = ""; await requests(); await issued(); });
+  const answer = (button, approve) => busy(button, "Đang lưu…", async () => { const a = await call("approve", {id: r.id, approve, grant_all: copy.value ? false : tick.checked, ...(copy.value ? {restore: copy.value} : {label: title.value, wg_ip: ip.value === r.free ? "" : ip.value})}); done(approve ? copy.value ? `Đã duyệt. Máy mới thay cho ${a.wg_ip}.` : `Đã cấp ${a.wg_ip}. Máy đó sẽ tự tạo interface sau vài giây.` : "Đã từ chối yêu cầu."); last = ""; await requests(); await issued(); });
   yes.onclick = () => answer(yes, true); no.onclick = () => answer(no, false); actions.append(no, yes); box.append(actions); return box;
 }
 let editing = null;  // The device whose settings are shown in the form, or null for a new one.
