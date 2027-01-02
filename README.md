@@ -10,6 +10,8 @@ Beta150.1 bổ sung công tắc kênh beta theo từng agent Windows và hiển 
 
 Bản ổn định 150 giữ các tính năng này; rollback về 149 dùng image `lht99/wg-suite:149`.
 
+Bản ổn định 151 giữ kênh beta, trạng thái DNS và phục hồi Windows; rollback về 150 dùng image `lht99/wg-suite:150`.
+
 *Self-hosted WireGuard management: a controller on your VPS, agents on NAS and Windows. The interface is in Vietnamese.*
 
 > **Lưu ý:** toàn hệ thống dùng **IPv4**; chưa hỗ trợ IPv6. Vấn đề bảo mật xin xem [SECURITY.md](SECURITY.md).

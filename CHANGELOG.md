@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 151
+
+- Kênh beta theo từng agent Windows, gồm client/gateway/dual, giữ lựa chọn khi đồng bộ.
+- DNS cross-process: agent và Controller hiển thị DNS chính, dự phòng, đang dùng, lý do và thời điểm.
+- Rate-limit/session/audit và logout giữ an toàn; Windows update phục hồi `app.old` khi exchange lỗi.
+- Rollback về 150 dùng image `lht99/wg-suite:150`.
+
 ## beta151.1
 
 - Kênh beta theo từng agent Windows được truyền đầy đủ qua client/gateway update; bật/tắt có hiệu lực khi đăng ký lại.
