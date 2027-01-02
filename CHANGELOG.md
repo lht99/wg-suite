@@ -1,5 +1,12 @@
 # Thay đổi
 
+## 147
+
+- Sửa Safari qua Cloudflare: API trả JSON tiếng Việt khi bị chặn hoặc lỗi, guide và giao diện cài đặt xử lý phản hồi bất ngờ; tải backup/gói Windows nhị phân đúng cách.
+- Duyệt agent/gateway có interface sẵn tự bảo đảm peer trên đúng interface Controller, lưu `issued_peers`, tôn trọng conflict, denial và assignment disabled.
+- Harness tương thích baseline 146 dùng đúng route one-port; tăng retry file trạng thái Windows khi chuyển Controller/VPS.
+- Rollback về 146 bằng image `lht99/wg-suite:146` và bộ cài Windows 146.
+
 ## beta147.3
 
 - Tăng thời gian chờ thay file trạng thái trên Windows để tránh lỗi `PermissionError` ngẫu nhiên khi chuyển Controller/VPS.
