@@ -1,5 +1,10 @@
 # Thay đổi
 
+## beta149.3
+
+- DNS chính và dự phòng theo gateway đang dùng; QR/config ghi cả hai, client tự thử DNS dự phòng khi DNS chính không trả lời.
+- Dữ liệu DNS cũ một địa chỉ vẫn đọc được; rollback về 148 dùng image `lht99/wg-suite:148`.
+
 ## beta149.2
 
 - Bản vá duy trì phiên hiện tại khi xoay epoch 2FA; các phiên sao chép vẫn bị thu hồi.

@@ -245,6 +245,10 @@ Sau khi beta được phát hành, dùng `docker compose -f compose.yml -f compo
 
 Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). Thay đổi của từng bản: [CHANGELOG.md](CHANGELOG.md).
 
+### Beta149.3
+
+Client có DNS chính và DNS dự phòng theo gateway; cấu hình cũ chỉ có một DNS vẫn tương thích. Rollback về 148 bằng image `lht99/wg-suite:148`.
+
 ### Beta149.2
 
 Bản beta này sửa việc xoay phiên 2FA không làm gián đoạn thao tác đang thực hiện. Rollback về 148 bằng image `lht99/wg-suite:148`.
