@@ -77,9 +77,17 @@ def move(old, new):
 def exchange(state, program):
     """Put the prepared version in place. Returns its version, or '' when the old one stays."""
     version = json.loads(suite.read_text(folder(state) / 'ready.json'))['version']
-    (folder(state) / 'ready.json').unlink()  # First: a failure must not repeat for ever.
+    ready_file = folder(state) / 'ready.json'
+    for _ in range(20):
+        try:
+            ready_file.unlink(missing_ok=True)
+            break
+        except PermissionError:
+            time.sleep(0.05)
     app, new, old = program / 'app', program / 'app.new', program / 'app.old'
     try:
+        if not app.exists() and old.exists():
+            move(old, app)
         for leftover in (new, old):
             if leftover.exists():
                 shutil.rmtree(leftover)
