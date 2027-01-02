@@ -200,7 +200,8 @@ def watch_disconnect(downstream, upstream, done):
 def forward(handler, port, path, body=None):
     """Stream a response, including SSE and binary files, without buffering it."""
     def fail(status, message):
-        if path.partition('?')[0].startswith('/api/') and hasattr(handler, 'reply'):
+        public = path.partition('?')[0]
+        if (public.startswith('/api/') or public.startswith('/settings/')) and hasattr(handler, 'reply'):
             return handler.reply(status, {'error': message})
         return handler.send_error(status, message)
     if handler.headers.get('Transfer-Encoding'):

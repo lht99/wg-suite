@@ -847,3 +847,10 @@ Test: `python tests/run.py` (cần `cryptography`).
 - Sửa lỗi CI beta148.1: bỏ import thừa và đồng bộ `compose.beta.yml`.
 - Giữ toàn bộ nội dung audit của beta148.1; rollback về bản chính thức 147.
 
+## beta148.3
+
+- Relay và ack kiểm tra session đúng identity hiện tại; gateway bị xóa hoặc đổi key bị từ chối.
+- API settings dưới `/agent/i/<interface>/` trả JSON lỗi tiếng Việt; enrollment chặn conflict IP/key và IP đặc biệt trước `wg set`.
+- Cloudflare `Cf-Connecting-Ip` chỉ được tin từ `VPS_WEB_TRUSTED_PROXIES`; log Windows tiếp tục ghi khi xoay log tạm thời bị khóa.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
+

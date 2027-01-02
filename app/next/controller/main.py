@@ -1804,7 +1804,9 @@ class Handler(admin_api.Handler):
             return self.send(200, content, 'application/octet-stream', [('Content-Disposition', 'attachment; filename="wg-backup.wgbackup"')])
         if path == '/api/logout':
             settings.close_session(self.cookies())
-            return self.send(200, {'ok': True})
+            secure = '; Secure' if self.secure_web() else ''
+            expired = '%s=; Path=/controller; HttpOnly; SameSite=Strict; Max-Age=0%s' % (settings.COOKIE, secure)
+            return self.send(200, {'ok': True}, headers=[('Set-Cookie', expired)])
         if path == '/api/key' and step == 'done':
             data = config()
             return self.send(200, {'key': data['key'], 'code': connection_code.encode(data['public_host'], data['port'], data['key'])})
