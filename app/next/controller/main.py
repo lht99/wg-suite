@@ -1801,7 +1801,7 @@ class Handler(admin_api.Handler):
         if path == '/api/backup-file' and step == 'done':
             content = daily_backup.sealed(form.get('name'), str(form.get('password') or ''))
             audit('backup_made', config()['address'], {'source': self.visitor()})
-            return self.send(200, content, 'application/octet-stream')
+            return self.send(200, content, 'application/octet-stream', [('Content-Disposition', 'attachment; filename="wg-backup.wgbackup"')])
         if path == '/api/logout':
             settings.close_session(self.cookies())
             return self.send(200, {'ok': True})
@@ -1820,7 +1820,7 @@ class Handler(admin_api.Handler):
             content, shared, whole, movable = mover.export(config(), str(form.get('password') or ''))
             BACKED['at'] = time.monotonic()
             audit('backup_made', config()['address'], {'interface_key': whole, 'for_move': movable, 'source': self.visitor()})
-            return self.send(200, content, 'application/octet-stream', [('X-Interface-Key', 'yes' if whole else 'no'), ('X-Preshared', str(shared)), ('X-Movable', 'yes' if movable else 'no')])
+            return self.send(200, content, 'application/octet-stream', [('Content-Disposition', 'attachment; filename="wg-controller.wgbackup"'), ('X-Interface-Key', 'yes' if whole else 'no'), ('X-Preshared', str(shared)), ('X-Movable', 'yes' if movable else 'no')])
         if path == '/api/share-peer' and step == 'done':
             return self.send(200, share_peer(form, self.headers.get('Host', '')))
         action = (POSTS if step == 'install' else INSTALLED_POSTS).get(path)
