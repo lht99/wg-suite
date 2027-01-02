@@ -22,9 +22,14 @@ class AckTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "ack.json"; self.n = 0
         for p in (patch.dict(os.environ, {"WG_AGENT_REGISTRATION_KEY": SECRET, "WG_AGENT_ACK_FILE": str(self.path)}),
-                  patch.dict(reg._SESSIONS, {self.token: (IP, "key", int(time.time()) + 300)}),
+                  patch.dict(reg._SESSIONS, {self.token: (IP, "key", int(time.time()) + 300, SECRET, SECRET, True)}),
+                  patch.object(ack, "_session_identity_current", return_value=True),
                   patch.dict(ack._reports, {}, clear=True)):
             p.start(); self.addCleanup(p.stop)
+
+    def test_deleted_or_rekeyed_gateway_rejects_ack(self):
+        with patch.object(ack, "_session_identity_current", return_value=False):
+            self.assertEqual(self.send([self.peer(P5)]), "error")
 
     def send(self, peers, **extra):
         self.n += 1

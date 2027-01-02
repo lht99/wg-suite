@@ -45,12 +45,16 @@ def _silence(con, source, seen, path, node):
 
 def register(req, answer):
     """Only a node authenticated with its own long-term key can relay."""
-    from modules.agent_registration import _SESSIONS
+    from modules.agent_registration import _SESSIONS, _session_identity_current
     session = _SESSIONS.get(answer.get('session_id'))
     port = req.get('relay_port')
     if not session or answer.get('role') not in ('gateway', 'dual') or req.get('relay_v') != 1:
         return
-    ip, public, expires, _, credential = session
+    if len(session) < 6:
+        return
+    ip, public, expires, _, credential, _ = session
+    if not _session_identity_current(ip, public, session):
+        return
     if type(port) is not int or not 0 < port < 65536 or not wire.vpn_address(ip):
         return
     if credential != gateway_keys.own(public):

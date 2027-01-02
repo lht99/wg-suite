@@ -13,7 +13,8 @@ import agent_password
 from modules import applied
 import settings
 import traffic
-from modules.agent_registration import _SESSIONS, _claim_nonce, session_key, session_secret, sign_request
+from modules.agent_registration import (_SESSIONS, _claim_nonce, _session_identity_current,
+                                        session_key, session_secret, sign_request)
 from wgenv import NETWORK as WG_NETWORK
 
 _reports = {}
@@ -113,7 +114,8 @@ def handle_ack(req):
             return error
         session = _SESSIONS.get(token)
         now = int(time.time())
-        if not session or session[0] != ip or session[2] <= now:
+        if (not session or len(session) < 6 or session[0] != ip or session[2] <= now
+                or not _session_identity_current(ip, session[1], session)):
             return error
         sig = req.get("signature")
         if not isinstance(sig, str) or not hmac.compare_digest(sig, sign_request(req, session_key(session_secret(token), token))):

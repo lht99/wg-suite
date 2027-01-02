@@ -92,10 +92,10 @@ class FrontTests(unittest.TestCase):
         self.addCleanup(p.stop)
         self.front = self.serve(manager.Handler).server_address[1]
 
-    def request(self, path):
+    def request(self, path, headers=None):
         conn = HTTPConnection(web.LOOPBACK, self.front, timeout=3)
         self.addCleanup(conn.close)
-        conn.request('GET', path)
+        conn.request('GET', path, headers=headers or {})
         return conn.getresponse()
 
     def test_two_interfaces_and_guide(self):
@@ -115,6 +115,13 @@ class FrontTests(unittest.TestCase):
                      '/agent/i/wg0%2fother/', '/agent/i/wg0/%252e%252e/',
                      '/agent/i/127.0.0.1:1234/'):
             self.assertEqual(self.request(path).status, 404, path)
+
+    def test_prefixed_settings_rejection_is_json(self):
+        response = self.request(web.interface_path('wg0') + 'settings/machine/test',
+                                {'Host': 'not-allowed.example'})
+        self.assertEqual(response.status, 403)
+        self.assertIn('application/json', response.getheader('Content-Type'))
+        self.assertIn('WEB_HOSTS', response.read().decode())
 
     def test_events_arrive_before_stream_finishes(self):
         response = self.request('/agent/i/wg0/api/events')
