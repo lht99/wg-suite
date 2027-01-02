@@ -173,7 +173,7 @@ def unassign(identifier, key):
         con.execute('DELETE FROM enroll_tunnel WHERE id=?', (identifier,))
 
 
-def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
+def decide(identifier, approve, gateway_db, grant_all=True, interface='', network=''):
     """Approve or reject. Approval also records the gateway identity, but never
     replaces the key of an address that already belongs to another machine."""
     with closing(_db()) as con, con:
@@ -187,7 +187,8 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
                 address = ipaddress.ip_address(row['wg_ip'])
             except ValueError:
                 raise ValueError('IP gateway không hợp lệ trong yêu cầu chờ duyệt.')
-            if (address not in WG_NETWORK or address in (WG_NETWORK.network_address, WG_NETWORK.broadcast_address)
+            managed = ipaddress.ip_network(network, strict=True) if network else WG_NETWORK
+            if (address not in managed or address in (managed.network_address, managed.broadcast_address)
                     or str(address) == _controller_wg_ip()):
                 raise ValueError('IP gateway không thuộc dải VPN hợp lệ hoặc trùng Controller.')
             installed = False
