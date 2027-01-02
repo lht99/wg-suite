@@ -72,13 +72,15 @@ Mở trên tường lửa của VPS và của nhà cung cấp: TCP 9555 (đồng
 
 Trang quản trị mở tại `/controller/`, cài đặt tại `/controller/install` và `/controller/settings`. Hướng dẫn tại `/guide`, link chia sẻ tại `/controller/share`. Các đường dẫn cũ chuyển sang đường mới trong một bản. Healthcheck dùng `/controller/ready`.
 
-Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_PORT`. Khai hostname trong `VPS_WEB_HOSTS`. Khi cloudflared chạy cùng máy, giữ bind loopback và trỏ upstream tới cổng đang nghe. Controller tin `X-Forwarded-Proto` từ kết nối loopback. Cổng đồng bộ TCP và WireGuard UDP giữ riêng.
+Cloudflare Tunnel dùng một hostname và một upstream tới cổng `VPS_WEB_PORT`. Khai hostname trong `VPS_WEB_HOSTS`. Khi cloudflared chạy cùng máy, giữ bind loopback và trỏ upstream tới cổng đang nghe. Nếu bind IP LAN, khai proxy trong `VPS_WEB_TRUSTED_PROXIES` hoặc `WEB_TRUSTED_PROXIES`; Controller chỉ tin `X-Forwarded-Proto` và `Cf-Connecting-Ip` từ proxy trong danh sách. Cổng đồng bộ TCP và WireGuard UDP giữ riêng.
 
 ### Một cổng web cho agent
 
 Dùng `WEB_PORT` cho quản lý tại `/agent/`, từng interface tại `/agent/i/<interface>/` và Hướng dẫn tại `/guide`. Với Cloudflare Tunnel, giữ `WEB_BIND=127.0.0.1`, dùng một hostname trỏ đến `http://127.0.0.1:WEB_PORT` và khai hostname trong `WEB_HOSTS`. Nếu bind IP LAN, khai đúng địa chỉ cloudflared trong `WEB_TRUSTED_PROXIES`; Origin sai sẽ bị chặn và không được nới lỏng kiểm tra.
 
 Cổng interface cũ mặc định đóng. Khi cần chuyển tiếp relay cũ, đặt `WEB_LEGACY_PORTS=1` rồi khởi động lại agent. Bản chuyển tiếp 145 chỉ mở lại các cổng đã lưu trước nâng cấp.
+
+Đăng xuất agent làm hết hạn cookie; phiên agent stateless sẽ tự mất hiệu lực khi đổi mật khẩu hoặc khởi động lại dịch vụ.
 
 ### Bảo vệ web quản trị khi mở ra ngoài (Cloudflare Access)
 
@@ -246,3 +248,25 @@ Các kịch bản kiểm thử và việc còn lại: [TESTING.md](TESTING.md). 
 ## Giấy phép
 
 [MIT](LICENSE). WireGuard là nhãn hiệu đã đăng ký của Jason A. Donenfeld; dự án này không liên kết với dự án WireGuard.
+### Beta148.1
+
+Beta dùng image `lht99/wg-suite:beta148.1`; rollback về bản chính thức 147. Beta cần kiểm tra thực tế Cloudflare, enrollment và tải file trước khi phát hành chính thức.
+
+### Beta148.2
+
+Beta dùng image `lht99/wg-suite:beta148.2`; rollback về bản chính thức 147.
+
+### Beta148.3
+
+Beta dùng image `lht99/wg-suite:beta148.3`; bổ sung xác thực session relay/ack, JSON lỗi cho settings theo tiền tố interface,
+kiểm tra conflict enrollment, trusted proxy Cloudflare và xoay log Windows an toàn. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
+
+### Beta148.4
+
+Beta dùng image `lht99/wg-suite:beta148.4`; bổ sung kiểm tra lại IP enrollment trước `wg set`, rollback peer khi ghi DB lỗi,
+kiểm identity ở long-poll, trusted proxy hợp nhất và retry endpoint history. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
+
+### Beta148.5
+
+Beta dùng image `lht99/wg-suite:beta148.5`; sửa duyệt gateway theo đúng dải mạng của interface Controller. Chưa kiểm chứng mạng WireGuard thật; rollback về 147.
+

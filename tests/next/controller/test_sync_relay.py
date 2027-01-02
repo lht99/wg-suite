@@ -46,16 +46,17 @@ class RelayHistoryTests(unittest.TestCase):
 
     def test_grants_only_authorized_nodes_with_own_key(self):
         now = int(time.time())
-        session = ('100.100.100.2', 'public', now + 300, 'session', 'shared')
+        session = ('100.100.100.2', 'public', now + 300, 'session', 'shared', True)
         with patch.dict(agent_registration._SESSIONS, {'sid': session}), \
              patch.dict(sync_relay.NODES, {}, clear=True), \
+             patch.object(agent_registration, '_session_identity_current', return_value=True), \
              patch.object(sync_relay, 'db_readonly', return_value=FakeNodes()), \
              patch.object(sync_relay.gateway_keys, 'own', return_value='own'):
             answer = {'session_id': 'sid', 'role': 'gateway'}
             request = {'relay_v': 1, 'relay_port': 44344}
             sync_relay.register(request, answer)
             self.assertNotIn('relay_node', answer)
-            agent_registration._SESSIONS['sid'] = (*session[:4], 'own')
+            agent_registration._SESSIONS['sid'] = (*session[:4], 'own', True)
             sync_relay.register(request, answer)
             self.assertEqual(answer['relay_node'], 1)
             with patch.object(route_diagnostics, 'inventory', return_value={'source': set()}):

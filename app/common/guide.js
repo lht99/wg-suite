@@ -34,10 +34,10 @@
   function values() {
     if (data.role === "controller") return data.signed ? {
       vps: data.controller.host, sync: data.controller.port, udp: data.wireguard.udp_port || 51820, network: data.wireguard.network, inside: data.wireguard.address,
-      name: data.wireguard.interface, web: data.web.port, known: true} : {vps: "IP-VPS", sync: 9555, udp: 51820, network: "10.66.0.0/24", inside: "10.66.0.1", name: "wgs0", web: data.web?.port || 18080};
+      name: data.wireguard.interface, web: data.web.port, known: true} : {vps: "IP-VPS", sync: 9555, udp: 51820, network: "10.66.0.0/24", inside: "10.66.0.1", name: "wgs0", web: data.web?.port || null};
     const i = (data.interfaces || []).find(x => x.own && x.port) || (data.interfaces || []).find(x => x.port) || (data.interfaces || []).find(x => x.own);
     const v = {vps: hostOf(i?.vps) || "IP-VPS", sync: portOf(i?.controller) || 9555, udp: portOf(i?.vps) || 51820, network: i?.network || "10.66.0.0/24", inside: hostOf(i?.controller) && hostOf(i.controller) !== hostOf(i.vps) ? hostOf(i.controller) : "IP VPN của VPS",
-      name: i?.interface || "wgs0", web: 18080, known: !!i, lan: data.web?.host, mine: i?.addresses?.[0], listen: i?.listen_port, own: !!i?.own};
+      name: i?.interface || "wgs0", web: data.web?.port || null, known: !!i, lan: data.web?.host, mine: i?.addresses?.[0], listen: i?.listen_port, own: !!i?.own};
     return v;
   }
   const FIND_CODE = port => `for c in $(sudo docker ps -q); do sudo docker logs $c 2>&1; done | grep -Eo "http://.*:${port ?? "[0-9]+"}(/agent)?/#ma=[0-9]*" | tail -1`;
@@ -54,7 +54,7 @@
         ["Agent → Controller", `**TCP ${v.sync}** (đồng bộ)`, `Như trên. Cần cho lần xin tham gia đầu tiên; máy đã tham gia bằng interface do agent tạo thì đi trong tunnel tới ${v.inside}`],
         ["Thiết bị ⇄ NAS", v.listen ? `UDP ${v.listen}` : "UDP của interface trên NAS", "Thường không phải mở. Chỉ chuyển tiếp trên router khi hai bên không tự nối thẳng được"],
         ["Thiết bị → LAN, Internet qua NAS", `Nguồn ${v.network}`, "Tường lửa của NAS phải cho phép dải này"],
-        ["Bạn → web VPS", `TCP ${v.web}`, "Không mở. Vào bằng SSH tunnel hoặc Cloudflare Tunnel"]])]];
+        ["Bạn → web VPS", `TCP ${v.web || "chưa biết"}`, "Không mở. Vào bằng SSH tunnel hoặc Cloudflare Tunnel"]])]];
   }
 
   // The same on every side; the number differs.
@@ -118,8 +118,8 @@
         note("Mã được in lại mỗi 5 phút và mất hiệu lực khi tạo xong tài khoản. Không thấy mã nghĩa là máy đã có tài khoản: hãy đăng nhập.")]],
       ["2. Mở trang web của VPS", "web", [
         p("Trang web mặc định chỉ nghe bên trong VPS (127.0.0.1), không lộ ra Internet."),
-        h("Qua SSH tunnel"), p("Chạy trên máy tính của bạn, thay USER bằng tài khoản SSH, rồi giữ cửa sổ đó mở:"), cmd(`ssh -L ${v.web}:127.0.0.1:${v.web} USER@${v.vps}`), p("Sau đó mở:"), cmd(`http://127.0.0.1:${v.web}`),
-        h("Qua Cloudflare Tunnel"), steps(`Trong Cloudflare Zero Trust, tạo Public Hostname trỏ về \`http://127.0.0.1:${v.web}\`.`, "Với agent, giữ `WEB_BIND=127.0.0.1`, thêm hostname vào `WEB_HOSTS` và dùng upstream loopback. Nếu bind IP LAN, phải thêm địa chỉ cloudflared vào `WEB_TRUSTED_PROXIES`; nếu không POST sẽ bị chặn.", "Nên bật Cloudflare Access để chỉ bạn vào được.")]],
+        h("Qua SSH tunnel"), p("Chạy trên máy tính của bạn, thay USER bằng tài khoản SSH, rồi giữ cửa sổ đó mở:"), cmd(v.web ? `ssh -L ${v.web}:127.0.0.1:${v.web} USER@${v.vps}` : "Chưa biết cổng web: đăng nhập rồi mở lại Hướng dẫn."), p("Sau đó mở:"), cmd(v.web ? `http://127.0.0.1:${v.web}` : "Chưa biết cổng web"),
+        h("Qua Cloudflare Tunnel"), steps(v.web ? `Trong Cloudflare Zero Trust, tạo Public Hostname trỏ về \`http://127.0.0.1:${v.web}\`.` : "Chưa có dữ liệu cổng web; đăng nhập rồi mở lại Hướng dẫn.", "Với agent, giữ `WEB_BIND=127.0.0.1`, thêm hostname vào `WEB_HOSTS` và dùng upstream loopback. Nếu bind IP LAN, phải thêm địa chỉ cloudflared vào `WEB_TRUSTED_PROXIES`; nếu không POST sẽ bị chặn.", "Nên bật Cloudflare Access để chỉ bạn vào được.")]],
       ["3. Mở port trên VPS", "firewall", [
         p(`Có **hai lớp** tường lửa. Thiếu một lớp là không kết nối được. Cần mở **UDP ${v.udp}** và **TCP ${v.sync}**.`),
         h("Lớp 1: nhà cung cấp VPS"), p("Mở trang quản lý VPS, thêm hai quy tắc chiều vào (Inbound hoặc Ingress), nguồn `0.0.0.0/0`:"),

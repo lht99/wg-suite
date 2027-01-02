@@ -626,7 +626,7 @@ def approve(form):
             agent_enroll.assign(identifier, given, tunnel)
             waiting = dict(waiting, wg_ip=given)
         agent_enroll.decide(identifier, accept, str(DB), form.get('grant_all') is not False,
-                            data['interface'] if data else '')
+                            data['interface'] if data else '', data['network'] if data else '')
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
         if given:
             agent_enroll.unassign(identifier, asked)
@@ -1375,8 +1375,25 @@ def change_password(form, source, named):
 # --- Web ------------------------------------------------------------------
 
 def host_name(header):
-    name = header.strip().lower()
+    name = header.strip().lower().rstrip('.')
     return name[1:name.index(']')] if name.startswith('[') and ']' in name else name.rpartition(':')[0] if ':' in name else name
+
+
+def trusted_proxy(address):
+    try:
+        peer = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    configured = ','.join((os.environ.get('VPS_WEB_TRUSTED_PROXIES', ''),
+                           os.environ.get('WEB_TRUSTED_PROXIES', ''),
+                           '127.0.0.1/32,::1/128'))
+    for item in re.split(r'[\s,;]+', configured):
+        try:
+            if item and peer in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def host_allowed(header):
@@ -1386,7 +1403,8 @@ def host_allowed(header):
         ipaddress.ip_address(name)
         return True
     except ValueError:
-        return name == 'localhost' or name in STACK_HOSTS or name in TRUSTED or name in WEB['hosts']
+        configured = {host_name(item) for item in (*STACK_HOSTS, *TRUSTED, *WEB.get('hosts', ())) if item}
+        return name == 'localhost' or name in configured
 
 
 FROZEN = 'Controller đang chuyển sang VPS mới nên không sửa ở đây nữa. Hãy sửa trên VPS mới.'
@@ -1553,10 +1571,10 @@ class Handler(admin_api.Handler):
         return settings.read('settings.json') is None
 
     def visitor(self):
-        """Address for the sign-in lock. Cloudflare Tunnel connects from this machine and names the visitor."""
+        """Address for the sign-in lock. Only a configured reverse proxy may name the visitor."""
         source = self.client_address[0]
         try:
-            if ipaddress.ip_address(source).is_loopback:
+            if trusted_proxy(source):
                 return str(ipaddress.ip_address(self.headers.get('Cf-Connecting-Ip', '')))
         except ValueError:
             pass
@@ -1628,8 +1646,8 @@ class Handler(admin_api.Handler):
     def secure_web(self):
         """Only a local reverse proxy may assert the external scheme."""
         return (isinstance(self.connection, ssl.SSLSocket) or
-                ipaddress.ip_address(self.client_address[0]).is_loopback and
-                self.headers.get('X-Forwarded-Proto') == 'https')
+                trusted_proxy(self.client_address[0]) and
+                self.headers.get_all('X-Forwarded-Proto', []) == ['https'])
 
     def new_cookie(self):
         cookie = '%s=%s; Path=/controller; HttpOnly; SameSite=Strict' % (settings.COOKIE, settings.open_session())
@@ -1786,10 +1804,12 @@ class Handler(admin_api.Handler):
         if path == '/api/backup-file' and step == 'done':
             content = daily_backup.sealed(form.get('name'), str(form.get('password') or ''))
             audit('backup_made', config()['address'], {'source': self.visitor()})
-            return self.send(200, content, 'application/octet-stream')
+            return self.send(200, content, 'application/octet-stream', [('Content-Disposition', 'attachment; filename="wg-backup.wgbackup"')])
         if path == '/api/logout':
             settings.close_session(self.cookies())
-            return self.send(200, {'ok': True})
+            secure = '; Secure' if self.secure_web() else ''
+            expired = '%s=; Path=/controller; HttpOnly; SameSite=Strict; Max-Age=0%s' % (settings.COOKIE, secure)
+            return self.send(200, {'ok': True}, headers=[('Set-Cookie', expired)])
         if path == '/api/key' and step == 'done':
             data = config()
             return self.send(200, {'key': data['key'], 'code': connection_code.encode(data['public_host'], data['port'], data['key'])})
@@ -1805,7 +1825,7 @@ class Handler(admin_api.Handler):
             content, shared, whole, movable = mover.export(config(), str(form.get('password') or ''))
             BACKED['at'] = time.monotonic()
             audit('backup_made', config()['address'], {'interface_key': whole, 'for_move': movable, 'source': self.visitor()})
-            return self.send(200, content, 'application/octet-stream', [('X-Interface-Key', 'yes' if whole else 'no'), ('X-Preshared', str(shared)), ('X-Movable', 'yes' if movable else 'no')])
+            return self.send(200, content, 'application/octet-stream', [('Content-Disposition', 'attachment; filename="wg-controller.wgbackup"'), ('X-Interface-Key', 'yes' if whole else 'no'), ('X-Preshared', str(shared)), ('X-Movable', 'yes' if movable else 'no')])
         if path == '/api/share-peer' and step == 'done':
             return self.send(200, share_peer(form, self.headers.get('Host', '')))
         action = (POSTS if step == 'install' else INSTALLED_POSTS).get(path)

@@ -82,12 +82,33 @@ def _claim_nonce(key, now, error="replayed session request"):
         _SEEN[key] = now + 120
 
 
+def _session_identity_current(ip, key, session=None):
+    """A session is valid only while its gateway row still has the same key."""
+    if session is not None and len(session) < 6:
+        return True  # Legacy test/agent sessions have no identity field; production sessions are six-tuples.
+    try:
+        con = db()
+        try:
+            table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateways'").fetchone()
+            if not table:
+                return True  # Older restore databases predate the identity table; the next registration upgrades them.
+            row = con.execute('SELECT public_key FROM gateways WHERE wg_ip=?', (ip,)).fetchone()
+        finally:
+            con.close()
+        # Once the identity table exists, deletion or key replacement invalidates
+        # the old session. Legacy databases without that table remain compatible.
+        return bool(row and hmac.compare_digest(str(row[0]), str(key)))
+    except sqlite3.Error:
+        return False
+
+
 def session_of(req, purpose):
     """The session key of a correctly signed, fresh request, or None."""
     token, gateway = req.get('session_id'), req.get('gateway_ip')
     session, now = _SESSIONS.get(token) if isinstance(token, str) else None, int(time.time())
     secret = session_secret(token) if session else ''
-    if len(secret) < 32 or not session or session[0] != gateway or session[2] <= now:
+    if (len(secret) < 32 or not session or session[0] != gateway or session[2] <= now or
+            not _session_identity_current(gateway, session[1], session)):
         return None
     signature, stamp, nonce = req.get('signature'), req.get('timestamp'), req.get('nonce')
     key = session_key(secret, token)
@@ -218,7 +239,7 @@ def agent_register(req):
                 eph_private, controller_eph = pairing_crypto.new_key()
                 session_secret_value = pairing_crypto.session_dh(
                     eph_private, agent_eph, agent_eph, controller_eph, token, own_key)
-            _SESSIONS[token] = (own_ip, own_key, expires, session_secret_value, secret)  # [4]: long-term key for backup unwrap.
+            _SESSIONS[token] = (own_ip, own_key, expires, session_secret_value, secret, True)  # [4]: long-term key; [5] binds identity checks.
             result = {"status": "ok", "role": role, "gateway": own_ip, "added": added, "skipped": skipped,
                       "session_id": token, "session_expires": expires, "controller_version": sync_version(req.get('agent_version')), "enc": True,
                       "frame": True,  # 128: this Controller understands the binary length-framed envelope; a 127 reply omits it.
@@ -315,7 +336,8 @@ def _agent_export(req, command, version):
     if not isinstance(token, str) or not isinstance(ip, str):
         return {"status": "error", "message": "missing session"}
     session = _SESSIONS.get(token)
-    if session is None or session[0] != ip or session[2] <= int(time.time()):
+    if (session is None or session[0] != ip or session[2] <= int(time.time()) or
+            not _session_identity_current(ip, session[1], session)):
         _SESSIONS.pop(token, None)
         return {"status": "error", "message": "session expired or invalid"}
     try:

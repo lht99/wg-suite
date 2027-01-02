@@ -2,7 +2,7 @@
 from email.message import Message
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import main
 
 
@@ -51,3 +51,10 @@ class ControllerWebTests(TestCase):
         h.headers['Origin'] = 'https://localhost'
         with self.assertRaises(main.admin_api.Problem):
             h.guard()
+
+    def test_cloudflare_visitor_only_from_trusted_proxy(self):
+        h = self.handler('/', '192.0.2.10')
+        h.headers['Cf-Connecting-Ip'] = '198.51.100.9'
+        self.assertEqual(h.visitor(), '192.0.2.10')
+        with patch.dict(main.os.environ, {'VPS_WEB_TRUSTED_PROXIES': '192.0.2.10/32'}):
+            self.assertEqual(h.visitor(), '198.51.100.9')

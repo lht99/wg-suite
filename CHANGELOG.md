@@ -842,3 +842,34 @@ Nâng VPS trước, NAS sau. NAS 76 chạy được với VPS 73/74, trừ việ
 với dải IP khác; không chọn interface mà Controller đang dùng quản lý. Cần mở TCP 9555 và port UDP của interface mới.
 
 Test: `python tests/run.py` (cần `cryptography`).
+## beta148.1
+
+- Vá route prefix agent/controller, lỗi JSON settings và kiểm tra blob backup/gói Windows.
+- Enrollment kiểm tra interface thật, `AllowedIPs /32`, conflict registry và session theo identity hiện tại.
+- Controller hỗ trợ `VPS_WEB_TRUSTED_PROXIES`; Windows retry file state có giới hạn.
+- Beta chưa kiểm chứng mạng WireGuard thật; rollback về bản chính thức 147.
+
+## beta148.2
+
+- Sửa lỗi CI beta148.1: bỏ import thừa và đồng bộ `compose.beta.yml`.
+- Giữ toàn bộ nội dung audit của beta148.1; rollback về bản chính thức 147.
+
+## beta148.3
+
+- Relay và ack kiểm tra session đúng identity hiện tại; gateway bị xóa hoặc đổi key bị từ chối.
+- API settings dưới `/agent/i/<interface>/` trả JSON lỗi tiếng Việt; enrollment chặn conflict IP/key và IP đặc biệt trước `wg set`.
+- Cloudflare `Cf-Connecting-Ip` chỉ được tin từ `VPS_WEB_TRUSTED_PROXIES`; log Windows tiếp tục ghi khi xoay log tạm thời bị khóa.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
+
+## beta148.4
+
+- Enrollment kiểm tra lại IP pending/restore, schema và rollback `wg set` nếu ghi registry/grant lỗi.
+- Long-poll kiểm tra identity lại trước khi trả export/job; trusted proxy Controller dùng chung hai biến cấu hình.
+- API sai method trả JSON, endpoint history Windows có retry giới hạn; logout Controller hết hạn cookie.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
+
+## beta148.5
+
+- Sửa lỗi duyệt gateway dùng nhầm dải IP mặc định; kiểm tra theo network thật của interface Controller.
+- Chưa kiểm chứng mạng WireGuard thật; rollback về image `lht99/wg-suite:147`.
+

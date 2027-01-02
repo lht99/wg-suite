@@ -294,6 +294,8 @@ class WaitTests(Case):
     def test_held_until_the_list_changes(self):
         from modules import agent_wait as wait, agent_registration as registration
         master, versions, slept = 's' * 40, ['A', 'A', 'B'], []
+        self.execute("INSERT INTO gateways(wg_ip,public_key,role,updated) VALUES(?,?,?,?)",
+                     '10.8.0.9', 'K', 'gateway', int(time.time()))
 
         def ask(token='t' * 40, gateway='10.8.0.9', key=None, clock=lambda: 0, **extra):
             req = dict({'cmd': 'agent_wait_v1', 'gateway_ip': gateway, 'session_id': token, 'timestamp': int(time.time()), 'nonce': os.urandom(16).hex(), 'version': 'A'}, **extra)

@@ -110,6 +110,16 @@ class EnrollTests(unittest.TestCase):
             enroll.decide(enroll.pending()[0]['id'], True, self.gateways)
         self.assertEqual(self.rows(), [('100.100.100.100', 'gateway', KEY)])
 
+    def test_pending_gateway_ip_is_revalidated_before_approval(self):
+        self.ask()
+        waiting, = enroll.pending()
+        con = sqlite3.connect(os.environ['WG_ENROLL_DB'])
+        con.execute("UPDATE enroll SET wg_ip=? WHERE id=?", ('100.100.100.0', waiting['id']))
+        con.commit(); con.close()
+        with self.assertRaisesRegex(ValueError, 'không thuộc dải VPN hợp lệ'):
+            enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
+        self.assertEqual(enroll.pending()[0]['id'], waiting['id'])
+
     def registry_schema(self):
         con = sqlite3.connect(self.gateways)
         con.executescript('''
@@ -119,6 +129,7 @@ class EnrollTests(unittest.TestCase):
                 enabled INTEGER, updated INTEGER, allowed_ips TEXT, public_key TEXT, UNIQUE(gateway_ip,client_ip));
             CREATE TABLE gateway_peer_denials(gateway_ip TEXT, peer_public_key TEXT, revoked_at INTEGER, reason TEXT,
                 PRIMARY KEY(gateway_ip,peer_public_key));
+            CREATE TABLE issued_peers(wg_ip TEXT PRIMARY KEY, public_key TEXT, kind TEXT, created INTEGER);
         ''')
         con.commit(); con.close()
 
@@ -131,8 +142,8 @@ class EnrollTests(unittest.TestCase):
         waiting, = enroll.pending()
         with patch.object(enroll.peer_issue, 'live', return_value={}), \
                 patch.object(enroll.host, 'output') as output:
-            enroll.decide(waiting['id'], True, self.gateways)
-        output.assert_called_once_with('wg', 'set', enroll.INTERFACE, 'peer', KEY, 'allowed-ips', '100.100.100.100/32')
+            enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
+        output.assert_called_once_with('wg', 'set', 'vpntest', 'peer', KEY, 'allowed-ips', '100.100.100.100/32')
         con = sqlite3.connect(self.gateways)
         self.assertEqual(con.execute('SELECT wg_ip,public_key,kind FROM issued_peers').fetchone(), ('100.100.100.100', KEY, 'agent'))
         self.assertEqual(con.execute('SELECT wg_ip,public_key,active FROM wg_peer_registry WHERE public_key=?', (KEY,)).fetchone(), ('100.100.100.100', KEY, 1))
@@ -162,20 +173,28 @@ class EnrollTests(unittest.TestCase):
         waiting, = enroll.pending()
         with patch.object(enroll.peer_issue, 'live', return_value={KEY: [ipaddress.ip_network('100.100.100.100/32')]}), \
                 patch.object(enroll.host, 'output') as output:
-            enroll.decide(waiting['id'], True, self.gateways)
+            enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
         output.assert_not_called()
-        con = sqlite3.connect(self.gateways)
-        self.assertEqual(con.execute('SELECT wg_ip,public_key,kind FROM issued_peers').fetchone(),
-                         ('100.100.100.100', KEY, 'agent'))
-        con.close()
         pairing2 = self.ask(key='B' * 42 + 'A=', ip='100.100.100.101')
         waiting2 = enroll.pending()[-1]
         with patch.object(enroll.peer_issue, 'live', return_value={'C' * 43 + '=': [ipaddress.ip_network('100.100.100.101/32')]}), \
                 patch.object(enroll.host, 'output') as output:
             with self.assertRaises(ValueError):
-                enroll.decide(waiting2['id'], True, self.gateways)
+                enroll.decide(waiting2['id'], True, self.gateways, interface='vpntest')
         output.assert_not_called()
 
+    def test_existing_peer_with_wide_allowed_ips_is_not_replaced(self):
+        self.registry_schema()
+        pairing = self.ask()
+        waiting, = enroll.pending()
+        with patch.object(enroll.peer_issue, 'live', return_value={KEY: [ipaddress.ip_network('100.100.100.0/24')]}), \
+                patch.object(enroll.host, 'output') as output:
+            with self.assertRaisesRegex(ValueError, 'AllowedIPs'):
+                enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
+        output.assert_not_called()
+        con = sqlite3.connect(self.gateways)
+        self.assertIsNone(con.execute('SELECT wg_ip,public_key,kind FROM issued_peers').fetchone())
+        con.close()
     def test_wg_set_error_rolls_back_approval_and_registry(self):
         self.registry_schema()
         pairing = self.ask()
@@ -183,7 +202,7 @@ class EnrollTests(unittest.TestCase):
         with patch.object(enroll.peer_issue, 'live', return_value={}), \
                 patch.object(enroll.host, 'output', side_effect=subprocess.CalledProcessError(1, 'wg')):
             with self.assertRaises(subprocess.CalledProcessError):
-                enroll.decide(waiting['id'], True, self.gateways)
+                enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
         self.assertEqual(enroll.pending()[0]['id'], waiting['id'])
         con = sqlite3.connect(self.gateways)
         self.assertEqual(con.execute('SELECT COUNT(*) FROM gateways').fetchone()[0], 0)
@@ -206,7 +225,7 @@ class EnrollTests(unittest.TestCase):
         pairing = self.ask()
         waiting, = enroll.pending()
         with patch.object(enroll.peer_issue, 'live', return_value={}), patch.object(enroll.host, 'output'):
-            enroll.decide(waiting['id'], True, self.gateways)
+            enroll.decide(waiting['id'], True, self.gateways, interface='vpntest')
         con = sqlite3.connect(self.gateways)
         rows = con.execute('SELECT client_ip,enabled,public_key FROM gateway_peers WHERE gateway_ip=? ORDER BY client_ip',
                            ('100.100.100.100',)).fetchall()

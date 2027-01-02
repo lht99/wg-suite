@@ -801,7 +801,20 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         raw = self.path
         clean = raw.partition('?')[0]
-        api = clean.startswith('/agent/api/') or (clean.startswith('/agent/i/') and '/api/' in clean)
+        target = nas_web.target(raw, CHILDREN) if clean.startswith('/agent/i/') else None
+        target_path = target[1].partition('?')[0] if target else ''
+        prefixed_tail = clean[len('/agent/i/'):].partition('/')[2] if clean.startswith('/agent/i/') else ''
+        api = (clean.startswith('/agent/api/') or
+               (target_path.startswith('/api/') or target_path.startswith('/settings/') or
+                prefixed_tail.startswith('api/') or prefixed_tail.startswith('settings/')) or
+               clean in ('/settings/controller', '/settings/routes') or
+               clean.startswith('/settings/machine/'))
+        if self.command not in ('GET', 'POST'):
+            if api:
+                self.reply(405, {'error': 'Phương thức HTTP không được hỗ trợ.'}, headers=[('Allow', 'GET, POST')])
+            else:
+                self.send_error(405)
+            return False
         if not nas_web.host_allowed(self):
             if api:
                 self.reply(403, {'error': 'Tên miền không được phép. Kiểm tra WEB_HOSTS.'})
@@ -817,7 +830,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if raw.partition('?')[0].startswith('/agent/i/'):
             with LOCK:
-                match = nas_web.target(raw, CHILDREN)
+                match = target
                 child = CHILDREN.get(match[0]) if match else None
             if child and not child.port:
                 child.ready.wait(25 if os.name == 'nt' else 10)

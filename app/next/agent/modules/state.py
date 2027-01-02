@@ -3,12 +3,23 @@
 import json
 import os
 import tempfile
+import time
 
 
 STATE_FILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "managed_peers.json",
 )
+
+
+def replace_retry(source, target):
+    for attempt in range(500):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            if attempt == 499:
+                raise OSError("Không thể lưu trạng thái vì file bị khóa sau 5 giây")
+            time.sleep(0.01)
 
 
 def load_managed_keys():
@@ -36,7 +47,7 @@ def save_managed_keys(keys):
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp_path, STATE_FILE)
+        replace_retry(temp_path, STATE_FILE)
     finally:
         if temp_path is not None and os.path.exists(temp_path):
             os.unlink(temp_path)

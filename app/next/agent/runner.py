@@ -488,7 +488,7 @@ SWITCH = nas_switch.Switch(lambda: set(dump(agent.cfg["interface"])), move_contr
 REOPENING = """<!doctype html><html lang="vi"><meta charset="utf-8"><title>Sửa cài đặt</title>
 <body style="font:16px system-ui;background:#0b1220;color:#e4eaf4;padding:24px"><p id="t">Đang mở trang cài đặt…</p><script>
 (async()=>{for(let i=0;i<45;i++){await new Promise(r=>setTimeout(r,1000));
-try{if((await(await fetch('/ready',{cache:'no-store'})).json()).phase==='setup'){top.location.href='/install';return}}catch(e){}}
+try{if((await(await fetch('__WEB_BASE__/ready',{cache:'no-store'})).json()).phase==='setup'){top.location.href='__WEB_BASE__/install';return}}catch(e){}}
 document.getElementById('t').textContent='Chưa mở được. Xem log của container.'})()</script></body></html>""".encode()
 
 def legacy_login():

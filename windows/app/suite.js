@@ -21,12 +21,13 @@ globalThis.WGTraffic = (() => {
 // The "move to the next edition" card, shared by the VPS and NAS pages.
 (() => {
   const box = document.getElementById("suite"); if (!box) return;
+  const webBase = location.pathname.startsWith("/agent/") ? "/agent" : "/controller";
   let signature = "", working = false;
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
   const bytes = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB";
   const when = t => new Date(t * 1000).toLocaleString("vi-VN");
   async function call(path, body) {
-    const r = await fetch("/api/suite" + path, body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const r = await fetch(webBase + "/api/suite" + path, body === undefined ? {cache: "no-store"} : {method: "POST", headers: {"X-Setup": "1", "Content-Type": "application/json"}, body: JSON.stringify(body)});
     let data; try { data = await r.json(); } catch { throw new Error(`Phản hồi không hợp lệ (${r.status})`); }
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error(`Phản hồi không hợp lệ (${r.status})`);
     if (!r.ok) throw new Error(data.error || "Lỗi " + r.status); return data;
@@ -45,7 +46,7 @@ globalThis.WGTraffic = (() => {
     await call(path, {}); note(message);
     for (let i = 0; i < 60; i++) {
       await new Promise(r => setTimeout(r, 1500));
-      try { if (i > 1 && (await fetch("/ready", {cache: "no-store"})).ok) return location.reload(); } catch { /* restarting */ }
+      try { if (i > 1 && (await fetch(webBase + "/ready", {cache: "no-store"})).ok) return location.reload(); } catch { /* restarting */ }
     }
     throw new Error("Chưa mở lại được sau 90 giây. Xem log container.");
   }
@@ -79,7 +80,7 @@ globalThis.WGTraffic = (() => {
   }
   async function load() {
     if (document.hidden || working || done) return;
-    try { const r = await fetch("/api/suite", {cache: "no-store"}); if (!r.ok) { box.hidden = true; signature = ""; return; } const d = await r.json(), s = JSON.stringify(d); if (!working && s !== signature) { signature = s; draw(d); } } catch { /* restarting */ }
+    try { const r = await fetch(webBase + "/api/suite", {cache: "no-store"}); if (!r.ok) { box.hidden = true; signature = ""; return; } const d = await r.json(), s = JSON.stringify(d); if (!working && s !== signature) { signature = s; draw(d); } } catch { /* restarting */ }
   }
   load(); setInterval(load, 5000);
 })();

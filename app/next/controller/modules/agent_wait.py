@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 
-from modules.agent_registration import _SESSIONS, session_of, signed_list
+from modules.agent_registration import _SESSIONS, _session_identity_current, session_of, signed_list
 from modules.gateway_db import db_readonly
 from modules.gateway_manager import export_gateway
 from modules import route_diagnostics, peer_checks_api
@@ -148,6 +148,9 @@ def agent_wait(req, **timing):
             return 'route-pending'
         return version(gateway)
     found = hold(known, current, **timing)
+    session = _SESSIONS.get(req.get('session_id'))
+    if not session or not _session_identity_current(gateway, session[1], session):
+        return ERROR
     answer = {'status': 'ok', 'version': version(gateway) if found == 'route-pending' else found}
     if req.get('full') is True and answer['version'] != known and session:
         export = signed_list(gateway, session[1], key, req, 3)

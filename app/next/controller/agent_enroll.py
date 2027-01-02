@@ -25,8 +25,9 @@ import gateway_keys
 import host
 import peer_issue
 from modules.gateway_db import db_readonly
+from modules.agent_registration import _controller_wg_ip
 from pairing_crypto import code, commitment, new_key, seal, transcript
-from wgenv import DATA, INTERFACE, NETWORK as WG_NETWORK
+from wgenv import DATA, NETWORK as WG_NETWORK
 
 TTL = 3600
 MAX_PENDING, MAX_PER_SOURCE = 10, 3
@@ -74,7 +75,8 @@ def _start(con, req, source):
     want = req.get('want_peer') is True and req.get('wg_ip') == ''
     client = want and req.get('want_client') is True
     address = '' if want else ipaddress.IPv4Address(req.get('wg_ip'))
-    if not want and address not in WG_NETWORK:
+    if not want and (address not in WG_NETWORK or address in (WG_NETWORK.network_address, WG_NETWORK.broadcast_address)
+                     or str(address) == _controller_wg_ip()):
         raise ValueError('node outside managed WireGuard subnet')
     key = req.get('public_key')
     if not isinstance(key, str) or len(base64.b64decode(key, validate=True)) != 32:
@@ -171,7 +173,7 @@ def unassign(identifier, key):
         con.execute('DELETE FROM enroll_tunnel WHERE id=?', (identifier,))
 
 
-def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
+def decide(identifier, approve, gateway_db, grant_all=True, interface='', network=''):
     """Approve or reject. Approval also records the gateway identity, but never
     replaces the key of an address that already belongs to another machine."""
     with closing(_db()) as con, con:
@@ -181,6 +183,15 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
         if row is None:
             raise ValueError('Yêu cầu đã hết hạn hoặc đã được xử lý.')
         if approve and not con.execute('SELECT 1 FROM enroll_client WHERE id=?', (identifier,)).fetchone():  # A client is no gateway; peer_issue has recorded it.
+            try:
+                address = ipaddress.ip_address(row['wg_ip'])
+            except ValueError:
+                raise ValueError('IP gateway không hợp lệ trong yêu cầu chờ duyệt.')
+            managed = ipaddress.ip_network(network, strict=True) if network else WG_NETWORK
+            if (address not in managed or address in (managed.network_address, managed.broadcast_address)
+                    or str(address) == _controller_wg_ip()):
+                raise ValueError('IP gateway không thuộc dải VPN hợp lệ hoặc trùng Controller.')
+            installed = False
             with closing(sqlite3.connect(gateway_db, timeout=5)) as target, target:
                 target.execute('BEGIN IMMEDIATE')
                 known = target.execute('SELECT wg_ip,public_key FROM gateways WHERE wg_ip=? OR public_key=?',
@@ -205,41 +216,62 @@ def decide(identifier, approve, gateway_db, grant_all=True, interface=''):
                 has_registry = target.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wg_peer_registry'"
                 ).fetchone()
+                if interface and not has_registry:
+                    raise ValueError('Thiếu bảng đăng ký peer; không thể duyệt gateway an toàn.')
                 if has_registry:
-                    interface = interface or INTERFACE
+                    if not interface:
+                        raise ValueError('Thiếu interface Controller; không thể duyệt gateway an toàn.')
+                    tables = {r[0] for r in target.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gateways','wg_peer_registry','issued_peers')")}
+                    if tables != {'gateways', 'wg_peer_registry', 'issued_peers'}:
+                        raise ValueError('Thiếu bảng nhận diện peer; không thể duyệt gateway an toàn.')
+                    for table in ('gateways', 'wg_peer_registry', 'issued_peers'):
+                        rows = target.execute('SELECT wg_ip,public_key FROM %s WHERE wg_ip=? OR public_key=?' % table,
+                                              (row['wg_ip'], row['public_key'])).fetchall()
+                        if any(tuple(item) != (row['wg_ip'], row['public_key']) for item in rows):
+                            raise ValueError('IP hoặc public key lệch trong %s; không thể duyệt gateway.' % table)
                     current = peer_issue.live(interface)
+                    desired = ipaddress.ip_network(row['wg_ip'] + '/32')
                     owner = next((key for key, nets in current.items()
                                   if any(ipaddress.ip_address(row['wg_ip']) in net for net in nets)), None)
                     if owner and owner != row['public_key']:
                         raise ValueError('IP này đã thuộc về máy khác trên interface Controller.')
-                    other_ip = next((ip for key, nets in current.items() if key == row['public_key']
-                                     for ip in [str(net.network_address) for net in nets if net.prefixlen == 32]
-                                     if ip != row['wg_ip']), None)
-                    if other_ip:
-                        raise ValueError('Public key này đã thuộc về IP khác trên interface Controller.')
-                    exact = row['public_key'] in current and any(
-                        ipaddress.ip_address(row['wg_ip']) in net for net in current[row['public_key']])
+                    own_nets = current.get(row['public_key'], [])
+                    if any(net != desired for net in own_nets):
+                        raise ValueError('Peer hiện có AllowedIPs không đúng /32; không tự thay đổi peer này.')
+                    exact = desired in own_nets
                     # Keep the adopted peer durable even when WireGuard already has it.
                     peer_issue.adopt(target, row['wg_ip'], row['public_key'], 'agent')
                     if not exact:
                         host.output('wg', 'set', interface, 'peer', row['public_key'], 'allowed-ips', row['wg_ip'] + '/32')
-                    now = int(time.time())
-                    target.execute(
-                        'INSERT INTO wg_peer_registry(public_key,wg_ip,endpoint,active,last_seen,removed_at) '
-                        'VALUES(?,?,NULL,1,?,NULL) ON CONFLICT(public_key) DO UPDATE SET wg_ip=excluded.wg_ip,active=1,last_seen=excluded.last_seen,removed_at=NULL',
-                        (row['public_key'], row['wg_ip'], now))
-                    if grant_all:
-                        assignments = {(gateway, client) for gateway, client in target.execute(
-                            'SELECT gateway_ip,client_ip FROM gateway_peers').fetchall()}
-                        denials = {(gateway, key) for gateway, key in target.execute(
-                            'SELECT gateway_ip,peer_public_key FROM gateway_peer_denials').fetchall()}
-                        for client_ip, client_key in target.execute(
-                                'SELECT wg_ip,public_key FROM wg_peer_registry WHERE active=1 AND wg_ip<>?',
-                                (row['wg_ip'],)).fetchall():
-                            if (row['wg_ip'], client_key) in denials or (row['wg_ip'], client_ip) in assignments:
-                                continue
-                            target.execute(
-                                'INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips,public_key) '
-                                'VALUES(?,?,1,?,?,?)',
-                                (row['wg_ip'], client_ip, now, client_ip + '/32', client_key))
+                        installed = True
+                    try:
+                        now = int(time.time())
+                        target.execute(
+                            'INSERT INTO wg_peer_registry(public_key,wg_ip,endpoint,active,last_seen,removed_at) '
+                            'VALUES(?,?,NULL,1,?,NULL) ON CONFLICT(public_key) DO UPDATE SET wg_ip=excluded.wg_ip,active=1,last_seen=excluded.last_seen,removed_at=NULL',
+                            (row['public_key'], row['wg_ip'], now))
+                        if grant_all:
+                            assignments = {(gateway, client) for gateway, client in target.execute(
+                                'SELECT gateway_ip,client_ip FROM gateway_peers').fetchall()}
+                            denials = {(gateway, key) for gateway, key in target.execute(
+                                'SELECT gateway_ip,peer_public_key FROM gateway_peer_denials').fetchall()}
+                            for client_ip, client_key in target.execute(
+                                    'SELECT wg_ip,public_key FROM wg_peer_registry WHERE active=1 AND wg_ip<>?',
+                                    (row['wg_ip'],)).fetchall():
+                                if (row['wg_ip'], client_key) in denials or (row['wg_ip'], client_ip) in assignments:
+                                    continue
+                                target.execute(
+                                    'INSERT INTO gateway_peers(gateway_ip,client_ip,enabled,updated,allowed_ips,public_key) '
+                                    'VALUES(?,?,1,?,?,?)',
+                                    (row['wg_ip'], client_ip, now, client_ip + '/32', client_key))
+                    except Exception:
+                        if installed:
+                            try:
+                                host.output('wg', 'set', interface, 'peer', row['public_key'], 'remove')
+                            except Exception:
+                                pass
+                        raise
+            con.execute('UPDATE enroll SET state=? WHERE id=?', ('approved' if approve else 'rejected', identifier))
+            return
         con.execute('UPDATE enroll SET state=? WHERE id=?', ('approved' if approve else 'rejected', identifier))
