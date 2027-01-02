@@ -769,6 +769,11 @@ async function refresh() {
     const kinds = {client: "Thiết bị", gateway: "Gateway", dual: "Gateway và thiết bị", pending: "Bản ghi chờ"};
     const who = cell(row, ""); who.append(make("b", "", p.label || (["gateway", "dual"].includes(p.role) ? (agentOf(p.wg_ip).machine || "Gateway") + " chưa đặt tên" : "Chưa đặt tên")), make("small", "", `${p.wg_ip} · ${["gateway", "dual"].includes(p.role) && agentOf(p.wg_ip).machine ? `${agentOf(p.wg_ip).machine} · bản ${agentOf(p.wg_ip).version}` : managed.has(p.public_key) ? `${spell(versions.get(p.public_key)).machine || "Windows"}, chỉ làm client${versions.get(p.public_key) ? " · bản " + spell(versions.get(p.public_key)).version : ""} · tự cập nhật` : p.role === "client" ? "đang dùng wg gốc" : kinds[p.role] || p.role}${locked.get(p.public_key) ? " · đang tạm khóa" : p.active || p.role === "pending" ? "" : " · không còn trên WireGuard"}`));
     who.append(make("small", "peerEndpoint", "Chưa có IP public"));
+    if (p.agent_version?.endsWith("-win")) {
+      const beta = p.update_channel === "beta", toggle = make("button", "", beta ? "Tắt nhận beta" : "Nhận bản beta");
+      toggle.onclick = () => (!beta ? confirm("Bật kênh beta cho máy Windows này?") : true) && run(async () => { await vps("update-channel", {wg_ip: p.wg_ip, channel: beta ? "stable" : "beta"}); await refresh(); notice(beta ? "Đã tắt kênh beta." : "Đã bật kênh beta."); });
+      who.append(make("small", "", "Kênh cập nhật: " + (beta ? "Beta" : "Stable")), toggle);
+    }
     if (remotes[p.public_key]) { const at = p.wg_ip + (remotes[p.public_key] === 3389 ? "" : `:${remotes[p.public_key]}`), line = make("small", "state-ok", `Cho phép RDP: ${at}`); line.title = "Người dùng máy này đã bật Remote Desktop cho dải VPN. Mở mstsc và nhập địa chỉ này."; who.append(line); }
     if (twins.includes(p.wg_ip)) who.append(make("small", "shareWarn", "Có thể hai máy đang dùng chung config này"));
     if (limits.has(p.public_key)) { const end = limits.get(p.public_key); who.append(make("small", end * 1000 <= Date.now() ? "shareWarn" : "", end * 1000 <= Date.now() ? "Đã hết hạn dùng" : `Dùng tới hết ${lastDayText(end)}`)); }

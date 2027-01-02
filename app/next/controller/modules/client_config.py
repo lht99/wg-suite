@@ -30,6 +30,12 @@ _DNS = {}  # public key -> last authenticated DNS state
 
 def dns_reports():
     """Authenticated DNS state for the Controller UI; no query contents are stored."""
+    try:
+        saved = settings.read('controller-dns-status.json') or {}
+        if saved.get('version') == 1 and isinstance(saved.get('reports'), dict):
+            return {ip: item for ip, item in saved['reports'].items() if isinstance(item, dict)}
+    except (OSError, ValueError, TypeError):
+        pass
     return {item['wg_ip']: dict(item) for item in _DNS.values() if item.get('wg_ip')}
 
 
@@ -66,7 +72,11 @@ def tell(public, answer, req):
     _EXIT[public] = exit_via
     active, status = req.get('dns_active'), req.get('dns_status')
     if isinstance(active, str) and len(active) <= 64 and isinstance(status, str) and len(status) <= 240 and status.isprintable():
-        _DNS[public] = {'wg_ip': config['address'], 'dns_active': active, 'dns_status': status, 'reported_at': int(time.time())}
+        item = {'wg_ip': config['address'], 'dns_active': active, 'dns_status': status, 'reported_at': int(time.time())}
+        old = _DNS.get(public)
+        _DNS[public] = item
+        if old != item:
+            settings.write('controller-dns-status.json', {'version': 1, 'reports': {p['wg_ip']: p for p in _DNS.values()}})
     _KNOWN[public] = shape if using or before[0] is None else before[0], problem
 
 
