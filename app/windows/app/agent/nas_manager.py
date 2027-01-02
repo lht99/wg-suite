@@ -803,8 +803,10 @@ class Handler(BaseHTTPRequestHandler):
         clean = raw.partition('?')[0]
         target = nas_web.target(raw, CHILDREN) if clean.startswith('/agent/i/') else None
         target_path = target[1].partition('?')[0] if target else ''
+        prefixed_tail = clean[len('/agent/i/'):].partition('/')[2] if clean.startswith('/agent/i/') else ''
         api = (clean.startswith('/agent/api/') or
-               (target_path.startswith('/api/') or target_path.startswith('/settings/')) or
+               (target_path.startswith('/api/') or target_path.startswith('/settings/') or
+                prefixed_tail.startswith('api/') or prefixed_tail.startswith('settings/')) or
                clean in ('/settings/controller', '/settings/routes') or
                clean.startswith('/settings/machine/'))
         if not nas_web.host_allowed(self):
